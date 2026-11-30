@@ -22,3 +22,7 @@
 ## Niimbot M2 케이스 (SnapLock V3)
 
 - [SnapLock V3 케이스 + 전용 인서트](niimbot-m2-snaplock-case/): Niimbot M2 라벨프린터와 롤 4개 수납. 케이스 STL, 인서트, 4 mm 시험 조각
+
+## 방 한 칸용 PETG 현열교환기
+
+- [설계, 조립 이미지와 출력 모델](room-erv/) — 200 mm 코어, 0.4 mm 분리판, H2S 일체형 하우징, P8 PWM 팬 4대
