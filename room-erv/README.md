@@ -14,6 +14,7 @@
 | [일체형 하우징 STL](print/00_H2S_Body_296x300x214.stl) | 본체만 슬라이서에서 배치 확인 |
 | [코어 시험편 STL](print/11_Core_Plate_And_Ribs_2p4_x80.stl) | 0.4 mm 분리판과 2 mm 리브가 붙은 코어 한 층 |
 | [일체형 코어 STL](print/33_Core_OnePiece_200_Light.stl) | 세워서 한 덩어리로 출력하는 코어. 경량판 본품 33번과 시험 블록 32번, 대안 28~31번. 시험 단계 |
+| [956.5 g 경량 코어](core-980g/README.md) | 200 mm 외형, PETG 본체와 마감판 두 장, 시험편·STL·CAD |
 | [조립 안내](assembly.md) | 부품 번호와 수량, 탈착, 배선, 배수 |
 
 ## 설계 치수
