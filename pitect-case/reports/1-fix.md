@@ -11,10 +11,10 @@
 | **1** | **왼쪽 뚜껑 기둥 2개**<br>왼쪽 안벽에서 0.5~7 mm 구간. 라파이 USB/랜 포트 자리와 겹침 | 기둥을 같은 자리(±18)에 두되, 벽에 붙여 포트 위에서 시작하는 보스로 변경. 아래는 45° | 왼쪽 기둥을 없애고 벽 위 후크로 뚜껑 끝을 누름 | <img src="../docs/img/badge_match.svg" alt="일치" height="20"> | |
 | **2** | **라파이 스탠드오프**<br>안벽에서 20.5 / 78.5 mm. 규격으로 계산한 값과 7 mm 어긋남 | 안벽에서 27.5 / 85.5 mm. USB 돌출 3 mm 가정이며 실측값을 넣어 다시 생성 가능. 뒤벽 창과 GPIO 틈도 같은 기준 | 같음 | <img src="../docs/img/badge_match.svg" alt="일치" height="20"> | `usbOver` `piGap` |
 | **3** | **빵판 위 틈**<br>1.2 mm. 점퍼선을 꽂을 수 없음 | 20.2 mm (듀폰 점퍼 기준) | 같음 | <img src="../docs/img/badge_match.svg" alt="일치" height="20"> | `jumper` |
-| **4** | **웹캠 케이블 구멍**<br>14 x 10. 웹캠 본체 밑이고 아래는 빵판과 선반에 막힘 | 구멍 삭제. 케이블은 바깥으로 돌려 USB 창에 연결 | 같음. 뒤벽에 케이블 타이 고리 추가 | <img src="../docs/img/badge_match.svg" alt="일치" height="20"> | |
+| **4** | **웹캠 케이블 구멍**<br>14 x 10. 웹캠 본체 밑이고 아래는 빵판과 선반에 막힘 | 구멍 삭제. 케이블은 바깥으로 돌려 USB 창에 연결 | 구멍 삭제. 받침 뒷벽 홈으로 빼서 뒤벽 고리 2개를 따라 USB 창으로 |  <img src="../docs/img/badge_match.svg" alt="일치" height="20"> | |
 | **5** | **너트 포켓**<br>받침 바닥 쪽으로 열려 케이스가 조여지지 않음 | 케이스 안쪽 보스에 위에서 넣음. 너트 아래 살 1.2 mm. 보스는 SD 카드를 빼는 길을 피해 중심에서 28 mm 오른쪽 | 같음. 너트가 빠지지 않게 눌림 리브 추가 | <img src="../docs/img/badge_match.svg" alt="일치" height="20"> | `nutX` `nutFloor` |
 | **6** | **LED 구멍**<br>Ø5.5인데 LED가 뚜껑 위로 24.3 mm 돌출. 테두리가 걸림 | Ø6.4 + 아래쪽 유도 모따기. 위치는 원본 도면 그대로 | Ø6.4 + 아래쪽 유도 모따기 | <img src="../docs/img/badge_hold.svg" alt="보류" height="20"> | `ledHole` |
-| **7** | **오른쪽 뚜껑 나사 2개**<br>웹캠 밑에 깔리고 M3 x 8이 2.2 mm만 물림 | 웹캠 받침을 왼쪽으로 10 mm 옮겨 나사 자리를 받침 밖에 둠 | 같음 | <img src="../docs/img/badge_match.svg" alt="일치" height="20"> | |
+| **7** | **오른쪽 뚜껑 나사 2개**<br>웹캠 밑에 깔리고 M3 x 8이 2.2 mm만 물림 | 웹캠 받침을 왼쪽으로 10 mm 옮겨 나사 자리를 받침 밖에 둠 | 손잡이를 돌릴 자리까지 18 mm 옮김 | <img src="../docs/img/badge_match.svg" alt="일치" height="20"> | |
 | **8** | **받침 90 x 44 x 8**<br>베드에 놓으면 케이스 바닥이 양쪽 47.9 mm 허공 | 받침 삭제. 바닥이 평평해 그대로 베드에 놓음 | 같음 | <img src="../docs/img/badge_match.svg" alt="일치" height="20"> | |
 | **9** | **선반 턱 3 x 3**<br>직각 오버행. 개구부 58.1 mm가 라파이 58.7 mm보다 좁음 | 아래 45° 모따기. 라파이 구간은 폭 2 mm(개구부 60.1), 그 밖은 3.5 mm | 같음 | <img src="../docs/img/badge_match.svg" alt="일치" height="20"> | |
 | **10** | **뒤벽 창 54 x 8**<br>아랫변이 PCB 윗면 높이라 플러그 몸통이 걸림 | 아랫변을 PCB 윗면보다 4 mm 낮춤. 오디오 잭부터 USB-C까지 57 x 12.5 | 같음 | <img src="../docs/img/badge_hold.svg" alt="보류" height="20"> | `usbOver` |

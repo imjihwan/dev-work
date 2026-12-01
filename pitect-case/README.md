@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/img/banner.svg" width="100%" alt="PI-TECT 케이스 도면 피드백 리포트. 수정 항목 10개, 개선 항목 9개, 출력용 모델 2개, 자동 검사 48/48 통과">
+  <img src="docs/img/banner.svg" width="100%" alt="PI-TECT 케이스 도면 피드백 리포트. 수정 항목 10개, 개선 항목 9개, 출력용 모델 2개, 자동 검사 53/53 통과">
 </p>
 
 <p align="center">
@@ -46,14 +46,14 @@
 <img src="docs/img/version_1.png" width="100%" alt="모델 1 분해도"><br>
 원본 구조 그대로, 리포트 1의 10가지만 반영<br>
 높이 123.1 mm · 뚜껑 M3 4개 · 라파이 M2.5 4개<br>
-<a href="models/M1_case.stl">케이스</a> · <a href="models/M1_lid.stl">뚜껑</a> · <a href="models/shelf.stl">선반</a>
+<a href="models/M1_case.stl">케이스</a> · <a href="models/M1_lid.stl">뚜껑</a> · <a href="models/M1_shelf.stl">선반</a>
 </td>
 <td width="50%" align="center" valign="top">
 <h4>모델 2 · 개선형</h4>
 <img src="docs/img/version_2.png" width="100%" alt="모델 2 분해도"><br>
 구매 부품은 그대로, 리포트 2의 개선까지 반영<br>
-높이 125.7 mm · 후크 + M3 2개 · 라파이 핀 2 + M2.5 2개<br>
-<a href="models/M2_case.stl">케이스</a> · <a href="models/M2_lid.stl">뚜껑</a> · <a href="models/shelf.stl">선반</a>
+높이 125.7 mm · 후크 + 손잡이 나사 2개 · 라파이 핀 2 + M2.5 2개<br>
+<a href="models/M2_case.stl">케이스</a> · <a href="models/M2_lid.stl">뚜껑</a> · <a href="models/M2_shelf.stl">선반</a> · <a href="models/M2_knob.stl">손잡이</a>
 </td>
 </tr>
 </table>
@@ -61,14 +61,17 @@
 |  | 원본 도면 | 모델 1 · 원본 충실형 | 모델 2 · 개선형 |
 |---|---|---|---|
 | **전체 높이** | 112.1 mm | 123.1 mm | 125.7 mm |
-| **뚜껑 고정** | M3 4개 (왼쪽 2개는 조립 불가) | M3 셀프탭 4개 | 왼쪽 후크 + M3 2개 (열삽입 인서트) |
+| **뚜껑 고정** | M3 4개 (왼쪽 2개는 조립 불가) | M3 셀프탭 4개 | 왼쪽 후크 + 손으로 돌리는 손잡이 나사 2개 (열삽입 인서트). 공구 불필요 |
 | **라파이 고정** | M2.5 4개 (위치 어긋남) | M2.5 4개 | 위치 핀 2개 + M2.5 2개 |
 | **나사 수** | 8개 | 8개 | 4개 |
 | **통풍 · 스트랩 걸이 · 케이블 고리** | 없음 | 없음 | 있음 |
 | **포트 창 브리지** | 58 mm | 58 mm (처짐 감수) | 떼어내는 리브로 19 mm 이하 |
+| **선반 · 빵판 고정** | 올려놓기만 함 | 올려놓기만 함 | 선반 기둥 4개를 뚜껑이 눌러 들리지 않음 |
+| **웹캠 케이블** | 뚜껑 구멍 (웹캠 밑에 깔림) | 바깥으로 돌림 | 받침 뒷벽 홈 → 뒤벽 고리 2개 → USB 창 |
+| **긴 벽** | 2.4 mm | 2.4 mm | 윗단 바깥에 보강 턱 (휨 감소) |
 | **맞는 경우** | | 원본 설계를 그대로 살리고 싶을 때 | 실제로 오래 쓸 때 |
 
-선반은 두 모델이 같은 파일을 씁니다. 시험 조각은 [창](models/test_window.stl)과 [바닥](models/test_floor.stl) 두 개입니다.
+선반은 모델마다 따로 있습니다(모델 2는 기둥 4개 포함). 시험 조각은 [창](models/test_window.stl)과 [바닥](models/test_floor.stl) 두 개입니다.
 
 > [!TIP]
 > GitHub에서 STL 파일을 누르면 3D로 돌려 볼 수 있습니다. 크기와 출력 방향은 **[모델과 STL](reports/models.md)** 에 있습니다.
@@ -120,7 +123,7 @@
 
 - **2층 구조는 유지** · 풀사이즈 빵판을 쓰는 한 라파이 위에 선반을 얹는 구조가 가장 효율적입니다
 - **높이는 112.1 → 123.1 / 125.7 mm** · 외부 받침 8 mm를 없애고 점퍼선 공간 20 mm를 확보했습니다
-- **모델 2의 뚜껑은 후크 + 나사 2개** · 한쪽 끝은 후크에 끼우고 반대쪽만 인서트에 나사로 잠급니다. 스냅과 슬라이드 방식은 레퍼런스 검토 끝에 제외했습니다
+- **모델 2의 뚜껑은 후크 + 손잡이 나사 2개** · 한쪽 끝은 후크에 끼우고 반대쪽만 인서트에 손으로 돌려 잠급니다. 스냅과 슬라이드 방식은 레퍼런스 검토 끝에 제외했습니다
 
 <p align="center"><img src="docs/img/join_hook_screw.svg" width="45%" alt="후크 + 나사 단면"></p>
 
@@ -143,7 +146,7 @@
 | **[리포트 1. 수정 목록](reports/1-fix.md)** | 안 고치면 안 되는 10가지. 원본 수치, 모델별 반영 내용, 교차 검토 |
 | **[리포트 2. 개선 목록](reports/2-improve.md)** | 고치면 나아지는 9가지와 모델별 반영 여부 |
 | **[리포트 3. 설계 방향](reports/3-direction.md)** | 층별 높이, 모델 2의 결합 방식을 고른 근거 |
-| **[모델과 STL](reports/models.md)** | 두 모델 비교, STL 7개의 크기와 출력 방향 |
+| **[모델과 STL](reports/models.md)** | 두 모델 비교, STL 9개의 크기와 출력 방향 |
 | **[파라메트릭 적용 기능](reports/parametric.md)** | 실측값을 넣어 STL을 다시 만드는 방법과 변수 설명 |
 | **[모델 최종 검수](reports/final-check.md)** | STL 검수 결과, 검증 범위와 한계 |
 | **[출력 가이드](reports/print-guide.md)** | 출력 전에 잴 값, 시험 조각, 출력과 조립 순서 |
