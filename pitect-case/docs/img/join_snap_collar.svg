@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 440 220" width="440" height="220" role="img" aria-label="갈라진 칼라 스냅 단면. 뚜껑 밑면의 고리 홈 안에 십자로 갈라진 칼라가 있고, 케이스 보스 위의 관이 홈에 들어가 칼라를 감싸 쥔다">
+  <rect width="440" height="220" fill="#ffffff"/>
+  <!-- 뚜껑 (위) -->
+  <path d="M20 40 H420 V100 H300 V60 H280 V100 H250 V60 H190 V100 H160 V60 H140 V100 H20 Z" fill="#f6c58f" stroke="#a0561a" stroke-width="2"/>
+  <!-- 칼라 가운데 구멍 + 접시머리 자리 -->
+  <path d="M210 40 L196 40 L205 52 L205 100 L235 100 L235 52 L244 40 Z" fill="#ffffff" stroke="#a0561a" stroke-width="2"/>
+  <!-- 십자 홈 (칼라 아래쪽) -->
+  <rect x="214" y="72" width="12" height="28" fill="#ffffff" stroke="#a0561a" stroke-width="1.5"/>
+  <!-- 케이스 보스와 관 (아래) -->
+  <path d="M120 200 V110 H140 V62 L146 56 H158 V110 H282 V56 H294 L300 62 V110 H320 V200 Z" fill="#c9d3de" stroke="#4b5d70" stroke-width="2"/>
+  <rect x="210" y="110" width="20" height="90" fill="#ffffff" stroke="#4b5d70" stroke-width="1.5"/>
+  <!-- 간섭 표시 -->
+  <path d="M158 60 v38 M282 60 v38" stroke="#c62f2f" stroke-width="3"/>
+  <text x="330" y="30" font-family="sans-serif" font-size="14" fill="#a0561a">뚜껑</text>
+  <text x="330" y="190" font-family="sans-serif" font-size="14" fill="#4b5d70">케이스 보스</text>
+  <text x="300" y="82" font-family="sans-serif" font-size="13" fill="#4b5d70">관</text>
+  <text x="168" y="86" font-family="sans-serif" font-size="13" fill="#a0561a">칼라</text>
+  <text x="30" y="132" font-family="sans-serif" font-size="12" fill="#c62f2f">빨강: 칼라가 관 안쪽을</text>
+  <text x="30" y="148" font-family="sans-serif" font-size="12" fill="#c62f2f">0.1 mm 눌러 쥐는 자리</text>
+  <text x="250" y="140" font-family="sans-serif" font-size="12" fill="#586474">가운데: 접시머리 M3 (선택)</text>
+</svg>

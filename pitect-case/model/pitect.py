@@ -1,9 +1,9 @@
 """PI-TECT 삼각대용 통합 케이스: 파라메트릭 모델 (파이썬 판, 단위 mm)
 
-model/pitect.js와 같은 형상을 만든다. 실측값을 바꾸면 두 모델의 STL 9개가 다시 계산된다.
+model/pitect.js와 같은 형상을 만든다. 실측값을 바꾸면 두 모델의 STL 8개가 다시 계산된다.
   좌표: x = 길이(중심 0, -x 쪽이 라파이 USB/랜), y = 폭(중심 0, +y = 뒤, 전원/HDMI 쪽), z = 높이(케이스 바깥 바닥 0)
   모델 1 = 원본 충실형: 원본 도면 구조에 꼭 필요한 수정만 반영. 뚜껑 M3 4개, 라파이 M2.5 4개
-  모델 2 = 개선형: 구매 부품 규격은 그대로 두고 출력물을 개선. 뚜껑은 후크 + 손잡이 나사 2개(열삽입 인서트)
+  모델 2 = 개선형: 구매 부품 규격은 그대로 두고 출력물을 개선. 뚜껑은 네 귀의 갈라진 칼라 스냅(눌러 끼움, 나사 선택)
 
 필요한 패키지: manifold3d, numpy
   pip install manifold3d==3.5.5 numpy
@@ -39,8 +39,8 @@ DEFAULTS = dict(
     nutFloor=1.2,                       # 너트 아래 남기는 살. 삼각대 나사(돌출 4.5~5.5)가 3 mm 넘게 물리도록 얇게
     nutX=28,                            # 너트 보스 x 위치. SD 카드를 빼는 길(약 16 mm)을 비워 둠
     ledX=-55, ledXOrig=-50, ledHole=6.4,  # LED 구멍 위치 (모델 2 / 모델 1 = 원본 도면)
-    insert=1,                           # 모델 2 뚜껑 나사: 1 = M3 열삽입 인서트(구멍 Ø4.0), 0 = M3 셀프탭(구멍 Ø2.6)
-    camShift=18, camShiftOrig=10,       # 웹캠 받침 오른쪽 끝과 케이스 끝 사이 (모델 2는 손잡이 자리만큼 더 띄움 / 모델 1)
+    snapFit=0.10,                       # 모델 2 뚜껑 스냅: 칼라 바깥과 관 안쪽의 반지름 간섭 (클수록 빡빡함)
+    shelfSnap=0.5,                      # 모델 2 선반 스냅 돌기가 벽 안면을 넘는 양 (클수록 빡빡함)
     camCable=10,                        # 모델 2 받침 뒷벽의 웹캠 케이블 홈 폭
 )
 NAMES = {'1': '원본 충실형', '2': '개선형'}
@@ -70,14 +70,15 @@ def dims(P):
     gpio_c = D.pcbX1 - 32.5
     D.gpio0, D.gpio1 = gpio_c - 28, gpio_c + 28
     D.bwX0, D.bwX1 = D.pcbX1 - 54.0 - 6.5, D.pcbX1 - 11.2 + 7.5        # 뒤벽 창: 오디오 잭 ~ USB-C
-    D.cx1 = D.hx - P.camShift
+    D.cx1 = D.hx - 10
     D.cx0 = D.cx1 - (P.camL + P.camFit + 2 * P.wall)                    # 웹캠 받침 바깥 x 범위
     D.zWin0, D.zWin1 = D.zPcbBot - 0.5, D.zPiTop + 1.6                  # USB/랜 창 (브리지 처짐 여유 1.6)
     D.bx0 = P.bbL / 2 + 0.8
     D.bossX, D.bossY = (D.bx0 + D.ix) / 2, 18                           # 오른쪽 보스
     D.nutTop = P.nutFloor + P.nutT + 0.8
     D.outL, D.outW = 2 * D.hx, 2 * D.hy
-    D.earXs = [(-D.ix - 0.3, -D.ix + 6), (D.cx0 - 16, D.cx0 - 4), (D.ix - 6, D.ix + 0.3)]    # 모델 2 케이스의 귀 x 범위
+    D.pegs = [(sx * (D.ix - 2.4), sy * D.bossY) for sx in (-1, 1) for sy in (-1, 1)]   # 모델 2 뚜껑 스냅 네 자리
+    D.shelfSnaps = [(-40, 1), (40, 1), (15, -1), (60, -1)]                            # 모델 2 선반 스냅 (x, 뒤 +1 / 앞 -1)
     D.xw = D.pcbX1 + 14                                                 # 선반 턱이 넓어지는 자리. 라파이를 오른쪽으로 비켜 내릴 길을 비움
     return D
 
@@ -164,28 +165,25 @@ def build_case(P, D, ver):
     add += [ledge(1, 2.0, -ix - 0.3, D.xw), ledge(1, 3.5, D.xw, ix + 0.3)]
     add += [ledge(-1, 2.0, -ix - 0.3, D.gpio0), ledge(-1, 2.0, D.gpio1, D.xw), ledge(-1, 3.5, D.xw, ix + 0.3)]
 
-    # 왼쪽 벽 (USB/랜 창 위, 아래 45°).
-    # 모델 1: 원본의 왼쪽 뚜껑 기둥 2개를 라파이 포트 위에서 시작하는 보스로 옮김 (M3 셀프탭 Ø2.6). 빵판 멈춤 겸용
-    # 모델 2: 선반·빵판 멈춤 리브만 둠 (뚜껑은 후크가 잡음)
+    # 왼쪽 보스 2개 (USB/랜 창 위에서 시작, 아래 45°). 원본의 왼쪽 뚜껑 기둥을 라파이 포트 위로 옮긴 것. 빵판 멈춤 겸용
     rz = D.zWin1 + 0.5
+    lw = 4.2 if plus else 3.7
     for s in (-1, 1):
-        if plus:
-            add.append(prism_y([(-ix - 0.3, rz - 0.3), (-ix + 7.2, rz + 7.2), (-ix + 7.2, D.zBbTop - 2.8), (-ix - 0.3, D.zBbTop - 2.8)], s * D.bossY - 1.5, s * D.bossY + 1.5))
-        else:
-            add.append(prism_y([(-ix - 0.3, rz - 0.3), (-ix + 7.2, rz + 7.2), (-ix + 7.2, zRim), (-ix - 0.3, zRim)], s * D.bossY - 3.7, s * D.bossY + 3.7))
-            cut.append(cyl(-D.bossX, s * D.bossY, zRim - 12, zRim + 1, 1.3, 32))
-
-    # 오른쪽 보스 2개 (선반 멈춤 겸용). 모델 1은 M3 셀프탭 Ø2.6.
-    # 모델 2는 열삽입 인서트(Ø4.0 x 6.7, 아래는 나사 끝이 들어갈 Ø3.2)이고 보스를 넓힘. insert=0이면 셀프탭
-    ins = plus and P.insert >= 0.5
-    bw = 4.5 if ins else 3.7
+        add.append(prism_y([(-ix - 0.3, rz - 0.3), (-ix + 7.2, rz + 7.2), (-ix + 7.2, zRim), (-ix - 0.3, zRim)], s * D.bossY - lw, s * D.bossY + lw))
+    # 오른쪽 보스 2개 (선반 멈춤 겸용)
+    bw = 4.5 if plus else 3.7
     for s in (-1, 1):
         add.append(box(D.bx0, ix + 0.3, s * D.bossY - bw, s * D.bossY + bw, P.floor - 0.3, zRim))
-        if ins:
-            cut.append(cyl(D.bossX, s * D.bossY, zRim - 6.7, zRim + 1, 2.0, 32))
-            cut.append(cyl(D.bossX, s * D.bossY, zRim - 12, zRim - 6.6, 1.6, 32))
-        else:
-            cut.append(cyl(D.bossX, s * D.bossY, zRim - 12, zRim + 1, 1.3, 32))
+    if plus:
+        # 뚜껑 스냅의 관 4개: 뚜껑의 갈라진 칼라를 감싸 쥠. 가운데는 접시머리 M3를 더 박을 수 있는 Ø2.6 구멍
+        add += snap_tubes(P, D)
+        for x, y in D.pegs:
+            cut.append(cyl(x, y, zRim - 10, zRim + 3, 1.3, 32))
+    else:
+        # 모델 1: 원본처럼 네 귀퉁이 M3 셀프탭 Ø2.6
+        for x in (-D.bossX, D.bossX):
+            for s in (-1, 1):
+                cut.append(cyl(x, s * D.bossY, zRim - 12, zRim + 1, 1.3, 32))
 
     # 삼각대 너트 보스: 케이스 안쪽에서 너트를 넣고, 너트 아래에 살을 남김
     add.append(cyl(P.nutX, 0, P.floor - 0.3, D.nutTop, 10, 64))
@@ -217,13 +215,10 @@ def build_case(P, D, ver):
         for s in (-1, 1):
             add.append(prism_x([(s * (hy - 0.3), zRim - 5.0), (s * (hy + 2.0), zRim - 2.7), (s * (hy + 2.0), zRim), (s * (hy - 0.3), zRim)], -hx, hx))
 
-        # 왼쪽 벽을 올려 뚜껑 끝을 누르는 45° 후크 + 뚜껑 옆면을 잡는 귀 (왼쪽 모서리, 받침 왼쪽, 오른쪽 모서리)
-        add.append(box(-hx, -ix, -hy, hy, zRim - 0.3, zRim + 3.9))
-        add.append(prism_y([(-ix - 0.3, zRim + 0.9), (-ix + 2.7, zRim + 3.9), (-ix - 0.3, zRim + 3.9)], -28, 28))
-        for s in (-1, 1):
-            y0, y1 = _span(s * hy, s * (hy - 1.2))
-            for x0, x1 in D.earXs:
-                add.append(box(x0, x1, y0, y1, zRim - 0.3, zRim + 3.4))
+        # 선반 스냅 홈: 긴 벽 안면에 깊이 0.8, 높이 2.0. 선반 가장자리 돌기가 눌려 들어와 걸림 (윗면 0.8 mm 평평한 처마)
+        for x, s in D.shelfSnaps:
+            y0, y1 = _span(s * (iy - 0.01), s * (iy + 0.8))
+            cut.append(box(x - 5.5, x + 5.5, y0, y1, zShelf, zShelf + 2.0))
 
         # 넓은 창 2곳의 브리지를 3등분하는 떼어내는 리브 (위 0.8, 밑동 1.6, 출력 후 니퍼로 제거)
         wy0, wy1 = D.pcbY0 - 1, D.pcbY1 + 1
@@ -241,27 +236,46 @@ def build_case(P, D, ver):
     return union([union([shell] + add) - union(cut)] + tear)
 
 
+def snap_tubes(P, D):
+    """모델 2 케이스 쪽 스냅: 보스 윗면에서 솟은 관 (안 Ø6.0, 밖 Ø7.8, 높이 2.4, 위 바깥 모따기 0.4)."""
+    z = D.zRim
+    out = []
+    for x, y in D.pegs:
+        tube = union([cyl(x, y, z - 0.3, z + 2.0, 3.9, 48), cone(x, y, z + 2.0, z + 2.4, 3.9, 3.5, 48)]) - cyl(x, y, z - 1, z + 3, 3.0, 48)
+        out.append(tube)
+    return out
+
+
+def snap_sockets(P, D):
+    """모델 2 뚜껑 쪽 스냅 (참고: Junction Box Clip Board의 소켓).
+    뚜껑 밑면에서 깊이 2.6의 고리 홈(반지름 3.0~4.0)을 파고, 가운데 남은 칼라를 십자로 갈라 안쪽으로 휘게 한다.
+    칼라는 판과 같은 방향(XY)으로 휘므로 층을 가로질러 휘는 세로 스냅보다 강하다. 가운데는 접시머리 M3 구멍"""
+    z, top = D.zRim, D.zRim + 3.4
+    rc = 3.0 + P.snapFit                                             # 칼라 바깥 반지름: 관 안쪽보다 snapFit만큼 큼
+    cut = []
+    for x, y in D.pegs:
+        collar = union([cone(x, y, z - 0.01, z + 0.4, rc - 0.3, rc, 48), cyl(x, y, z + 0.4, z + 2.61, rc, 48)])
+        collar = collar - cyl(x, y, z - 1, top + 1, 1.7, 32)                     # 가운데 M3 통과 Ø3.4
+        collar = collar - box(x - 0.4, x + 0.4, y - 5, y + 5, z - 1, z + 2.0) - box(x - 5, x + 5, y - 0.4, y + 0.4, z - 1, z + 2.0)   # 십자 홈 (뿌리 0.6 남김)
+        groove = union([cyl(x, y, z - 1, z + 2.6, 4.0, 48), cone(x, y, z - 0.01, z + 0.5, 4.5, 4.0, 48)])   # 고리 홈 바깥 Ø8.0 (관과 0.1 틈) + 입구 모따기
+        cut.append(groove - collar)
+        cut.append(cone(x, y, top - 1.5, top + 0.01, 1.7, 3.2, 32))              # 접시머리 자리 (나사는 선택)
+    return cut
+
+
 def build_lid(P, D, ver):
     """뚜껑, 뚜껑 판 윗면 z, 웹캠이 놓이는 면 z를 돌려준다."""
     ix, iy, hx, hy, zRim, cx0, cx1 = D.ix, D.iy, D.hx, D.hy, D.zRim, D.cx0, D.cx1
     plus = ver == '2'
     top = zRim + 3.4
     add, cut = [], []
+    plate = box(-hx, hx, -hy, hy, zRim, top)
     if plus:
-        xL = -ix + 0.3
-        plate = box(xL, hx, -hy, hy, zRim, top)
-        for s in (-1, 1):
-            y0, y1 = _span(s * (hy - 1.45), s * (hy + 1))
-            for x0, x1 in D.earXs:
-                cut.append(box(x0 - (0.7 if x0 < -ix else 0.3), x1 + (0.7 if x1 > ix else 0.3), y0, y1, zRim - 1, top + 1))
-        cut.append(prism_y([(xL - 0.5, zRim + 0.5), (xL + 2.41, top + 0.01), (xL - 0.5, top + 0.01)], -hy - 1, hy + 1))   # 후크에 물리는 45° 끝
-        screws = [D.bossX]
+        cut += snap_sockets(P, D)
     else:
-        plate = box(-hx, hx, -hy, hy, zRim, top)
-        screws = [-D.bossX, D.bossX]                                                                                      # 원본대로 네 귀퉁이
-    for x in screws:
-        for s in (-1, 1):
-            cut.append(cyl(x, s * D.bossY, zRim - 1, top + 1, 1.7, 32))                                                   # M3 Ø3.4
+        for x in (-D.bossX, D.bossX):                                                                                     # 원본대로 네 귀퉁이
+            for s in (-1, 1):
+                cut.append(cyl(x, s * D.bossY, zRim - 1, top + 1, 1.7, 32))                                               # M3 Ø3.4
     cut += [cyl(P.ledX, 0, zRim - 1, top + 1, P.ledHole / 2), cone(P.ledX, 0, zRim - 0.01, zRim + 1, P.ledHole / 2 + 1, P.ledHole / 2)]
 
     # 웹캠 받침. 앞쪽은 턱 4 mm만 남기고 개방.
@@ -281,25 +295,16 @@ def build_lid(P, D, ver):
     return union([plate] + add) - union(cut), top, cf
 
 
-def build_shelf(P, D, posts=False):
+def build_shelf(P, D, snaps=False):
     hw, hl, r = (D.inW - 0.8) / 2, P.bbL / 2 + 0.5, P.bbW / 2 + 0.4
     plate = box(-hl, hl, -hw, hw, 0, P.shelfT)
     add = [box(-hl + 3, hl - 3, r, r + 1.8, P.shelfT - 0.3, P.shelfT + 6), box(D.gpio1 + 4, hl - 3, -r - 1.8, -r, P.shelfT - 0.3, P.shelfT + 6)]
-    if posts:
-        # 뚜껑 밑면 0.3 mm 아래까지 올라오는 기둥 4개: 뚜껑을 닫으면 선반이 위로 들리지 않음. 빵판 바깥 여백에 세움
-        top = D.zRim - D.zShelf - 0.3
-        for x0, s in ((-64, 1), (56, 1), (D.gpio0 - 14, -1), (56, -1)):
-            y0, y1 = _span(s * r, s * hw)
-            add.append(box(x0, x0 + 8, y0, y1, P.shelfT - 0.3, top))
+    if snaps:
+        # 가장자리 스냅 돌기 4개 (길이 10): 아래 45° 유도면으로 벽을 밀고 내려가 벽 홈에 걸림. 위는 30°라 세게 당기면 빠짐
+        b = (D.iy - hw) + P.shelfSnap                                    # 선반 가장자리에서 튀어나오는 양
+        for x, s in D.shelfSnaps:
+            add.append(prism_x([(s * (hw - 0.3), 0), (s * (hw + b), b + 0.3), (s * (hw + b), b + 0.7), (s * (hw - 0.3), b + 0.7 + (b + 0.3) * 0.577)], x - 5, x + 5))
     return union([plate] + add) - box(D.gpio0, D.gpio1, -hw - 1, -hw + 4.5, -1, P.shelfT + 1)
-
-
-def build_knob():
-    """M3 육각머리 볼트를 끼워 손으로 돌리는 손잡이 (Ø14 x 10). 머리를 베드에 놓지 않고 넓은 면을 베드에 둔다."""
-    body = cyl(0, 0, 0, 10, 7.0, 48)
-    cut = [cyl(0, 0, -1, 11, 1.7, 32), hexp(0, 0, 3.0, 11, 5.7)]                       # M3 통과 구멍 + 볼트 머리(대변 5.5) 자리
-    cut += [cyl(7.6 * math.cos(math.radians(45 * k)), 7.6 * math.sin(math.radians(45 * k)), 1.2, 11, 1.6, 16) for k in range(8)]   # 손가락 홈
-    return body - union(cut)
 
 
 def keepouts(P, D):
@@ -403,12 +408,12 @@ def build(user=None):
 
     for ver in '12':
         # 모델 1은 라파이 위 여유와 LED 위치를 원본 도면 수치로 둔다
-        P = P0 if ver == '2' else SimpleNamespace(**{**vars(P0), 'piClear': P0.piClearOrig, 'ledX': P0.ledXOrig, 'camShift': P0.camShiftOrig})
+        P = P0 if ver == '2' else SimpleNamespace(**{**vars(P0), 'piClear': P0.piClearOrig, 'ledX': P0.ledXOrig})
         D = dims(P)
         if ver == '2':
             D2 = D
         tag = f'모델 {ver}'
-        shelf = build_shelf(P, D, posts=(ver == '2'))    # 모델 1은 원본 선반, 모델 2는 뚜껑이 눌러 주는 기둥이 달림
+        shelf = build_shelf(P, D, snaps=(ver == '2'))    # 모델 1은 원본 선반, 모델 2는 벽 홈에 걸리는 스냅 돌기가 달림
         shelf_asm = shelf.translate([0, 0, D.zShelf])
         ko = keepouts(P, D)
         bread_box = [-P.bbL / 2, P.bbL / 2, -P.bbW / 2, P.bbW / 2, D.zShelfTop, D.zBbTop]
@@ -437,7 +442,14 @@ def build(user=None):
         chk(f'{tag}: SD 카드를 빼는 경로', ivol(cs, sd), ivol(cs, sd) < 0.01, '겹침 부피 mm³')
         chk(f'{tag}: 케이스 ↔ 선반', ivol(cs, shelf_asm), ivol(cs, shelf_asm) < 0.01, '겹침 부피 mm³')
         chk(f'{tag}: 케이스 ↔ 빵판', ivol(cs, bread), ivol(cs, bread) < 0.01, '겹침 부피 mm³')
-        chk(f'{tag}: 케이스 ↔ 뚜껑', ivol(cs, lid), ivol(cs, lid) < 0.01, '겹침 부피 mm³')
+        if ver == '2':
+            tubes = union(snap_tubes(P, D))
+            v = ivol(cs - tubes, lid)
+            chk(f'{tag}: 케이스 ↔ 뚜껑 (스냅 관 제외)', v, v < 0.01, '겹침 부피 mm³')
+            v = ivol(tubes, lid)
+            chk(f'{tag}: 뚜껑 스냅 칼라 ↔ 관', v, 3 < v < 40, '의도한 끼움 간섭 mm³ (4곳 합, 3~40)')
+        else:
+            chk(f'{tag}: 케이스 ↔ 뚜껑', ivol(cs, lid), ivol(cs, lid) < 0.01, '겹침 부피 mm³')
         chk(f'{tag}: 뚜껑 ↔ 웹캠', ivol(lid, cam), ivol(lid, cam) < 0.01, '겹침 부피 mm³')
         chk(f'{tag}: 뚜껑 ↔ 빵판 위 {jz:g} mm 공간', ivol(lid, jumper_zone), ivol(lid, jumper_zone) < 0.01, '겹침 부피 mm³')
         # 라파이를 넣는 길: 오른쪽으로 8 mm 비켜 내리고, 핀 높이만큼 띄운 채 왼쪽으로 민 뒤 내려놓는다
@@ -447,18 +459,16 @@ def build(user=None):
         worst = max(ivol(cs, pi.translate(t)) for t in path)
         chk(f'{tag}: 라파이를 넣는 경로', worst, worst < 0.01, '경로 중 최대 겹침 mm³')
         if ver == '2':
-            up = ivol(cs, lid.translate([0, 0, 1.2]))
-            chk(f'{tag}: 뚜껑을 1.2 mm 들면 후크에 걸리는가', up, up > 0.05, '걸림 부피 mm³ (0보다 커야 고정됨)')
-            chk(f'{tag}: 뚜껑 ↔ 선반', ivol(lid, shelf_asm), ivol(lid, shelf_asm) < 0.01, '겹침 부피 mm³')
-            hold = ivol(lid, shelf_asm.translate([0, 0, 1.0]))
-            chk(f'{tag}: 선반을 1 mm 들면 뚜껑에 막히는가', hold, hold > 0.05, '걸림 부피 mm³ (0보다 커야 고정됨)')
-            knob = build_knob()
-            push('M2_knob', '2', '손잡이 (2개 출력)', knob, [D.bossX, D.bossY, top], 'pin', '넓은 면을 베드에')
-            worst_k = max(ivol(lid, knob.rotate([0, 0, a]).translate([D.bossX, sy * D.bossY, top])) for a in (0, 15, 22.5, 30) for sy in (-1, 1))
-            chk(f'{tag}: 손잡이 ↔ 뚜껑 (돌릴 때)', worst_k, worst_k < 0.01, '겹침 부피 mm³')
+            v = ivol(lid, shelf_asm)
+            chk(f'{tag}: 뚜껑 ↔ 선반', v, v < 0.01, '겹침 부피 mm³')
+            hold = ivol(cs, shelf_asm.translate([0, 0, 1.0]))
+            chk(f'{tag}: 선반을 1 mm 들면 벽 홈에 걸리는가', hold, hold > 0.05, '걸림 부피 mm³ (0보다 커야 고정됨)')
             # 시험 조각
             push('test_window', '2', '시험 조각: USB/랜 창 + 떼어내는 리브', cs ^ box(-D.hx - 1, -D.ix + 8, -D.hy - 1, D.hy + 1, -1, D.zWin1 + 3), None, 'test', '브리지 처짐과 리브 제거 확인')
             push('test_floor', '2', '시험 조각: 라파이 바닥 + 너트 보스', cs ^ box(-D.hx - 1, P.nutX + 13, -D.hy - 10, D.hy + 10, -1, 12), None, 'test', '스탠드오프·핀·창·너트 맞춤 확인')
+            # 스냅 시험 조각: 오른쪽 뒤 모서리 한 곳의 관(보스 윗부분)과 뚜껑 소켓
+            px, py = D.pegs[3]
+            push('test_snap', '2', '시험 조각: 뚜껑 스냅 (관 + 소켓)', union([cs ^ box(px - 6, D.hx + 1, py - 6, D.hy + 1, D.zRim - 4, D.zRim + 3), (lid ^ box(px - 6, D.hx + 1, py - 6, D.hy + 1, D.zRim - 1, top)).translate([0, -26, -4])]), None, 'test', '끼움 세기 확인. 두 조각을 떼어 눌러 끼워 봄')
 
     for p in parts:
         m = p['mesh']

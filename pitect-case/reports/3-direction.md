@@ -11,10 +11,10 @@
 | **빵판 위 공간** | 1.2 mm | 20.2 mm. 듀폰 점퍼가 들어가는 높이 | 같음 |
 | **라파이와 선반 사이** | 3 mm | 3 mm (원본대로) | 8 mm. GPIO 선이 꺾일 자리와 방열판 공간 |
 | **삼각대 결합** | 외부 받침 + 아래로 열린 너트 포켓 | 받침 삭제, 케이스 안쪽 너트 보스 | 같음 + 눌림 리브 |
-| **웹캠 받침** | 이중 바닥, 뚜껑 오른쪽 끝 | 이중 바닥 유지, 왼쪽으로 10 mm 이동 | 뚜껑 판이 바닥, 왼쪽으로 18 mm 이동 (손잡이 자리) |
+| **웹캠 받침** | 이중 바닥, 뚜껑 오른쪽 끝 | 이중 바닥 유지, 왼쪽으로 10 mm 이동 | 뚜껑 판이 바닥, 왼쪽으로 10 mm 이동 |
 | **웹캠 케이블** | 뚜껑 구멍으로 내부 연결 | 바깥으로 돌려 USB 창에 연결 | 받침 뒷벽 홈 → 뒤벽 고리 2개 → USB 창 |
-| **뚜껑 결합** | M3 4개 | M3 4개 (왼쪽 보스를 포트 위로) | 후크 + 손잡이 나사 2개 (열삽입 인서트) |
-| **선반 · 빵판 고정** | 올려놓기만 함 | 올려놓기만 함 | 선반 기둥 4개가 뚜껑 밑 0.3 mm까지 올라와 뚜껑을 닫으면 들리지 않음 |
+| **뚜껑 결합** | M3 4개 | M3 4개 (왼쪽 보스를 포트 위로) | 갈라진 칼라 스냅 4곳 (공구 없음, 나사 선택) |
+| **선반 · 빵판 고정** | 올려놓기만 함 | 올려놓기만 함 | 선반 가장자리 스냅 돌기 4개가 벽 홈에 걸림 |
 | **긴 벽** | 두께 2.4 | 같음 | 윗단 바깥에 보강 턱 (폭 2.3, 높이 5, 아래 45°) |
 | **라파이 고정** | M2.5 4개 | M2.5 4개 | 위치 핀 2개 + M2.5 2개 |
 
@@ -38,28 +38,37 @@
 > [!NOTE]
 > 모델 1은 라파이와 선반 사이가 원본대로 3 mm입니다. GPIO 헤더에 듀폰 점퍼를 꽂으면 선이 꺾일 자리가 약 4 mm뿐이라 빡빡합니다. 배선이 많으면 모델 2가 낫습니다.
 
-## 모델 2의 뚜껑 결합: 후크 + 손잡이 나사 2개
+## 모델 2의 뚜껑 결합: 갈라진 칼라 스냅 4곳
 
-<p align="center"><img src="../docs/img/join_hook_screw.svg" width="50%" alt="후크 + 나사 단면"></p>
+<p align="center"><img src="../docs/img/join_snap_collar.svg" width="70%" alt="갈라진 칼라 스냅 단면"></p>
 
-- **원리** · 뚜껑 왼쪽 끝을 케이스 벽 위 45° 후크 밑에 끼우고, 오른쪽만 나사 2개로 잠급니다
-- **옆 방향 고정** · 케이스에서 올라온 귀 6개(왼쪽 모서리, 받침 왼쪽, 오른쪽 모서리)가 뚜껑 옆면을 잡습니다
-- **나사** · 오른쪽 보스에 M3 열삽입 인서트를 넣고, M3 x 12 육각볼트를 끼운 출력 손잡이(Ø14)로 손으로 돌려 잠급니다. 공구가 필요 없습니다. 웹캠 받침을 18 mm 왼쪽으로 옮겨 손잡이를 돌릴 자리를 냈습니다. 인서트가 없으면 `insert=0`으로 다시 생성해 M3 x 10 셀프탭 나사를 씁니다
-- **주의** · 후크가 뚜껑 판 위로 0.5 mm 올라옵니다. 뚜껑은 왼쪽 끝을 기울여 끼운 뒤 오른쪽을 내립니다
+<p align="center"><img src="../docs/img/snap_detail.png" width="70%" alt="스냅 시험 조각을 아래에서 본 모습. 왼쪽은 케이스 보스와 관, 오른쪽은 뚜껑 소켓의 고리 홈과 십자로 갈라진 칼라"><br><sub>스냅 시험 조각을 뒤집어 본 모습. 오른쪽 뚜껑 조각의 고리 홈 안에 십자로 갈라진 칼라가 있습니다</sub></p>
 
-### 이 방식을 고른 근거
+참고한 것은 Junction Box Clip Board(`Junction+Box+Clip+Board.step`, 출처 미상의 배전함 장착판 모델)의 바닥 소켓입니다. 그 소켓은 Ø11.6 입구 모따기, 폭 1 mm·깊이 3.5 mm의 고리 홈, 가운데의 갈라진 칼라와 접시머리 나사 구멍으로 되어 있습니다. 같은 구조를 뚜껑에 맞게 줄였습니다.
 
-뚜껑 위에 웹캠이 올라가고 삼각대에서 기울여 쓰며, 배선을 바꾸려고 자주 여닫는다는 조건으로 세 방식을 레퍼런스와 견줬습니다.
+| | 참고 소켓 | 모델 2 |
+|---|---|---|
+| 고리 홈 | 반지름 4.3~5.3, 깊이 3.5 | 반지름 3.0~4.0, 깊이 2.6 |
+| 입구 모따기 | 0.5 | 0.5 |
+| 칼라 | 일자 홈 1개 | 십자 홈 (4갈래, 폭 0.8) |
+| 가운데 | 접시머리 나사 구멍 | 접시머리 M3 구멍 (나사는 선택) |
+| 맞물리는 쪽 | (상대 부품) | 케이스 보스 위의 관 (안 Ø6.0, 밖 Ø7.8, 높이 2.4) |
+
+- **원리** · 뚜껑을 내려 누르면 칼라가 관 안으로 들어가며 안쪽으로 0.1 mm 휘고, 그 탄성으로 관을 쥡니다. 당기면 빠집니다
+- **왜 이 방식인가** · 칼라는 뚜껑 판에서 위로 쌓이며 반지름 방향(XY)으로 휩니다. 층을 따라 휘므로 세로로 세운 외팔보 스냅처럼 층 사이가 벌어지지 않습니다 ([OpenAT](https://makersmakingchange.github.io/OpenAT_Design_Guide/Design_Elements_For_3D_Printed_Parts/Snap_Fits.html), [Formlabs](https://formlabs.com/blog/designing-3d-printed-snap-fit-enclosures/))
+- **위치 맞춤** · 네 귀의 관과 칼라가 뚜껑의 앞뒤·좌우 위치를 잡습니다. 후크, 귀, 손잡이가 필요 없습니다
+- **더 단단히** · 삼각대를 크게 기울이거나 들고 다니면 가운데 접시머리 구멍으로 M3 x 12 셀프탭 나사를 박습니다 (보스에 Ø2.6 구멍)
+- **조임 세기** · `snapFit`(기본 0.10)으로 바꿉니다. 0.05면 느슨하고 0.15~0.2면 빡빡합니다. [스냅 시험 조각](../models/test_snap.stl)으로 먼저 정합니다
+
+### 다른 방식을 뺀 이유
 
 | 방식 | 레퍼런스에서 확인한 점 | 판단 |
 |---|---|---|
-| **스냅락** (벽에서 세로로 올린 외팔보) | 세로로 쌓은 외팔보는 휨 하중이 층 사이 결합에 걸려 약함 ([Formlabs](https://formlabs.com/blog/designing-3d-printed-snap-fit-enclosures/), [OpenAT](https://makersmakingchange.github.io/OpenAT_Design_Guide/Design_Elements_For_3D_Printed_Parts/Snap_Fits.html)). 서포트 없이 뽑으려면 걸림턱이 45°가 되는데, 풀림각이 90°보다 작으면 당기는 힘으로 풀림 ([Fictiv](https://www.fictiv.com/articles/how-to-design-snap-fit-components)) | 웹캠을 단 뚜껑이 당겨서 풀리면 안 되므로 제외 |
-| **더브테일 슬라이드** | 더브테일은 한 방향만 막으므로 핀이나 래치가 따로 필요. 긴 슬라이드는 여유를 더 줘야 함 ([QIDI](https://qidi3d.com/en-br/blogs/news/how-to-3d-print-interlocking-parts-and-assemblies)) | 186 mm 레일이 벽 휨에 민감하고 잠금 핀을 따로 뽑아야 해서 제외 |
-| **후크 + 나사** | 셀프탭 나사는 자주 풀고 조이는 용도에 맞지 않고, 인서트가 그 해법 ([Hubs](https://www.hubs.com/knowledge-base/how-assemble-3d-printed-parts-threaded-fasteners/)). M3 인서트 구멍은 약 Ø4.0, 보스는 인서트 지름의 1.5~2배 ([Spirol](https://www.spirol.com/resources/white-papers/how-to-select-a-threaded-insert-for-your-3d-printed-assembly/), [CNC Kitchen](https://www.cnckitchen.com/blog/tipps-amp-tricks-fr-gewindeeinstze-im-3d-druck-3awey)) | 공차에 가장 둔감하고 추가 출력물이 없어 채택. 나사를 인서트로 바꿔 반복 개폐 약점을 보완 |
+| **세로 외팔보 스냅** | 세로로 쌓은 외팔보는 휨 하중이 층 사이 결합에 걸려 약함. 서포트 없이 뽑으려면 걸림턱이 45°가 되어 당기면 풀림 ([Fictiv](https://www.fictiv.com/articles/how-to-design-snap-fit-components)) | 제외 |
+| **더브테일 슬라이드** | 한 방향만 막아 잠금이 따로 필요. 긴 레일은 휨에 민감 ([QIDI](https://qidi3d.com/en-br/blogs/news/how-to-3d-print-interlocking-parts-and-assemblies)) | 제외 |
+| **후크 + 나사** | 셀프탭은 반복 개폐에 약하고 인서트가 해법 ([Hubs](https://www.hubs.com/knowledge-base/how-assemble-3d-printed-parts-threaded-fasteners/)) | 이전 판에서 썼으나 공구와 기울여 끼우는 동작이 번거로워 교체 |
 
-레퍼런스는 검색 결과 요약을 기준으로 정리했고 원문을 끝까지 확인하지는 않았습니다. 수치는 대부분 업체 자료의 권장값이라 출발점으로만 보면 됩니다.
-
-오른쪽 보스는 빵판 끝과 벽 사이 7.2 mm에 들어가야 해서 길이 방향으로는 인서트 지름의 약 1.6배이고, 폭 방향만 9 mm로 넓혔습니다.
+레퍼런스는 검색 결과 요약을 기준으로 정리했고 원문을 끝까지 확인하지는 않았습니다.
 
 ## 모델 1의 뚜껑 결합: 나사 4개
 
@@ -68,4 +77,4 @@
 | 모델 | 케이스 | 뚜껑 | 구매 부품 |
 |:---:|---|---|---|
 | **1** | [M1_case.stl](../models/M1_case.stl) | [M1_lid.stl](../models/M1_lid.stl) | M3 x 10 셀프탭 4, M2.5 x 6 4, 1/4" 너트 1 |
-| **2** | [M2_case.stl](../models/M2_case.stl) | [M2_lid.stl](../models/M2_lid.stl) | M3 열삽입 인서트 2, M3 x 12 육각볼트 2, M2.5 x 6 2, 1/4" 너트 1. 손잡이 [M2_knob.stl](../models/M2_knob.stl) 2개 출력 |
+| **2** | [M2_case.stl](../models/M2_case.stl) | [M2_lid.stl](../models/M2_lid.stl) | M2.5 x 6 2, 1/4" 너트 1. (선택) M3 x 12 접시머리 셀프탭 4 |
