@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/img/banner.svg" width="100%" alt="PI-TECT 케이스 도면 피드백 리포트. 수정 항목 10개, 개선 항목 9개, 출력용 모델 2개, 자동 검사 52/52 통과">
+  <img src="docs/img/banner.svg" width="100%" alt="PI-TECT 케이스 도면 피드백 리포트. 수정 항목 10개, 개선 항목 9개, 출력용 모델 2개, 자동 검사 57/57 통과">
 </p>
 
 <p align="center">
@@ -52,8 +52,8 @@
 <h4>모델 2 · 개선형</h4>
 <img src="docs/img/version_2.png" width="100%" alt="모델 2 분해도"><br>
 구매 부품은 그대로, 리포트 2의 개선까지 반영<br>
-높이 125.7 mm · 뚜껑 스냅 4곳(공구 없음) · 라파이 핀 2 + M2.5 2개<br>
-<a href="models/M2_case.stl">케이스</a> · <a href="models/M2_lid.stl">뚜껑</a> · <a href="models/M2_shelf.stl">선반</a>
+높이 125.7 mm · 뚜껑 1/4 회전 바요넷 4곳 · 라파이 핀 2 + M2.5 2개<br>
+<a href="models/M2_case.stl">케이스</a> · <a href="models/M2_lid.stl">뚜껑</a> · <a href="models/M2_shelf.stl">선반</a> · <a href="models/M2_twist_key.stl">잠금 꼭지</a>
 </td>
 </tr>
 </table>
@@ -61,7 +61,7 @@
 |  | 원본 도면 | 모델 1 · 원본 충실형 | 모델 2 · 개선형 |
 |---|---|---|---|
 | **전체 높이** | 112.1 mm | 123.1 mm | 125.7 mm |
-| **뚜껑 고정** | M3 4개 (왼쪽 2개는 조립 불가) | M3 셀프탭 4개 | 네 귀의 갈라진 칼라 스냅. 눌러 끼우고 당겨 뺌. 공구 불필요, 접시머리 M3로 더 잠글 수 있음 |
+| **뚜껑 고정** | M3 4개 (왼쪽 2개는 조립 불가) | M3 셀프탭 4개 | 네 귀의 1/4 회전 바요넷. 꼭지를 꽂고 동전으로 90° 돌리면 잠김. 나사 없음 |
 | **라파이 고정** | M2.5 4개 (위치 어긋남) | M2.5 4개 | 위치 핀 2개 + M2.5 2개 |
 | **나사 수** | 8개 | 8개 | 2개 (라파이) |
 | **통풍 · 스트랩 걸이 · 케이블 고리** | 없음 | 없음 | 있음 |
@@ -71,7 +71,7 @@
 | **긴 벽** | 2.4 mm | 2.4 mm | 윗단 바깥에 보강 턱 (휨 감소) |
 | **맞는 경우** | | 원본 설계를 그대로 살리고 싶을 때 | 실제로 오래 쓸 때 |
 
-선반은 모델마다 따로 있습니다(모델 2는 스냅 돌기 포함). 시험 조각은 [창](models/test_window.stl), [바닥](models/test_floor.stl), [뚜껑 스냅](models/test_snap.stl) 세 개입니다.
+선반은 모델마다 따로 있습니다(모델 2는 스냅 돌기 포함). 시험 조각은 [창](models/test_window.stl), [바닥](models/test_floor.stl), [바요넷](models/test_twist.stl) 세 개입니다.
 
 > [!TIP]
 > GitHub에서 STL 파일을 누르면 3D로 돌려 볼 수 있습니다. 크기와 출력 방향은 **[모델과 STL](reports/models.md)** 에 있습니다.
@@ -90,7 +90,7 @@
 
 | # | 문제 | 고친 방법 | 검토 |
 |:---:|---|---|:---:|
-| **1** | 왼쪽 뚜껑 기둥이 라파이 USB/랜 포트 자리와 겹침 | 기둥을 포트 위에서 시작하는 보스로 옮김. 모델 2는 그 위에 스냅 관 | <img src="docs/img/badge_match.svg" alt="일치" height="20"> |
+| **1** | 왼쪽 뚜껑 기둥이 라파이 USB/랜 포트 자리와 겹침 | 기둥을 포트 위에서 시작하는 보스로 옮김. 모델 2는 뚜껑을 네 귀 바요넷으로 잠금 | <img src="docs/img/badge_match.svg" alt="일치" height="20"> |
 | **2** | 라파이 고정 구멍이 규격과 7 mm 어긋남 | 규격대로 다시 배치 | <img src="docs/img/badge_match.svg" alt="일치" height="20"> |
 | **3** | 빵판 위 틈이 1.2 mm라 점퍼선을 꽂을 수 없음 | 틈을 20 mm로 늘림 | <img src="docs/img/badge_match.svg" alt="일치" height="20"> |
 | **4** | 웹캠 케이블 구멍이 웹캠 밑에 깔림 | 구멍을 없애고 케이블을 바깥으로 | <img src="docs/img/badge_match.svg" alt="일치" height="20"> |
@@ -123,9 +123,9 @@
 
 - **2층 구조는 유지** · 풀사이즈 빵판을 쓰는 한 라파이 위에 선반을 얹는 구조가 가장 효율적입니다
 - **높이는 112.1 → 123.1 / 125.7 mm** · 외부 받침 8 mm를 없애고 점퍼선 공간 20 mm를 확보했습니다
-- **모델 2의 뚜껑은 갈라진 칼라 스냅 4곳** · Junction Box Clip Board의 소켓 구조를 줄여 썼습니다. 뚜껑 밑 칼라가 케이스 보스 위의 관을 감싸 쥐고, 칼라가 판 방향으로 휘어 층 방향 약점이 없습니다
+- **모델 2의 뚜껑은 1/4 회전 바요넷 4곳** · Junction Box Pro의 잠금 방식을 따왔습니다. 뚜껑 구멍으로 꽂은 꼭지를 90° 돌리면 걸쇠가 케이스 모서리 기둥의 턱 밑으로 들어가 뚜껑을 당겨 누릅니다
 
-<p align="center"><img src="docs/img/join_snap_collar.svg" width="60%" alt="갈라진 칼라 스냅 단면"></p>
+<p align="center"><img src="docs/img/twist_lock_section.png" width="55%" alt="바요넷 잠금 단면. 분홍 꼭지의 걸쇠가 회색 케이스 기둥의 턱 밑에 걸리고, 주황 뚜껑이 꼭지 머리와 기둥 사이에 눌려 있다"></p>
 
 **[리포트 3 전체 보기 →](reports/3-direction.md)** 층별 높이, 결합 방식을 고른 근거와 레퍼런스
 
@@ -146,7 +146,7 @@
 | **[리포트 1. 수정 목록](reports/1-fix.md)** | 안 고치면 안 되는 10가지. 원본 수치, 모델별 반영 내용, 교차 검토 |
 | **[리포트 2. 개선 목록](reports/2-improve.md)** | 고치면 나아지는 9가지와 모델별 반영 여부 |
 | **[리포트 3. 설계 방향](reports/3-direction.md)** | 층별 높이, 모델 2의 결합 방식을 고른 근거 |
-| **[모델과 STL](reports/models.md)** | 두 모델 비교, STL 9개의 크기와 출력 방향 |
+| **[모델과 STL](reports/models.md)** | 두 모델 비교, STL 10개의 크기와 출력 방향 |
 | **[파라메트릭 적용 기능](reports/parametric.md)** | 실측값을 넣어 STL을 다시 만드는 방법과 변수 설명 |
 | **[모델 최종 검수](reports/final-check.md)** | STL 검수 결과, 검증 범위와 한계 |
 | **[출력 가이드](reports/print-guide.md)** | 출력 전에 잴 값, 시험 조각, 출력과 조립 순서 |
