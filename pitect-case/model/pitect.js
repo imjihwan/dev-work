@@ -1,6 +1,7 @@
 // PI-TECT 삼각대용 통합 케이스: 파라메트릭 모델 (단위 mm)
 // 좌표: x = 길이(중심 0, -x 쪽이 라파이 USB/랜), y = 폭(중심 0, +y = 뒤, 전원/HDMI 쪽), z = 높이(케이스 바깥 바닥 0)
-// 버전: A = 나사 4개(후크 + M3 2개, 라파이 핀 2 + 나사 2) / B = 슬라이드 뚜껑 + 잠금 핀 / C = 스냅락 뚜껑
+// 모델 1 = 원본 충실형: 원본 도면 구조에 꼭 필요한 수정만 반영. 뚜껑 M3 4개, 라파이 M2.5 4개
+// 모델 2 = 개선형: 구매 부품 규격은 그대로 두고 출력물을 개선. 뚜껑은 후크 + M3 2개(열삽입 인서트)
 
 export const DEFAULTS = {
   // ---- 실측값 ----
@@ -12,14 +13,15 @@ export const DEFAULTS = {
   // ---- 설계값 ----
   wall: 2.4, floor: 2.4, standoff: 5,
   piGap: 1.0,                            // USB 포트 끝면과 왼쪽 안벽 사이
-  piClear: 8,                            // 라파이 최고점과 선반 밑면 사이
+  piClear: 8,                            // 라파이 최고점과 선반 밑면 사이 (모델 2)
+  piClearOrig: 3,                        // 같은 값의 원본 도면 수치 (모델 1)
   shelfT: 2.4,
   jumper: 20.2,                          // 빵판 윗면과 뚜껑 밑면 사이 (듀폰 점퍼 기준 20)
   camFit: 0.8,                           // 웹캠 받침 여유 (전체)
-  nutFloor: 1.6,                         // 너트 아래 남기는 살
+  nutFloor: 1.2,                         // 너트 아래 남기는 살. 삼각대 나사(돌출 4.5~5.5)가 3 mm 넘게 물리도록 얇게
   nutX: 28,                              // 너트 보스 x 위치. SD 카드를 빼는 길(약 16 mm)을 비워 둠
-  ledX: -55, ledHole: 6.4, ledWindow: 5.0,
-  fit: 0.4,                              // 끼움 여유 (슬라이드 레일, 스냅 홈)
+  ledX: -55, ledXOrig: -50, ledHole: 6.4,  // LED 구멍 위치 (모델 2 / 모델 1 = 원본 도면)
+  insert: 1,                             // 모델 2 뚜껑 나사: 1 = M3 열삽입 인서트(구멍 Ø4.0), 0 = M3 셀프탭(구멍 Ø2.6)
 };
 
 export function dims(P) {
@@ -43,7 +45,9 @@ export function dims(P) {
   const nutTop = P.nutFloor + P.nutT + 0.8;
   return { inL, inW, ix, iy, hx, hy, zPcbBot, zPcbTop, zPiTop, zShelf, zShelfTop, zBbTop, zRim, xFace, pcbX0, pcbX1,
     pcbY0, pcbY1, pcbYc, holes, gpio0, gpio1, bwX0, bwX1, cx0, cx1, zWin0, zWin1, bx0, bossX, bossY, nutTop,
-    outL: 2 * hx, outW: 2 * hy, xw: 8, snapXs: [{ x: -60, w: 8 }, { x: 86.5, w: 6 }] };
+    outL: 2 * hx, outW: 2 * hy,
+    xw: pcbX1 + 14,                                                    // 선반 턱이 넓어지는 자리. 라파이를 오른쪽으로 비켜 내릴 길을 비움
+    earXs: [[-ix - 0.3, -ix + 6], [cx0 - 16, cx0 - 4], [ix - 6, ix + 0.3]] };   // 모델 2 케이스의 귀 x 범위
 }
 
 function kit(wasm) {
@@ -69,20 +73,24 @@ function kit(wasm) {
   return { Manifold, box, cyl, cone, hex, prismX, prismY, prismZ, rib, circle, U, vol };
 }
 
+// ver '1' = 원본 충실형, '2' = 개선형
 function buildCase(P, D, K, ver) {
-  const { box, cyl, cone, hex, prismX, prismY, rib, circle, U } = K;
+  const { box, cyl, cone, hex, prismX, prismY, rib, U } = K;
   const { ix, iy, hx, hy, zRim, zShelf } = D;
-  const add = [], cut = [];
+  const add = [], cut = [], tear = [];
+  const plus = ver === '2';
+  const span = (a, b) => [Math.min(a, b), Math.max(a, b)];
   const shell = box(-hx, hx, -hy, hy, 0, zRim).subtract(box(-ix, ix, -iy, iy, P.floor, zRim + 1));
 
-  // 라파이 스탠드오프 4개. 대각선 2개(1, 2번)는 위치 핀, 나머지는 A에서만 나사 구멍
+  // 라파이 스탠드오프 4개 (규격 위치). 모델 1은 원본대로 M2.5 나사 4개.
+  // 모델 2는 대각선 2개(1, 2번)를 위치 핀으로 바꿔 나사를 2개로 줄임. 구멍은 셀프탭용 Ø2.2
   D.holes.forEach((h, i) => {
     add.push(cyl(h.x, h.y, P.floor - 0.3, D.zPcbBot, 3.0));
-    if (i === 1 || i === 2) {
-      add.push(cyl(h.x, h.y, D.zPcbBot - 0.1, D.zPcbBot + 2.2, 1.2, 32));
-      add.push(cone(h.x, h.y, D.zPcbBot + 2.2, D.zPcbBot + 2.8, 1.2, 0.8, 32));
+    if (plus && (i === 1 || i === 2)) {
+      add.push(cyl(h.x, h.y, D.zPcbBot - 0.1, D.zPcbBot + 1.0, 1.2, 32));              // 핀 높이 1.6 = PCB 두께. 낮아야 리브 아래로 밀어 넣기 쉬움
+      add.push(cone(h.x, h.y, D.zPcbBot + 1.0, D.zPcbBot + 1.6, 1.2, 0.8, 32));
     } else {
-      cut.push(cyl(h.x, h.y, 1.4, D.zPcbBot + 1, 1.1, 32));   // M2.5 셀프탭용 Ø2.2 (A는 필수, B·C는 선택)
+      cut.push(cyl(h.x, h.y, 1.4, D.zPcbBot + 1, 1.1, 32));
     }
   });
 
@@ -91,17 +99,30 @@ function buildCase(P, D, K, ver) {
   add.push(ledge(1, 2.0, -ix - 0.3, D.xw), ledge(1, 3.5, D.xw, ix + 0.3));
   add.push(ledge(-1, 2.0, -ix - 0.3, D.gpio0), ledge(-1, 2.0, D.gpio1, D.xw), ledge(-1, 3.5, D.xw, ix + 0.3));
 
-  // 선반·빵판 왼쪽 멈춤 리브 (USB/랜 창 위, 아래 45°)
+  // 왼쪽 벽 (USB/랜 창 위, 아래 45°).
+  // 모델 1: 원본의 왼쪽 뚜껑 기둥 2개를 라파이 포트 위에서 시작하는 보스로 옮김 (M3 셀프탭 Ø2.6). 빵판 멈춤 겸용
+  // 모델 2: 선반·빵판 멈춤 리브만 둠 (뚜껑은 후크가 잡음)
   const rz = D.zWin1 + 0.5;
   for (const s of [-1, 1]) {
-    add.push(prismY([[-ix - 0.3, rz - 0.3], [-ix + 7.2, rz + 7.2], [-ix + 7.2, D.zBbTop - 2.8], [-ix - 0.3, D.zBbTop - 2.8]], s * D.bossY - 1.5, s * D.bossY + 1.5));
+    if (plus) {
+      add.push(prismY([[-ix - 0.3, rz - 0.3], [-ix + 7.2, rz + 7.2], [-ix + 7.2, D.zBbTop - 2.8], [-ix - 0.3, D.zBbTop - 2.8]], s * D.bossY - 1.5, s * D.bossY + 1.5));
+    } else {
+      add.push(prismY([[-ix - 0.3, rz - 0.3], [-ix + 7.2, rz + 7.2], [-ix + 7.2, zRim], [-ix - 0.3, zRim]], s * D.bossY - 3.7, s * D.bossY + 3.7));
+      cut.push(cyl(-D.bossX, s * D.bossY, zRim - 12, zRim + 1, 1.3, 32));
+    }
   }
 
-  // 오른쪽 보스 2개 (선반 멈춤 겸용). A는 M3 셀프탭 Ø2.6, B는 잠금 핀 Ø4.4
+  // 오른쪽 보스 2개 (선반 멈춤 겸용). 모델 1은 M3 셀프탭 Ø2.6.
+  // 모델 2는 열삽입 인서트(Ø4.0 x 6.7, 아래는 나사 끝이 들어갈 Ø3.2)이고 보스를 넓힘. insert=0이면 셀프탭
+  const ins = plus && P.insert >= 0.5, bw = ins ? 4.5 : 3.7;
   for (const s of [-1, 1]) {
-    add.push(box(D.bx0, ix + 0.3, s * D.bossY - 3.7, s * D.bossY + 3.7, P.floor - 0.3, zRim));
-    if (ver === 'A') cut.push(cyl(D.bossX, s * D.bossY, zRim - 12, zRim + 1, 1.3, 32));
-    if (ver === 'B') cut.push(cyl(D.bossX, s * D.bossY, zRim - 12, zRim + 1, 2.2, 32));
+    add.push(box(D.bx0, ix + 0.3, s * D.bossY - bw, s * D.bossY + bw, P.floor - 0.3, zRim));
+    if (ins) {
+      cut.push(cyl(D.bossX, s * D.bossY, zRim - 6.7, zRim + 1, 2.0, 32));
+      cut.push(cyl(D.bossX, s * D.bossY, zRim - 12, zRim - 6.6, 1.6, 32));
+    } else {
+      cut.push(cyl(D.bossX, s * D.bossY, zRim - 12, zRim + 1, 1.3, 32));
+    }
   }
 
   // 삼각대 너트 보스: 케이스 안쪽에서 너트를 넣고, 너트 아래에 살을 남김
@@ -113,103 +134,73 @@ function buildCase(P, D, K, ver) {
   cut.push(box(-hx - 1, -ix + 0.01, D.pcbY0 - 1, D.pcbY1 + 1, D.zWin0, D.zWin1));       // USB/랜 (왼쪽 벽)
   cut.push(box(D.bwX0, D.bwX1, iy - 0.01, hy + 1, D.zPcbTop - 4, D.zPcbTop + 8.5));      // 전원/HDMI/오디오 (뒤벽)
 
-  // 통풍: 바닥 슬롯 5개 + 앞벽 슬롯 7개
-  for (let k = 0; k < 5; k++) { const x = D.holes[0].x + 11 + 9 * k; cut.push(box(x - 1.25, x + 1.25, D.pcbYc - 15, D.pcbYc + 15, -1, P.floor + 1)); }
-  for (let k = 0; k < 7; k++) { const x = D.holes[0].x + 7 + 7 * k; cut.push(box(x - 1.25, x + 1.25, -hy - 1, -iy + 0.01, D.zPcbTop + 1, D.zPcbTop + 13)); }
+  if (plus) {
+    // 통풍: 바닥 슬롯 5개 + 앞벽 슬롯 7개
+    for (let k = 0; k < 5; k++) { const x = D.holes[0].x + 11 + 9 * k; cut.push(box(x - 1.25, x + 1.25, D.pcbYc - 15, D.pcbYc + 15, -1, P.floor + 1)); }
+    for (let k = 0; k < 7; k++) { const x = D.holes[0].x + 7 + 7 * k; cut.push(box(x - 1.25, x + 1.25, -hy - 1, -iy + 0.01, D.zPcbTop + 1, D.zPcbTop + 13)); }
 
-  // 케이블 타이 고리 (뒤벽 바깥): 아래 45° 받침 + 세로 막대 + 위 브리지
-  const lx0 = 47.5, lx1 = 52.5;
-  add.push(box(lx0, lx1, hy + 3.55, hy + 6.55, 30, 46));
-  add.push(prismX([[hy - 0.3, 23.15], [hy + 6.55, 30], [hy + 3.55, 30], [hy - 0.3, 26.15]], lx0, lx1));
-  add.push(box(lx0, lx1, hy - 0.3, hy + 6.55, 46, 48.5));
+    // 케이블 타이 고리 (뒤벽 바깥): 아래 45° 받침 + 세로 막대 + 위 브리지
+    const lx0 = 47.5, lx1 = 52.5;
+    add.push(box(lx0, lx1, hy + 3.55, hy + 6.55, 30, 46));
+    add.push(prismX([[hy - 0.3, 23.15], [hy + 6.55, 30], [hy + 3.55, 30], [hy - 0.3, 26.15]], lx0, lx1));
+    add.push(box(lx0, lx1, hy - 0.3, hy + 6.55, 46, 48.5));
 
-  if (ver === 'A') {
-    // 왼쪽 벽을 올려 뚜껑 끝을 누르는 45° 후크 + 모서리 귀
+    // 왼쪽 벽을 올려 뚜껑 끝을 누르는 45° 후크 + 뚜껑 옆면을 잡는 귀 (왼쪽 모서리, 받침 왼쪽, 오른쪽 모서리)
     add.push(box(-hx, -ix, -hy, hy, zRim - 0.3, zRim + 3.9));
     add.push(prismY([[-ix - 0.3, zRim + 0.9], [-ix + 2.7, zRim + 3.9], [-ix - 0.3, zRim + 3.9]], -28, 28));
-    for (const s of [-1, 1]) add.push(box(-ix - 0.3, -ix + 6, Math.min(s * hy, s * (hy - 1.2)), Math.max(s * hy, s * (hy - 1.2)), zRim - 0.3, zRim + 3.4));
-  }
-  if (ver === 'B') {
-    // 긴 벽 위 45° 레일 + 왼쪽 멈춤
-    for (const s of [-1, 1]) add.push(prismX([[s * hy, zRim - 0.3], [s * (hy - 1.2), zRim - 0.3], [s * (hy - 1.2), zRim], [s * (hy - 2.7), zRim + 1.5], [s * hy, zRim + 1.5]], -hx, hx));
-    add.push(box(-hx, -ix, -10, 10, zRim - 0.3, zRim + 4.5 + P.fit));   // 뚜껑 홈에 맞물리는 멈춤 블록
-  }
-  if (ver === 'C') {
-    // 스냅 후크 4개: 벽에 세로 홈 2개를 내어 만든 외팔보 + 45° 걸림턱
-    for (const h of D.snapXs) for (const s of [-1, 1]) {
-      const y0 = Math.min(s * (iy - 0.5), s * (hy + 0.5)), y1 = Math.max(s * (iy - 0.5), s * (hy + 0.5));
-      const zs = zRim - 16 + 0.75;
-      for (const xs of [h.x - h.w / 2 - 0.75, h.x + h.w / 2 + 0.75]) {
-        cut.push(box(xs - 0.75, xs + 0.75, y0, y1, zs, zRim + 1));
-        cut.push(prismY(circle(xs, zs, 0.75), y0, y1));              // 응력 집중을 줄이는 둥근 뿌리
-      }
-      add.push(box(h.x - h.w / 2, h.x + h.w / 2, Math.min(s * iy, s * hy), Math.max(s * iy, s * hy), zRim - 0.3, zRim + 6.2));
-      add.push(prismX([[s * (iy + 0.3), zRim + 2.9], [s * (iy - 1.5), zRim + 4.7], [s * iy, zRim + 6.2], [s * (iy + 0.3), zRim + 6.2]], h.x - h.w / 2, h.x + h.w / 2));
+    for (const s of [-1, 1]) for (const [x0, x1] of D.earXs) { const [y0, y1] = span(s * hy, s * (hy - 1.2)); add.push(box(x0, x1, y0, y1, zRim - 0.3, zRim + 3.4)); }
+
+    // 넓은 창 2곳의 브리지를 3등분하는 떼어내는 리브 (위 0.8, 밑동 1.6, 출력 후 니퍼로 제거)
+    const wy0 = D.pcbY0 - 1, wy1 = D.pcbY1 + 1;
+    for (const f of [1 / 3, 2 / 3]) {
+      const y = wy0 + (wy1 - wy0) * f, x = D.bwX0 + (D.bwX1 - D.bwX0) * f;
+      let z0 = D.zWin0 - 0.2, z1 = D.zWin1 + 0.2;
+      tear.push(prismX([[y - 0.8, z0], [y + 0.8, z0], [y + 0.4, z1], [y - 0.4, z1]], -hx, -ix));
+      z0 = D.zPcbTop - 4.2; z1 = D.zPcbTop + 8.7;
+      tear.push(prismY([[x - 0.8, z0], [x + 0.8, z0], [x + 0.4, z1], [x - 0.4, z1]], iy, hy));
     }
+    // 눌림 리브: 너트가 헐거워 빠지지 않도록 살짝 조이는 가는 세로 리브
+    const pf = (P.nutAF + 0.4) / 2;
+    for (let k = 0; k < 6; k++) tear.push(rib(P.nutX, 0, pf - 0.3, pf + 0.3, 0.6, P.nutFloor, D.nutTop, 30 + 60 * k));
   }
-  // 넓은 창 2곳의 브리지를 3등분하는 떼어내는 리브 (두께 0.8, 출력 후 니퍼로 제거)
-  const tear = [], wy0 = D.pcbY0 - 1, wy1 = D.pcbY1 + 1;
-  for (const f of [1 / 3, 2 / 3]) {
-    const y = wy0 + (wy1 - wy0) * f, x = D.bwX0 + (D.bwX1 - D.bwX0) * f;
-    tear.push(box(-hx, -ix, y - 0.4, y + 0.4, D.zWin0 - 0.2, D.zWin1 + 0.2));
-    tear.push(box(x - 0.4, x + 0.4, iy, hy, D.zPcbTop - 4.2, D.zPcbTop + 8.7));
-  }
-  // 눌림 리브: 너트와 잠금 핀이 헐거워 빠지지 않도록 살짝 조이는 가는 세로 리브
-  const pf = (P.nutAF + 0.4) / 2;
-  for (let k = 0; k < 6; k++) tear.push(rib(P.nutX, 0, pf - 0.3, pf + 0.3, 0.6, P.nutFloor, D.nutTop, 30 + 60 * k));
-  if (ver === 'B') for (const s of [-1, 1]) for (const a of [90, 210, 330]) tear.push(rib(D.bossX, s * D.bossY, 1.85, 2.5, 0.6, zRim - 12, zRim - 1, a));
   return U([U([shell, ...add]).subtract(U(cut)), ...tear]);
 }
 
-function lidExtras(P, D, K, top) {
-  const { box } = K;
-  const { iy, hy, cx0, cx1 } = D;
-  const add = [], cut = [];
-  // 웹캠 받침: 뚜껑 판이 바닥. 앞쪽은 턱 4 mm만 남기고 개방
-  add.push(box(cx0, cx1, -hy, hy, top - 0.02, top + 14));
-  cut.push(box(cx0 + P.wall, cx1 - P.wall, -iy, iy, top, top + 15));
-  cut.push(box(cx0 + P.wall + 8, cx1 - P.wall - 8, -hy - 1, -iy + 0.01, top + 4, top + 15));
-  // 벨크로 스트랩 걸이 2개 (받침 좌우)
-  for (const x0 of [cx0 - 9, cx1 + 1.5]) {
-    add.push(box(x0, x0 + 6, -11.5, -8.5, top - 0.3, top + 3.5), box(x0, x0 + 6, 8.5, 11.5, top - 0.3, top + 3.5));
-    add.push(box(x0, x0 + 6, -11.5, 11.5, top + 3.5, top + 6.1));
-  }
-  return { add, cut };
-}
-
+// 뚜껑, 뚜껑 판 윗면 z(top), 웹캠이 놓이는 면 z(cf)를 돌려준다
 function buildLid(P, D, K, ver) {
-  const { box, cyl, cone, prismX, prismY, prismZ, U } = K;
-  const { ix, iy, hx, hy, zRim } = D;
-  let plate, top;
-  const cut = [];
-  if (ver === 'A') {
-    top = zRim + 3.4;
+  const { box, cyl, cone, prismY, U } = K;
+  const { ix, iy, hx, hy, zRim, cx0, cx1 } = D;
+  const plus = ver === '2', top = zRim + 3.4;
+  const span = (a, b) => [Math.min(a, b), Math.max(a, b)];
+  const add = [], cut = [];
+  let plate, screws;
+  if (plus) {
     const xL = -ix + 0.3;
     plate = box(xL, hx, -hy, hy, zRim, top);
-    for (const s of [-1, 1]) cut.push(box(-ix - 1, -ix + 6.3, Math.min(s * (hy - 1.45), s * (hy + 1)), Math.max(s * (hy - 1.45), s * (hy + 1)), zRim - 1, top + 1));
+    for (const s of [-1, 1]) for (const [x0, x1] of D.earXs) { const [y0, y1] = span(s * (hy - 1.45), s * (hy + 1)); cut.push(box(x0 - (x0 < -ix ? 0.7 : 0.3), x1 + (x1 > ix ? 0.7 : 0.3), y0, y1, zRim - 1, top + 1)); }
     cut.push(prismY([[xL - 0.5, zRim + 0.5], [xL + 2.41, top + 0.01], [xL - 0.5, top + 0.01]], -hy - 1, hy + 1));   // 후크에 물리는 45° 끝
-    for (const s of [-1, 1]) cut.push(cyl(D.bossX, s * D.bossY, zRim - 1, top + 1, 1.7, 32));                        // M3 Ø3.4
-    cut.push(cyl(P.ledX, 0, zRim - 1, top + 1, P.ledHole / 2), cone(P.ledX, 0, zRim - 0.01, zRim + 1, P.ledHole / 2 + 1, P.ledHole / 2));
-  }
-  if (ver === 'B') {
-    const b = hy - 1.2 - P.fit, n = hy - 2.7 - P.fit;
-    top = zRim + 1.8 + (hy - n);
-    plate = prismX([[-b, zRim], [b, zRim], [n, zRim + 1.5], [n, zRim + 1.8], [hy, top], [-hy, top], [-n, zRim + 1.8], [-n, zRim + 1.5]], -hx, hx);
-    cut.push(box(-hx - 1, -ix + 0.3, -10.4, 10.4, zRim - 1, top + 1));                 // 멈춤 블록이 들어오는 홈 (수직 관통)
-    for (const s of [-1, 1]) cut.push(prismZ([[-hx - 1, s * (b - 3)], [-hx + 3, s * (b + 1)], [-hx - 1, s * (b + 1)]], zRim - 1, zRim + 1.5));   // 레일 진입 모따기 2 mm
-    for (const s of [-1, 1]) cut.push(cyl(D.bossX, s * D.bossY, zRim - 1, top + 1, 2.2, 32));   // 잠금 핀 Ø4.4
-    cut.push(cyl(P.ledX, 0, zRim - 1, top + 1, P.ledWindow / 2));                       // LED 빛 창 (LED는 뚜껑 아래)
-  }
-  if (ver === 'C') {
-    top = zRim + 3.4;
+    screws = [D.bossX];
+  } else {
     plate = box(-hx, hx, -hy, hy, zRim, top);
-    for (const h of D.snapXs) for (const s of [-1, 1]) {
-      cut.push(box(h.x - h.w / 2 - 0.4, h.x + h.w / 2 + 0.4, Math.min(s * (iy - P.fit), s * (hy + 1)), Math.max(s * (iy - P.fit), s * (hy + 1)), zRim - 1, top + 1));
-    }
-    cut.push(cyl(P.ledX, 0, zRim - 1, top + 1, P.ledHole / 2), cone(P.ledX, 0, zRim - 0.01, zRim + 1, P.ledHole / 2 + 1, P.ledHole / 2));
+    screws = [-D.bossX, D.bossX];                                                                                    // 원본대로 네 귀퉁이
   }
-  const ex = lidExtras(P, D, K, top);
-  return { solid: U([plate, ...ex.add]).subtract(U([...cut, ...ex.cut])), top };
+  for (const x of screws) for (const s of [-1, 1]) cut.push(cyl(x, s * D.bossY, zRim - 1, top + 1, 1.7, 32));        // M3 Ø3.4
+  cut.push(cyl(P.ledX, 0, zRim - 1, top + 1, P.ledHole / 2), cone(P.ledX, 0, zRim - 0.01, zRim + 1, P.ledHole / 2 + 1, P.ledHole / 2));
+
+  // 웹캠 받침. 앞쪽은 턱 4 mm만 남기고 개방.
+  // 모델 1: 원본대로 뚜껑 판 위에 받침 바닥 2.4. 모델 2: 뚜껑 판이 곧 받침 바닥
+  const cf = plus ? top : top + 2.4;
+  add.push(box(cx0, cx1, -hy, hy, top - 0.02, cf + 14));
+  cut.push(box(cx0 + P.wall, cx1 - P.wall, -iy, iy, cf, cf + 15));
+  cut.push(box(cx0 + P.wall + 8, cx1 - P.wall - 8, -hy - 1, -iy + 0.01, cf + 4, cf + 15));
+  if (plus) {
+    // 벨크로 스트랩 걸이 2개 (받침 좌우)
+    for (const x0 of [cx0 - 9, cx1 + 1.5]) {
+      add.push(box(x0, x0 + 6, -11.5, -8.5, top - 0.3, top + 3.5), box(x0, x0 + 6, 8.5, 11.5, top - 0.3, top + 3.5));
+      add.push(box(x0, x0 + 6, -11.5, 11.5, top + 3.5, top + 6.1));
+    }
+  }
+  return { solid: U([plate, ...add]).subtract(U(cut)), top, cf };
 }
 
 function buildShelf(P, D, K) {
@@ -218,11 +209,6 @@ function buildShelf(P, D, K) {
   const plate = box(-hl, hl, -hw, hw, 0, P.shelfT);
   const rails = [box(-hl + 3, hl - 3, r, r + 1.8, P.shelfT - 0.3, P.shelfT + 6), box(D.gpio1 + 4, hl - 3, -r - 1.8, -r, P.shelfT - 0.3, P.shelfT + 6)];
   return U([plate, ...rails]).subtract(box(D.gpio0, D.gpio1, -hw - 1, -hw + 4.5, -1, P.shelfT + 1));
-}
-
-function buildPin(K) {
-  const { cyl, cone, U } = K;
-  return U([cyl(0, 0, 0, 1.6, 3.75), cyl(0, 0, 1.5, 2.4, 2.5, 32), cyl(0, 0, 2.3, 14.3, 2.0, 32), cone(0, 0, 14.3, 14.9, 2.0, 1.5, 32)]);
 }
 
 function keepouts(P, D, K) {
@@ -300,7 +286,7 @@ export function toSTL(mesh, name) {
 
 // 전체 빌드: 부품, 검증 결과, 미리보기용 배치 정보를 돌려준다
 export function build(wasm, userP = {}) {
-  const P = { ...DEFAULTS, ...userP }, D = dims(P), K = kit(wasm);
+  const P0 = { ...DEFAULTS, ...userP }, K = kit(wasm);
   const { box, U, vol } = K;
   const r1 = (v) => Math.round(v * 10) / 10;
   const parts = [], checks = [];
@@ -316,66 +302,65 @@ export function build(wasm, userP = {}) {
   };
   const chk = (name, value, ok, detail) => checks.push({ name, value: typeof value === 'number' ? Math.round(value * 100) / 100 : value, ok, detail });
   const ivol = (a, b) => vol(a.intersect(b));
-
-  const shelf = buildShelf(P, D, K), shelfAsm = shelf.translate([0, 0, D.zShelf]);
-  const ko = keepouts(P, D, K);
-  const bread = box(-P.bbL / 2, P.bbL / 2, -P.bbW / 2, P.bbW / 2, D.zShelfTop, D.zBbTop);
-  const names = { A: '나사형', B: '슬라이드형', C: '스냅락형' };
+  const names = { 1: '원본 충실형', 2: '개선형' };
   const ghosts = {};
+  let shelf = null, D2 = null;
+  chk('너트 아래 살', P0.nutFloor, P0.nutFloor >= 0.8 && P0.nutFloor <= P0.floor, `mm (0.8 이상, 바닥 두께 ${P0.floor} 이하)`);
 
-  for (const ver of ['A', 'B', 'C']) {
+  for (const ver of ['1', '2']) {
+    // 모델 1은 라파이 위 여유와 LED 위치를 원본 도면 수치로 둔다
+    const P = ver === '2' ? P0 : { ...P0, piClear: P0.piClearOrig, ledX: P0.ledXOrig };
+    const D = dims(P), tag = `모델 ${ver}`;
+    if (ver === '2') D2 = D;
+    shelf = buildShelf(P, D, K);                       // 선반 형상은 두 모델이 같고 놓이는 높이만 다름
+    const shelfAsm = shelf.translate([0, 0, D.zShelf]);
+    const ko = keepouts(P, D, K);
+    const breadBox = [-P.bbL / 2, P.bbL / 2, -P.bbW / 2, P.bbW / 2, D.zShelfTop, D.zBbTop], bread = box(...breadBox);
+    const jz = Math.min(20, P.jumper), zone = box(-P.bbL / 2, P.bbL / 2, -P.bbW / 2, P.bbW / 2, D.zBbTop, D.zBbTop + jz);   // 듀폰 점퍼는 20 mm가 필요. jumper를 줄이면 그 높이까지만 확인
     const cs = buildCase(P, D, K, ver), lid = buildLid(P, D, K, ver);
-    const cam = box(D.cx0 + P.wall + P.camFit / 2, D.cx1 - P.wall - P.camFit / 2, -P.camD / 2, P.camD / 2, lid.top, lid.top + P.camH);
-    push(`${ver}_case`, ver, `케이스 (${names[ver]})`, cs, [0, 0, 0], 'case', '바닥을 베드에');
-    push(`${ver}_lid`, ver, `뚜껑 (${names[ver]})`, lid.solid, [0, 0, 0], 'lid', '판을 베드에, 받침이 위');
-    ghosts[ver] = { cam: [D.cx0 + P.wall + P.camFit / 2, D.cx1 - P.wall - P.camFit / 2, -P.camD / 2, P.camD / 2, lid.top, lid.top + P.camH], total: r1(lid.top + P.camH), lidTop: r1(lid.top) };
+    const camBox = [D.cx0 + P.wall + P.camFit / 2, D.cx1 - P.wall - P.camFit / 2, -P.camD / 2, P.camD / 2, lid.cf, lid.cf + P.camH], cam = box(...camBox);
+    push(`M${ver}_case`, ver, `케이스 (${names[ver]})`, cs, [0, 0, 0], 'case', '바닥을 베드에');
+    push(`M${ver}_lid`, ver, `뚜껑 (${names[ver]})`, lid.solid, [0, 0, 0], 'lid', '판을 베드에, 받침이 위');
+    ghosts[ver] = { cam: camBox, bread: breadBox, shelfZ: D.zShelf, zRim: D.zRim, total: r1(lid.cf + P.camH), lidTop: r1(lid.top),
+      pi: [D.xFace, D.pcbX1, D.pcbY0, P.piEnvW / 2, D.zPcbBot, D.zPiTop] };
 
     for (const [k, s] of Object.entries(ko)) {
-      if (k === '너트') chk(`${ver}: 케이스 눌림 리브 ↔ 너트`, ivol(cs, s), ivol(cs, s) > 0.2 && ivol(cs, s) < 4, '의도한 조임 간섭 mm³ (0.2~4)');
-      else chk(`${ver}: 케이스 ↔ ${k}`, ivol(cs, s), ivol(cs, s) < 0.01, '겹침 부피 mm³');
+      const v = ivol(cs, s);
+      if (k === '너트' && ver === '2') chk(`${tag}: 케이스 눌림 리브 ↔ 너트`, v, v > 0.2 && v < 4, '의도한 조임 간섭 mm³ (0.2~4)');
+      else chk(`${tag}: 케이스 ↔ ${k}`, v, v < 0.01, '겹침 부피 mm³');
+      if (k !== '너트') chk(`${tag}: 선반 ↔ ${k}`, ivol(shelfAsm, s), ivol(shelfAsm, s) < 0.01, '겹침 부피 mm³');
     }
-    { const sd = box(D.pcbX1, D.pcbX1 + 16, D.pcbYc - 6.5, D.pcbYc + 6.5, D.zPcbBot - 1.6, D.zPcbBot); chk(`${ver}: SD 카드를 빼는 경로`, ivol(cs, sd), ivol(cs, sd) < 0.01, '겹침 부피 mm³'); }
-    chk(`${ver}: 케이스 ↔ 선반`, ivol(cs, shelfAsm), ivol(cs, shelfAsm) < 0.01, '겹침 부피 mm³');
-    chk(`${ver}: 케이스 ↔ 빵판`, ivol(cs, bread), ivol(cs, bread) < 0.01, '겹침 부피 mm³');
-    chk(`${ver}: 케이스 ↔ 뚜껑`, ivol(cs, lid.solid), ivol(cs, lid.solid) < 0.01, '겹침 부피 mm³');
-    chk(`${ver}: 뚜껑 ↔ 웹캠`, ivol(lid.solid, cam), ivol(lid.solid, cam) < 0.01, '겹침 부피 mm³');
-    { const jz = Math.min(20, P.jumper), zone = box(-P.bbL / 2, P.bbL / 2, -P.bbW / 2, P.bbW / 2, D.zBbTop, D.zBbTop + jz);   // 듀폰 점퍼는 20 mm가 필요. jumper를 줄이면 그 높이까지만 확인
-      chk(`${ver}: 뚜껑 ↔ 빵판 위 ${jz} mm 공간`, ivol(lid.solid, zone), ivol(lid.solid, zone) < 0.01, '겹침 부피 mm³'); }
-    const lift = ivol(cs, lid.solid.translate([0, 0, 1.2]));
-    chk(`${ver}: 뚜껑을 1.2 mm 들면 걸리는가`, lift, lift > 0.05, '걸림 부피 mm³ (0보다 커야 고정됨)');
-    if (ver === 'B') {
-      let worst = 0;
-      for (let d = 5; d <= 190; d += 5) worst = Math.max(worst, ivol(cs, lid.solid.translate([d, 0, 0])));
-      chk('B: 뚜껑을 오른쪽으로 밀어 빼는 경로', worst, worst < 0.01, '경로 중 최대 겹침 mm³');
-      const pin = buildPin(K);
-      push('B_lock_pin', 'B', '잠금 핀 (2개 출력)', pin, null, 'pin', '머리를 베드에');
-      const pinAsm = pin.rotate([180, 0, 0]).translate([D.bossX, D.bossY, lid.top + 2.4]);
-      chk('B: 잠금 핀 ↔ 뚜껑', ivol(pinAsm, lid.solid), ivol(pinAsm, lid.solid) < 0.01, '겹침 부피 mm³');
-      chk('B: 잠금 핀 ↔ 케이스 눌림 리브', ivol(pinAsm, cs), ivol(pinAsm, cs) > 0.2 && ivol(pinAsm, cs) < 4, '의도한 조임 간섭 mm³ (0.2~4)');
-    }
-    // 시험 조각
-    if (ver === 'A') push('test_window', '공통', '시험 조각: USB/랜 창 + 떼어내는 리브', cs.intersect(box(-D.hx - 1, -D.ix + 8, -D.hy - 1, D.hy + 1, -1, D.zWin1 + 3)), null, 'test', '브리지 처짐과 리브 제거 확인');
-    if (ver === 'A') push('test_A_floor', 'A', '시험 조각: 라파이 바닥 + 너트 보스', cs.intersect(box(-D.hx - 1, P.nutX + 13, -D.hy - 10, D.hy + 10, -1, 12)), null, 'test', '스탠드오프·핀·창·너트 맞춤 확인');
-    if (ver === 'B') {
-      const zc = box(20, 50, -D.hy - 1, D.hy + 1, D.zRim - 8, D.zRim + 6);
-      push('test_B_rail_case', 'B', '시험 조각: 레일 (케이스 쪽)', U([cs.intersect(zc), box(20, 50, -D.hy, D.hy, D.zRim - 8, D.zRim - 6.4)]), null, 'test', '슬라이드 공차 확인');
-      push('test_B_rail_lid', 'B', '시험 조각: 레일 (뚜껑 쪽)', lid.solid.intersect(box(-70, -40, -D.hy - 1, D.hy + 1, D.zRim - 1, lid.top)), null, 'test', '슬라이드 공차 확인');
-    }
-    if (ver === 'C') {
-      const zc = box(-72, -48, -D.hy - 1, D.hy + 1, D.zRim - 20, D.zRim + 8);
-      push('test_C_snap_case', 'C', '시험 조각: 스냅 후크 (케이스 쪽)', U([cs.intersect(zc), box(-72, -48, -D.hy, D.hy, D.zRim - 20, D.zRim - 18.4)]), null, 'test', '스냅 걸림 확인');
-      push('test_C_snap_lid', 'C', '시험 조각: 스냅 후크 (뚜껑 쪽)', lid.solid.intersect(box(-72, -48, -D.hy - 1, D.hy + 1, D.zRim - 1, lid.top)), null, 'test', '스냅 걸림 확인');
+    const sd = box(D.pcbX1, D.pcbX1 + 16, D.pcbYc - 6.5, D.pcbYc + 6.5, D.zPcbBot - 1.6, D.zPcbBot);
+    chk(`${tag}: SD 카드를 빼는 경로`, ivol(cs, sd), ivol(cs, sd) < 0.01, '겹침 부피 mm³');
+    chk(`${tag}: 케이스 ↔ 선반`, ivol(cs, shelfAsm), ivol(cs, shelfAsm) < 0.01, '겹침 부피 mm³');
+    chk(`${tag}: 케이스 ↔ 빵판`, ivol(cs, bread), ivol(cs, bread) < 0.01, '겹침 부피 mm³');
+    chk(`${tag}: 케이스 ↔ 뚜껑`, ivol(cs, lid.solid), ivol(cs, lid.solid) < 0.01, '겹침 부피 mm³');
+    chk(`${tag}: 뚜껑 ↔ 웹캠`, ivol(lid.solid, cam), ivol(lid.solid, cam) < 0.01, '겹침 부피 mm³');
+    chk(`${tag}: 뚜껑 ↔ 빵판 위 ${jz} mm 공간`, ivol(lid.solid, zone), ivol(lid.solid, zone) < 0.01, '겹침 부피 mm³');
+    // 라파이를 넣는 길: 오른쪽으로 8 mm 비켜 내리고, 핀 높이만큼 띄운 채 왼쪽으로 민 뒤 내려놓는다
+    const pi = U(['PCB', 'USB/랜 포트', 'GPIO 헤더', '전원/HDMI 돌출'].map((k) => ko[k]));
+    const lift = ver === '2' ? 1.7 : 0.2, path = [];
+    for (let i = 0; i < 40; i++) path.push([8, 0, lift + 2.0 * i]);
+    for (let i = 0; i < 17; i++) path.push([(8 * i) / 16, 0, lift]);
+    for (let i = 0; i < 5; i++) path.push([0, 0, (lift * i) / 4]);
+    let worst = 0;
+    for (const t of path) worst = Math.max(worst, ivol(cs, pi.translate(t)));
+    chk(`${tag}: 라파이를 넣는 경로`, worst, worst < 0.01, '경로 중 최대 겹침 mm³');
+    if (ver === '2') {
+      const up = ivol(cs, lid.solid.translate([0, 0, 1.2]));
+      chk(`${tag}: 뚜껑을 1.2 mm 들면 후크에 걸리는가`, up, up > 0.05, '걸림 부피 mm³ (0보다 커야 고정됨)');
+      // 시험 조각
+      push('test_window', '2', '시험 조각: USB/랜 창 + 떼어내는 리브', cs.intersect(box(-D.hx - 1, -D.ix + 8, -D.hy - 1, D.hy + 1, -1, D.zWin1 + 3)), null, 'test', '브리지 처짐과 리브 제거 확인');
+      push('test_floor', '2', '시험 조각: 라파이 바닥 + 너트 보스', cs.intersect(box(-D.hx - 1, P.nutX + 13, -D.hy - 10, D.hy + 10, -1, 12)), null, 'test', '스탠드오프·핀·창·너트 맞춤 확인');
     }
   }
-  push('shelf', '공통', '선반 (공통)', shelf, [0, 0, D.zShelf], 'shelf', '판을 베드에, 레일이 위');
-  for (const [k, s] of Object.entries(ko)) if (k !== '너트') chk(`선반 ↔ ${k}`, ivol(shelfAsm, s), ivol(shelfAsm, s) < 0.01, '겹침 부피 mm³');
+  push('shelf', '공통', '선반 (공통)', shelf, [0, 0, 0], 'shelf', '판을 베드에, 레일이 위');
 
   for (const p of parts) chk(`메시 상태: ${p.id}`, `${p.tris} 삼각형`, p.ok, `닫힌 메시, 면적 0 삼각형 ${p.mesh.rawDegenerate}개 정리 후 ${p.mesh.degenerate}개, 열린 모서리 ${p.mesh.openEdges}개`);
-  chk('전체 높이 (A·C)', ghosts.A.total, true, 'mm, 삼각대 플레이트 면 기준');
-  chk('전체 높이 (B)', ghosts.B.total, true, 'mm, 삼각대 플레이트 면 기준');
-  chk('스탠드오프 x (왼쪽 안벽 기준)', `${r1(D.holes[0].x + D.ix)} / ${r1(D.holes[2].x + D.ix)}`, true, 'mm');
+  chk('전체 높이 (모델 1)', ghosts['1'].total, true, 'mm, 삼각대 플레이트 면 기준');
+  chk('전체 높이 (모델 2)', ghosts['2'].total, true, 'mm, 삼각대 플레이트 면 기준');
+  chk('스탠드오프 x (왼쪽 안벽 기준)', `${r1(D2.holes[0].x + D2.ix)} / ${r1(D2.holes[2].x + D2.ix)}`, true, 'mm');
 
-  const info = { P, zRim: D.zRim, zShelf: D.zShelf, outL: r1(D.outL), outW: r1(D.outW),
-    pi: [D.xFace, D.pcbX1, D.pcbY0, P.piEnvW / 2, D.zPcbBot, D.zPiTop], bread: [-P.bbL / 2, P.bbL / 2, -P.bbW / 2, P.bbW / 2, D.zShelfTop, D.zBbTop], ghosts };
+  const info = { P: P0, outL: r1(D2.outL), outW: r1(D2.outW), ghosts };
   return { parts, checks, info };
 }
