@@ -1,0 +1,342 @@
+{
+  "boolean_ms": 1402.179,
+  "budget_exceeded": false,
+  "budget_s": 90.0,
+  "checked": 32,
+  "count": 8,
+  "interferences": [
+    {
+      "a": "One-piece enclosure tub",
+      "a_part": {
+        "component": "",
+        "path": [],
+        "path_ids": []
+      },
+      "area_mm2": 1513.600000000014,
+      "b": "Two-port separator deck",
+      "b_part": {
+        "component": "",
+        "path": [],
+        "path_ids": []
+      },
+      "bbox": {
+        "max": [
+          1.3,
+          135.05000000000004,
+          116.2
+        ],
+        "min": [
+          -1.3,
+          -135.05000000000004,
+          116.0
+        ]
+      },
+      "center": [
+        -9.532222167403765e-31,
+        -9.982081470058705e-15,
+        116.10000000000001
+      ],
+      "volume_mm3": 140.452000000012
+    },
+    {
+      "a": "One-piece enclosure tub",
+      "a_part": {
+        "component": "",
+        "path": [],
+        "path_ids": []
+      },
+      "area_mm2": 48.55500000000002,
+      "b": "Cover clip -1 1",
+      "b_part": {
+        "component": "",
+        "path": [],
+        "path_ids": []
+      },
+      "bbox": {
+        "max": [
+          -84.0,
+          -137.85,
+          231.65
+        ],
+        "min": [
+          -96.0,
+          -138.0,
+          229.8
+        ]
+      },
+      "center": [
+        -90.0,
+        -137.925,
+        230.725
+      ],
+      "volume_mm3": 3.3300000000001164
+    },
+    {
+      "a": "One-piece enclosure tub",
+      "a_part": {
+        "component": "",
+        "path": [],
+        "path_ids": []
+      },
+      "area_mm2": 48.55500000000036,
+      "b": "Cover clip -1 2",
+      "b_part": {
+        "component": "",
+        "path": [],
+        "path_ids": []
+      },
+      "bbox": {
+        "max": [
+          96.0,
+          -137.85,
+          231.65
+        ],
+        "min": [
+          84.0,
+          -138.0,
+          229.8
+        ]
+      },
+      "center": [
+        90.0,
+        -137.925,
+        230.725
+      ],
+      "volume_mm3": 3.3300000000001164
+    },
+    {
+      "a": "One-piece enclosure tub",
+      "a_part": {
+        "component": "",
+        "path": [],
+        "path_ids": []
+      },
+      "area_mm2": 48.55500000000036,
+      "b": "Cover clip 1 1",
+      "b_part": {
+        "component": "",
+        "path": [],
+        "path_ids": []
+      },
+      "bbox": {
+        "max": [
+          -84.0,
+          138.0,
+          231.65
+        ],
+        "min": [
+          -96.0,
+          137.85,
+          229.8
+        ]
+      },
+      "center": [
+        -90.0,
+        137.925,
+        230.725
+      ],
+      "volume_mm3": 3.330000000000116
+    },
+    {
+      "a": "One-piece enclosure tub",
+      "a_part": {
+        "component": "",
+        "path": [],
+        "path_ids": []
+      },
+      "area_mm2": 48.55500000000002,
+      "b": "Cover clip 1 2",
+      "b_part": {
+        "component": "",
+        "path": [],
+        "path_ids": []
+      },
+      "bbox": {
+        "max": [
+          96.0,
+          138.0,
+          231.65
+        ],
+        "min": [
+          84.0,
+          137.85,
+          229.8
+        ]
+      },
+      "center": [
+        90.0,
+        137.925,
+        230.725
+      ],
+      "volume_mm3": 3.330000000000116
+    },
+    {
+      "a": "One-piece enclosure tub",
+      "a_part": {
+        "component": "",
+        "path": [],
+        "path_ids": []
+      },
+      "area_mm2": 762.7659404759024,
+      "b": "Outside bulkhead",
+      "b_part": {
+        "component": "",
+        "path": [],
+        "path_ids": []
+      },
+      "bbox": {
+        "max": [
+          -134.8,
+          135.15,
+          6.2378
+        ],
+        "min": [
+          -135.0,
+          -135.15,
+          3.4499999999999886
+        ]
+      },
+      "center": [
+        -134.90000997111352,
+        56.02220944410465,
+        4.370544538902617
+      ],
+      "volume_mm3": 65.40671477777408
+    },
+    {
+      "a": "Room extract dual-fan dock",
+      "a_part": {
+        "component": "",
+        "path": [],
+        "path_ids": []
+      },
+      "area_mm2": 944.800000000001,
+      "b": "RA fan service cover",
+      "b_part": {
+        "component": "",
+        "path": [],
+        "path_ids": []
+      },
+      "bbox": {
+        "max": [
+          198.55,
+          44.60000000000001,
+          102.50000000000001
+        ],
+        "min": [
+          141.55,
+          -44.6,
+          100.1
+        ]
+      },
+      "center": [
+        169.5961165048544,
+        -4.656310679611707,
+        101.30000000000001
+      ],
+      "volume_mm3": 494.39999999999765
+    },
+    {
+      "a": "Room supply dual-fan dock",
+      "a_part": {
+        "component": "",
+        "path": [],
+        "path_ids": []
+      },
+      "area_mm2": 944.8000000000023,
+      "b": "SA fan service cover",
+      "b_part": {
+        "component": "",
+        "path": [],
+        "path_ids": []
+      },
+      "bbox": {
+        "max": [
+          217.55,
+          44.6,
+          222.0
+        ],
+        "min": [
+          160.55,
+          -44.6,
+          219.6
+        ]
+      },
+      "center": [
+        188.5961165048544,
+        -4.656310679611666,
+        220.79999999999998
+      ],
+      "volume_mm3": 494.4000000000069
+    }
+  ],
+  "ms": 325.237,
+  "pairs_candidate": 65,
+  "pairs_cleared": 35,
+  "pairs_excluded": 0,
+  "pairs_intersected": 30,
+  "pairs_not_checked": 0,
+  "skipped_pairs": 0,
+  "slowest": [
+    {
+      "a": "Supply cartridge west",
+      "b": "Central comb plate",
+      "boolean_ms": 249.352,
+      "ms": 249.367,
+      "tessellate_ms": 0.0
+    },
+    {
+      "a": "Supply cartridge east",
+      "b": "Central comb plate",
+      "boolean_ms": 229.988,
+      "ms": 229.991,
+      "tessellate_ms": 0.0
+    },
+    {
+      "a": "Supply cartridge east",
+      "b": "Upper corner baffle 1 -1",
+      "boolean_ms": 119.626,
+      "ms": 119.627,
+      "tessellate_ms": 0.0
+    },
+    {
+      "a": "Supply cartridge west",
+      "b": "Upper corner baffle -1 1",
+      "boolean_ms": 116.054,
+      "ms": 116.057,
+      "tessellate_ms": 0.0
+    },
+    {
+      "a": "Supply cartridge east",
+      "b": "Upper corner baffle 1 1",
+      "boolean_ms": 110.011,
+      "ms": 110.013,
+      "tessellate_ms": 0.0
+    },
+    {
+      "a": "Supply cartridge west",
+      "b": "Upper corner baffle -1 -1",
+      "boolean_ms": 104.984,
+      "ms": 104.986,
+      "tessellate_ms": 0.0
+    },
+    {
+      "a": "Supply cartridge east",
+      "b": "Two-port separator deck",
+      "boolean_ms": 86.078,
+      "ms": 86.079,
+      "tessellate_ms": 0.0
+    },
+    {
+      "a": "Supply cartridge west",
+      "b": "Two-port separator deck",
+      "boolean_ms": 85.451,
+      "ms": 85.453,
+      "tessellate_ms": 0.0
+    }
+  ],
+  "tessellate_ms": 0.0,
+  "threads": 12,
+  "truncated": false,
+  "unchecked": []
+}
