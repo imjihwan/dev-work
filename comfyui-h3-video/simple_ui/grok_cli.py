@@ -118,6 +118,7 @@ class GrokCLI:
         env.update(GROK_HOME=str(self.account), GROK_DISABLE_AUTOUPDATER="1",
                    GROK_MEMORY="0", GROK_SUBAGENTS="0", GROK_GOAL="0",
                    GROK_WEB_FETCH="0", GROK_WRITE_FILE="0", GROK_LSP_TOOLS="0",
+                   GROK_CLAUDE_SKILLS_ENABLED="0", GROK_CURSOR_SKILLS_ENABLED="0",
                    GROK_PROMPT_SUGGESTIONS="0")
         return env
 
@@ -130,12 +131,14 @@ class GrokCLI:
                 "--disallowed-tools", "todo_write", "--permission-mode", "dontAsk", "--deny", "*", "--no-subagents",
                 *([] if web_search else ["--disable-web-search"]), "--no-plan", "--max-turns", "6" if web_search else "1"]
 
-    def complete(self, system, content, schema, cancel_event, effort="high", on_progress=None, timeout_s=None, web_search=False):
+    def complete(self, system, content, schema, cancel_event, effort="high", on_progress=None, timeout_s=None, web_search=False, *, timeout_cap_s=None):
         if type(web_search) is not bool:raise ValueError("외부 검색 설정을 확인해 주세요.")
         if effort not in TIMEOUT_SECONDS:
             raise ValueError("도우미 응답 방식을 확인해 주세요.")
         if timeout_s is not None and (type(timeout_s) not in (int,float) or not math.isfinite(timeout_s) or timeout_s<=0):
             raise ValueError("도우미 대기 시간을 확인해 주세요.")
+        if timeout_cap_s is not None and (type(timeout_cap_s) is not int or timeout_cap_s<1):
+            raise ValueError("도우미 대기 시간 한도를 확인해 주세요.")
         if not self.ready():
             raise ValueError("Grok CLI 로그인이 필요합니다. PC에서 Connect-Grok.ps1을 실행해 주세요.")
         # A new empty working directory and curated profile prevent project/user
@@ -146,7 +149,7 @@ class GrokCLI:
             payload = json.dumps(content, ensure_ascii=False, separators=(",", ":"))
             (work / "prompt.txt").write_text(payload, encoding="utf-8")
             started = time.monotonic()
-            limit = TIMEOUT_SECONDS[effort]
+            limit = TIMEOUT_SECONDS[effort] if timeout_cap_s is None else timeout_cap_s
             if timeout_s is not None: limit = min(limit,max(1,math.ceil(timeout_s)))
             metrics = {"at": datetime.now(timezone.utc).isoformat(), "model": "grok-4.7", "effort": effort,
                        "limit_s": limit, "request_bytes": len(payload.encode("utf-8")), "outcome": "invalid_response"}

@@ -20,6 +20,7 @@ from production_chat import ProductionChat
 from production_assistant import ProductionAssistant, READS as PRODUCTION_READS, WRITES as PRODUCTION_WRITES
 from local_translate import LocalTranslator, TranslationBusy
 from story import StoryProjects
+from story_vision import StoryEndingAnalyzer
 from gallery import VideoGallery
 
 BULK_PROGRESS = BulkProgress()
@@ -65,6 +66,15 @@ SCHED, SAMPLER, SHIFT, LORA = "1512:2590", "1512:2598", "1512:2692", "2678"
 # '사진 1 첫 장면 고정' 틀 = 기본 틀 + 노드 2개(LoadImage → 네이티브 MiniMaxH3AddGuide frame 0), 연결 1곳 변경
 GUIDE, GUIDER, VIDEO_VAE = "1512:2701", "1512:2592", "1512:2584"
 ANCHOR_IMG, ANCHOR = "9001", "9002"
+# 속도 노드: shift 노드와 미리보기 노드 사이에 끼운다(add_speed_nodes). 9003 은 결과가 같은 노드(기본), 9004·9005 는 고른 작업에만
+PREVIEW, CHUNK_FF, SPARSE, STEP_CACHE = "2737", "9003", "9004", "9005"
+# 화질 '기본 + 1.5배 업스케일'(선택): 기본 크기로 만든 잠재 영상을 디코드 전에 학습된 업스케일 모델로 키우고 한 스텝 다듬는다.
+# 같은 크기를 바로 만드는 것보다 약 2배 빠르다(1152×1440 5초: 267초 vs 540초, docs/PERFORMANCE.md). 화질 값 → 배수.
+PREPARE, DECODE, UPSCALE = "1512:2796", "1512:2671", "9006"
+UPSCALE_SCALES = {"up15": 1.5}
+UPSCALE_NODE, UPSCALE_MODEL = "DaSiWaH3TiledUpscale", "minimax_h3_latent_upscaler_3d_conv_v1_bf16.safetensors"
+# '속도 우선' 선택(요청의 speed). 결과 영상이 기본과 달라지는 가속이라 고른 작업에만 넣는다.
+SPEED_MODES = {"sparse": ("BlockSparseAttention",), "sparse_cache": ("BlockSparseAttention", "MiniMaxH3Cache")}
 LORA_SLOTS = 10
 MULT = 32
 # draft = 초안(약 0.4MP, 공식 문서의 빠른 시험용 권장). H3 최소 짧은 변 384 는 어떤 화면비든 넘음
@@ -78,6 +88,7 @@ PROGRESS = {}          # prompt_id -> {"classes": {node: class}, "pct": float, "
 PLOCK = threading.Lock()
 STAGES = [  # (class_type 판별, 시작%, 끝%, 이름)
     (lambda c: c == "SamplerCustomAdvanced" or c.startswith("KSampler") and c != "KSamplerSelect", 15, 82, "영상 생성"),
+    (lambda c: c == "DaSiWaH3TiledUpscale", 82, 88, "업스케일"),
     (lambda c: "Decode" in c, 82, 95, "디코딩"),
     (lambda c: "VideoCombine" in c or c in ("SaveVideo", "CreateVideo"), 95, 99, "파일 저장"),
     (lambda c: "Loader" in c, 2, 10, "모델 불러오기"),
@@ -177,7 +188,113 @@ def canvas(aspect, resolution, first_size):
 
 def comfy(path, data=None, headers=None, timeout=60):
     req = urllib.request.Request(COMFY + path, data, headers or {})
-    return urllib.request.urlopen(req, timeout=timeout)
+    try:
+        return urllib.request.urlopen(req, timeout=timeout)
+    finally:
+        if data is not None and path in ("/prompt", "/queue", "/interrupt"):
+            # 이 서버가 대기열을 바꿨다(등록·삭제·중지): 공유 스냅샷을 버려 바로 다음 조회가 새로 받게 한다.
+            # 지금 받는 중인 스냅샷(바꾸기 전 내용일 수 있다)이 뒤늦게 저장되지 않도록 세대 번호도 올린다.
+            with QUEUE_EPOCH_LOCK:
+                QUEUE_CACHE["value"] = None
+                QUEUE_CACHE["epoch"] += 1
+
+
+# ComfyUI 의 /queue 는 대기 작업의 그래프 전체를 싣는다(작업 하나에 수십 KB, 수백 건이면 수 MB).
+# 화면은 작업마다 2초 간격으로 상태를 묻고 창·기기마다 따로 묻기 때문에, 조회마다 새로 받으면 초당 수 MB 를
+# ComfyUI 가 직렬화하고 이 서버가 해석하게 된다(영상을 만드는 프로세스의 CPU 를 쓴다).
+# 표시용 조회(상태·이력·갤러리 진행률)는 순번과 ID 만 있으면 되므로 그래프를 싣지 않는 /api/jobs 로 받고,
+# 1초 안에서는 같은 스냅샷을 나눠 쓴다. 대기열을 고치는 경로는 지금처럼 그때그때 /queue 를 새로 받는다.
+QUEUE_CACHE = {"at": 0.0, "value": None, "epoch": 0, "jobs_api_retry_at": 0.0, "failed_at": -1.0, "failure": None}
+QUEUE_CACHE_LOCK = threading.Lock()    # 받아 오는 동안 쥔다: 동시에 온 조회는 한 번만 받아 나눠 쓴다
+QUEUE_EPOCH_LOCK = threading.Lock()    # 짧게만 쥔다: 무효화와 '세대가 그대로면 저장'을 한 덩어리로
+
+
+def _fetch_queue_ids():
+    """대기열의 순번·ID 만 담은 스냅샷: {"queue_running": [[순번, ID]], "queue_pending": [[순번, ID], …]}."""
+    if time.monotonic() >= QUEUE_CACHE["jobs_api_retry_at"]:
+        try:
+            with comfy("/api/jobs?status=in_progress,pending", timeout=20) as response:
+                payload = json.load(response)
+            jobs = payload["jobs"]
+            # 모양이 다르거나 일부만 온 응답을 '빈 대기열'로 읽으면 대기 중인 작업이 사라진 것처럼 보인다
+            if not isinstance(jobs, list) or (payload.get("pagination") or {}).get("has_more"):
+                raise ValueError("unexpected job list")
+            state = {"queue_running": [], "queue_pending": []}
+            for job in jobs:
+                if not isinstance(job["id"], str) or job["status"] not in ("in_progress", "pending"):
+                    raise ValueError("unexpected job entry")
+                state["queue_running" if job["status"] == "in_progress" else "queue_pending"].append([job.get("priority") or 0, job["id"]])
+            return state
+        except urllib.error.HTTPError as exc:
+            # 없는 판(404·405)이면 오래, 그 밖의 오류면 잠깐 /queue 로 받는다
+            QUEUE_CACHE["jobs_api_retry_at"] = time.monotonic() + (300 if exc.code in (404, 405) else 30)
+        except (KeyError, TypeError, ValueError, AttributeError):       # 응답 모양이 다르다
+            QUEUE_CACHE["jobs_api_retry_at"] = time.monotonic() + 300
+    with comfy("/queue", timeout=20) as response:
+        full = json.load(response)
+    return {key: [[item[0], item[1]] for item in full.get(key, [])] for key in ("queue_running", "queue_pending")}
+
+
+def queue_snapshot(max_age=1.0):
+    """표시용 대기열 스냅샷(순번·ID 만). max_age 초 안의 것이 있으면 그대로 쓰고, 동시에 온 요청은 한 번만 받아 나눠 쓴다.
+
+    돌려준 값은 여러 요청이 함께 보므로 읽기만 한다. 그래프가 필요한 곳(수정·일괄 적용)은 쓰지 않는다.
+    받아 오기에 실패하면, 그 요청이 끝나기를 기다리던 조회들도 같은 실패를 바로 돌려받는다
+    (ComfyUI 가 응답하지 않을 때 기다리던 조회가 차례로 다시 시간 초과를 기다리지 않게).
+    """
+    asked = time.monotonic()
+    with QUEUE_CACHE_LOCK:
+        value = QUEUE_CACHE["value"]
+        if value is not None and time.monotonic() - QUEUE_CACHE["at"] <= max_age:
+            return value
+        if QUEUE_CACHE["failed_at"] >= asked:
+            raise QUEUE_CACHE["failure"]
+        epoch = QUEUE_CACHE["epoch"]
+        try:
+            value = _fetch_queue_ids()
+        except Exception as exc:
+            QUEUE_CACHE.update(failed_at=time.monotonic(), failure=exc)
+            raise
+        with QUEUE_EPOCH_LOCK:
+            if QUEUE_CACHE["epoch"] == epoch:   # 받는 동안 이 서버가 대기열을 바꿨다면 저장하지 않는다
+                QUEUE_CACHE.update(at=time.monotonic(), value=value)
+        return value
+
+
+def comfy_rejection(exc):
+    """ComfyUI 가 HTTP 오류로 답한 이유를 한 줄로 만든다.
+
+    ComfyUI 는 켜져 있는데 요청을 받아 주지 않은 경우(검증 실패 400 등)다. 연결 실패(URLError)와 달리
+    '연결할 수 없습니다'로 알리면 사용자가 엉뚱하게 ComfyUI 실행 여부를 살피게 되므로, 응답 본문의 사유를 보여 준다.
+    """
+    def clip(value, limit=220):
+        text = " ".join(str(value or "").split())
+        return text if len(text) <= limit else text[:limit - 1] + "…"
+    parts = []
+    try:
+        data = json.loads(exc.read(200000) or b"{}")
+        error = data.get("error") if isinstance(data, dict) else None
+        if isinstance(error, dict):
+            parts.append(": ".join(text for text in (clip(error.get("message")), clip(error.get("details"))) if text))
+        elif isinstance(error, str):
+            parts.append(clip(error))
+        node_errors = data.get("node_errors") if isinstance(data, dict) else None
+        for node_id, info in list(node_errors.items())[:3] if isinstance(node_errors, dict) else []:
+            errors = info.get("errors") if isinstance(info, dict) else None
+            for item in [x for x in errors if isinstance(x, dict)][:2] if isinstance(errors, list) else []:
+                reason = ": ".join(text for text in (clip(item.get("message")), clip(item.get("details"))) if text)
+                if reason:
+                    parts.append(f"{clip(info.get('class_type') or node_id, 60)} — {reason}")
+    except Exception:  # noqa: BLE001 — 본문이 없거나 예상한 모양이 아니면 상태 코드만 알린다
+        parts = []
+    finally:
+        try:
+            exc.close()
+        except Exception:  # noqa: BLE001
+            pass
+    detail = " / ".join(part for part in parts if part)
+    code = getattr(exc, "code", "?")
+    return clip(f"ComfyUI 가 요청을 받지 않았습니다(HTTP {code})" + (f": {detail}" if detail else ". ComfyUI 창의 기록을 확인해 주세요."), 1200)
 
 
 def queue_pause(body=None):
@@ -196,7 +313,9 @@ def queue_pause(body=None):
         raise ValueError('일시정지 상태를 확인하지 못했습니다.')
     if any(type(value.get(key)) is not int or value[key]<0 for key in ('running','pending')) or type(value.get('storage_error',False)) is not bool:
         raise ValueError('일시정지 상태 형식을 확인하지 못했습니다.')
-    return {key:value[key] for key in ('supported','paused','state','running','pending','storage_error') if key in value}
+    if 'story_priority' in value and (type(value['story_priority']) is not bool or any(type(value.get(key)) is not int or value[key]<0 for key in ('story_running','story_pending'))):
+        raise ValueError('이어 만들기 우선 실행 상태를 확인하지 못했습니다.')
+    return {key:value[key] for key in ('supported','paused','state','running','pending','storage_error','story_priority','story_running','story_pending') if key in value}
 
 
 @lru_cache(maxsize=256)
@@ -210,11 +329,54 @@ def input_thumbnail(name, size=192):
 
 
 def upload(raw, ext):
-    name = f"simpleui_{uuid.uuid4().hex[:10]}.{ext}"
-    bnd = uuid.uuid4().hex
-    body = (f'--{bnd}\r\nContent-Disposition: form-data; name="image"; filename="{name}"\r\n'
-            f"Content-Type: application/octet-stream\r\n\r\n").encode() + raw + f"\r\n--{bnd}--\r\n".encode()
-    return json.load(comfy("/upload/image", body, {"Content-Type": f"multipart/form-data; boundary={bnd}"}))["name"]
+    """사진을 ComfyUI input 폴더에 올린다. 이름은 내용에서 만든다: 같은 사진을 다시 올리면 ComfyUI 가 이미 있는 파일을
+    그대로 쓰므로 복사본이 늘지 않고, 같은 사진·같은 문구를 다시 등록할 때 사진·문구 인코딩 결과를 다시 쓴다
+    (이름이 매번 다르면 그래프가 달라져 텍스트 모델과 참조 인코딩을 처음부터 다시 돈다).
+    드물게 다른 사진과 이름이 겹치면 ComfyUI 가 다른 이름을 돌려주므로, 그때만 예전처럼 임의 이름으로 올린다."""
+    import hashlib
+    stored = None
+    for name in (f"simpleui_{hashlib.sha256(raw).hexdigest()[:10]}.{ext}", f"simpleui_{uuid.uuid4().hex[:10]}.{ext}"):
+        bnd = uuid.uuid4().hex
+        body = (f'--{bnd}\r\nContent-Disposition: form-data; name="image"; filename="{name}"\r\n'
+                f"Content-Type: application/octet-stream\r\n\r\n").encode() + raw + f"\r\n--{bnd}--\r\n".encode()
+        stored = json.load(comfy("/upload/image", body, {"Content-Type": f"multipart/form-data; boundary={bnd}"}))["name"]
+        if stored == name:
+            break
+    return stored
+
+
+def upright_photo(raw):
+    """EXIF 방향이 걸린 사진(휴대폰으로 세워 찍은 사진 등)의 화소를 실제로 돌려 다시 만든다.
+    DaSiWa Director 는 사진을 읽을 때 EXIF 방향을 무시해서, 그대로 올리면 눕거나 뒤집힌 사진이 참조·첫 장면으로 들어간다
+    (캔버스는 세운 크기로 잡히므로 서로 어긋난다). 방향 표시가 없거나 정상이면 받은 바이트를 그대로 둔다(재압축 없음).
+    반환: (올릴 바이트, 확장자, (가로, 세로))"""
+    try:
+        opened = Image.open(io.BytesIO(raw))
+    except Image.UnidentifiedImageError:
+        # HEIC 등 Pillow 가 모르는 형식: 영어 'cannot identify image file' 대신 할 일을 알린다(폴더 일괄·사진별 추가도 같은 문구)
+        raise ValueError("사진 형식을 열 수 없습니다(HEIC 등). JPEG/PNG 로 바꿔 올려 주세요.") from None
+    with opened as im:
+        ext = {"PNG": "png", "WEBP": "webp"}.get(im.format, "jpg")
+        orientation = im.getexif().get(274)
+        # ImageOps.exif_transpose 와 같은 표. 그 함수는 돌린 뒤 EXIF 를 다시 쓰는데, 읽히기만 하고 다시 쓸 수 없는 EXIF 가 든 사진에서
+        # 예외가 난다. 여기서는 EXIF 를 버리므로 화소만 돌린다.
+        turn = {2: Image.Transpose.FLIP_LEFT_RIGHT, 3: Image.Transpose.ROTATE_180, 4: Image.Transpose.FLIP_TOP_BOTTOM,
+                5: Image.Transpose.TRANSPOSE, 6: Image.Transpose.ROTATE_270, 7: Image.Transpose.TRANSVERSE,
+                8: Image.Transpose.ROTATE_90}.get(orientation if isinstance(orientation, int) else None)
+        if turn is None:
+            return raw, ext, im.size
+        turned = im.transpose(turn)
+        extra = {"icc_profile": im.info["icc_profile"]} if im.info.get("icc_profile") else {}
+        out = io.BytesIO()
+        # 휴대폰 사진은 Pillow 가 JPEG 이 아니라 MPO(보조 영상이 붙은 JPEG)로 읽는 경우가 많다. 둘 다 JPEG 으로 다시 만든다.
+        if im.format in ("JPEG", "MPO") and turned.mode in ("RGB", "L"):
+            turned.save(out, format="JPEG", quality=95, subsampling=0, **extra)     # 원본이 JPEG 이면 크기를 지키며 화질 손실을 최소로
+        else:
+            if turned.mode not in ("RGB", "RGBA", "L", "LA"):
+                turned = turned.convert("RGB")
+            turned.save(out, format="PNG", compress_level=3, **extra)
+            ext = "png"
+        return out.getvalue(), ext, turned.size
 
 
 # =====================================================================
@@ -224,19 +386,85 @@ CLOCK = threading.RLock()
 DIRS = {"model": ("diffusion_models", "unet"), "lora": ("loras",)}
 
 
-def _load_json(path, default):
-    try:
-        with open(path, encoding="utf-8") as f:
-            return json.load(f)
-    except (OSError, ValueError):
+def _load_json(path, default, strict=False, owned=False):
+    """상태 파일을 읽는다. 파일이 없으면 default.
+
+    파일이 '있는데 못 읽은' 경우(잠깐 잠김·내용 깨짐)를 없음으로 취급하면 다음 저장이 사용자의 이력·저장 설정을
+    통째로 덮어쓴다. 쓰임에 따라 셋으로 나눈다. 잠깐 잠긴 파일(Windows 백신·동기화 도구)은 어느 쪽이든 몇 번 다시 읽는다.
+    - 읽기만 하는 곳(기본): 못 읽으면 default. 파일은 건드리지 않는다.
+    - strict: 읽고-고쳐-쓰는 곳. 못 읽으면 ValueError — 기존 파일을 덮어쓰지 않고 실패를 알린다.
+    - owned: 한 번 읽어 메모리에 두고 계속 다시 쓰는 저장소(이력·카드·화면 상태). 잠긴 파일은 ValueError,
+      깨진 파일은 '<이름>.corrupt-<시각>.bak' 으로 옮겨 보관한 뒤 default 로 시작한다.
+      파일을 옮기므로 부르는 쪽이 겹치지 않게 해야 한다(서버를 켤 때, 또는 그 저장소의 잠금 안에서).
+    최상위 형식이 default 와 다르면(목록 자리에 객체 등) 깨진 것으로 본다.
+    """
+    import time
+    name, problem = os.path.basename(path), None
+    for attempt in range(4):
+        try:
+            # 메모장 등으로 고쳐 BOM 이 붙은 파일도 읽는다
+            with open(path, encoding="utf-8-sig") as f:
+                data = json.load(f)
+            if default is not None and not isinstance(data, type(default)):
+                raise ValueError("unexpected top-level type")
+            return data
+        except FileNotFoundError:
+            return default
+        except (ValueError, RecursionError) as exc:      # JSON·인코딩이 깨짐(지나치게 깊은 중첩 포함): 다시 읽어도 같다
+            problem = ValueError(str(exc))
+            break
+        except OSError as exc:
+            problem = exc
+            time.sleep(0.05 * (attempt + 1))
+    if owned and isinstance(problem, ValueError):
+        stamp = f"{time.strftime('%Y%m%d-%H%M%S')}-{time.time_ns() % 10**9:09d}"
+        for extra in range(50):
+            # Windows 의 시계는 약 15ms 단위로만 바뀐다: 연달아 두 번 깨지면 같은 이름이 나와 rename 이 실패했다(간헐 실패) → 번호를 덧붙인다
+            backup = f"{path}.corrupt-{stamp}{f'-{extra}' if extra else ''}.bak"
+            try:
+                os.rename(path, backup)
+                break
+            except FileExistsError:
+                continue
+            except OSError:
+                raise ValueError(f"{name} 내용이 깨져 있고 보관용 사본도 만들지 못했습니다. 파일을 확인해 주세요.") from problem
+        else:
+            raise ValueError(f"{name} 내용이 깨져 있고 보관용 사본도 만들지 못했습니다. 파일을 확인해 주세요.") from problem
+        print(f"{name} 내용이 깨져 있어 {os.path.basename(backup)} 으로 보관하고 빈 상태로 시작합니다.", flush=True)
         return default
+    if strict or owned:
+        raise ValueError(f"{name} 을(를) 읽지 못했습니다. 기존 내용을 지키려고 중단했으니 잠시 뒤 다시 시도해 주세요.") from problem
+    return default
 
 
 def _save_json(path, obj):
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(obj, f, ensure_ascii=False, indent=1)
-    os.replace(tmp, path)
+    """임시 파일에 디스크까지 다 쓴 뒤 바꿔치기한다(중간에 꺼져도 예전 파일이나 새 파일 중 하나는 온전하다).
+
+    Windows 에서는 백신·동기화 도구나 읽는 중인 다른 스레드·점검 스크립트가 대상 파일을 잠깐 잡고 있으면
+    바꿔치기가 PermissionError 로 실패한다. 이미 대기열에 넣은 작업의 이력을 잃지 않도록 잠깐 다시 시도한다.
+    임시 파일 이름은 프로세스·스레드마다 달라, 겹친 저장이 서로의 내용을 내보내지 않는다.
+    """
+    import threading
+    import time
+    tmp = f"{path}.{os.getpid()}-{threading.get_ident()}.tmp"
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(obj, f, ensure_ascii=False, indent=1)
+            f.flush()
+            os.fsync(f.fileno())
+        for attempt in range(8):
+            try:
+                os.replace(tmp, path)
+                return
+            except PermissionError:
+                if attempt == 7:
+                    raise
+                time.sleep(0.02 * (attempt + 1))
+    finally:
+        try:
+            os.remove(tmp)   # 바꿔치기에 성공했으면 이미 없다
+        except OSError:
+            pass
 
 
 SETTINGS = os.path.join(HERE, "saved-settings.json")
@@ -253,7 +481,7 @@ _ui_state = None
 def _ui_state_data():
     global _ui_state
     if _ui_state is None:
-        data = _load_json(UI_STATE, {})
+        data = _load_json(UI_STATE, {}, owned=True)
         _ui_state = data if isinstance(data, dict) else {}
     return _ui_state
 
@@ -293,7 +521,7 @@ def ui_state_save(body):
         return {"rev": data[part + "_rev"]}
 
 
-def save_settings(name, data):
+def save_settings(name, data, expected_saved_at=...):
     name = str(name or "").strip()[:60]
     if not name or not isinstance(data, dict) or not isinstance(data.get("f"), dict) or not isinstance(data.get("model"), dict):
         raise ValueError("설정 이름과 저장할 입력값이 필요합니다.")
@@ -301,10 +529,19 @@ def save_settings(name, data):
     if not isinstance(photos, list) or any(not isinstance(photo, str) or not re.fullmatch(r"data:image/[\w.+-]+;base64,[A-Za-z0-9+/=\r\n]*", photo) for photo in photos):
         raise ValueError("저장할 사진 형식이 올바르지 않습니다.")
     with SETTINGS_LOCK:
-        settings = _load_json(SETTINGS, {})
-        settings[name] = {"data": data, "saved_at": time.time()}
+        settings = _load_json(SETTINGS, {}, strict=True)
+        current = settings.get(name)
+        if expected_saved_at is None and current is not None:
+            return {"conflict": True, "error": "같은 이름의 묶음이 있습니다. 다른 이름을 입력해 주세요."}
+        if expected_saved_at is not ... and expected_saved_at is not None:
+            if type(expected_saved_at) not in (int, float):
+                raise ValueError("저장한 설정의 버전이 올바르지 않습니다.")
+            if current is None or current.get("saved_at") != expected_saved_at:
+                return {"conflict": True, "error": "저장된 묶음이 바뀌었습니다. 다시 불러오거나 다른 이름으로 저장해 주세요."}
+        saved_at = time.time()
+        settings[name] = {"data": data, "saved_at": saved_at}
         _save_json(SETTINGS, settings)
-    return {"ok": True, "name": name}
+    return {"ok": True, "name": name, "saved_at": saved_at}
 
 
 def rename_settings(name, new_name):
@@ -313,7 +550,7 @@ def rename_settings(name, new_name):
     if not new_name or len(new_name) > 60:
         raise ValueError('새 설정 이름은 1~60자로 입력해 주세요.')
     with SETTINGS_LOCK:
-        settings = _load_json(SETTINGS, {})
+        settings = _load_json(SETTINGS, {}, strict=True)
         if name not in settings:
             raise ValueError('저장된 설정을 찾지 못했습니다.')
         if name != new_name:
@@ -327,12 +564,34 @@ def rename_settings(name, new_name):
 def delete_settings(name):
     name = str(name or '').strip()
     with SETTINGS_LOCK:
-        settings = _load_json(SETTINGS, {})
+        settings = _load_json(SETTINGS, {}, strict=True)
         if name not in settings:
             raise ValueError('저장된 설정을 찾지 못했습니다.')
         del settings[name]
         _save_json(SETTINGS, settings)
     return {'ok': True, 'name': name}
+
+
+PRESET_LOCK = threading.Lock()
+
+
+def save_preset(name, data):
+    name = str(name or "").strip()[:60]
+    if not name:
+        raise ValueError("조합 이름을 적어 주세요.")
+    with PRESET_LOCK:
+        presets = _load_json(PRESETS, {}, strict=True)
+        presets[name] = data or {}
+        _save_json(PRESETS, presets)
+        return presets
+
+
+def delete_preset(name):
+    with PRESET_LOCK:
+        presets = _load_json(PRESETS, {}, strict=True)
+        presets.pop(name, None)
+        _save_json(PRESETS, presets)
+        return presets
 
 
 def _seed(path):
@@ -367,7 +626,10 @@ def applied_shift(entry):
 
 
 def _migrate_legacy_presets():
-    presets = _load_json(PRESETS, {})
+    try:
+        presets = _load_json(PRESETS, {}, strict=True)
+    except ValueError:
+        return   # 못 읽는 파일은 그대로 둔다(조합 저장 때 사유를 알린다)
     if isinstance(presets, dict) and [name for name, preset in presets.items() if drop_legacy_shift(preset)]:
         _save_json(PRESETS, presets)
 
@@ -377,7 +639,7 @@ _migrate_legacy_presets()
 # ---------- 작업 이력: 생성할 때의 설정·프롬프트·사진 ↔ 결과 영상 (history.json, 이 PC 에만) ----------
 HIST = os.path.join(HERE, "history.json")
 HLOCK = threading.Lock()
-HIST_DB = _load_json(HIST, [])         # 오래된 것 → 최근 순
+HIST_DB = _load_json(HIST, [], owned=True)         # 오래된 것 → 최근 순
 try:
     GALLERY.remember(HIST_DB)  # Persist links without decoding photos or result videos.
 except OSError:
@@ -388,12 +650,14 @@ GALLERY_REGENERATE_LOCK = threading.Lock()
 GALLERY_PROGRESS_LOCK = threading.Lock()
 GALLERY_PROGRESS_CACHE = {"at": 0, "value": None}
 RESTART_CLIENT_IDS = []
+restart_story_proposal = None
 restart_state_path = os.environ.get("SIMPLEUI_RESTART_STATE")
 if restart_state_path and os.path.isfile(restart_state_path):
     restart_state = _load_json(restart_state_path, {})
     CLIENT_ID = restart_state.get("client_id") or CLIENT_ID
     PROGRESS.update(restart_state.get("progress") or {})
     RESTART_CLIENT_IDS = restart_state.get("client_ids") or []
+    restart_story_proposal = restart_state.get("story_proposal")
     os.remove(restart_state_path)
 
 
@@ -408,9 +672,22 @@ def delete_history(req):
     requested = req.get("ids") or []
     if not isinstance(requested, list) or not all(isinstance(pid, str) for pid in requested):
         raise ValueError("삭제할 작업을 선택해 주세요.")
+    # states: 끝난 기록만 정리한다(완료·실패·결과 없음). 대기·실행 중인 작업은 건드리지 않으므로 ComfyUI 에 취소를 보내지 않는다
+    # (밤새 걸어 둔 대기열을 두고 끝난 줄만 치우려는 경우. ComfyUI 가 꺼져 있어도 된다)
+    states = req.get("states")
+    if states is not None and (not isinstance(states, list) or not states or not all(s in ("done", "error", "lost") for s in states)):
+        raise ValueError("정리할 기록의 상태를 확인해 주세요.")
+    if states is not None:
+        # 정리 전에 '대기·실행 중'으로 적힌 채 끝난 작업의 상태를 먼저 적는다(화면이 첫 페이지만 새로 읽어 뒤쪽 기록은 낡아 있다)
+        refresh = globals().get("refresh_unfinished_history")
+        if refresh:
+            refresh()
     with QUEUE_EDIT_LOCK:
         with HLOCK:
-            ids = list(dict.fromkeys(e["id"] for e in HIST_DB if req.get("all") or e["id"] in requested))
+            if states is not None:
+                ids = list(dict.fromkeys(e["id"] for e in HIST_DB if e.get("state") in states))
+            else:
+                ids = list(dict.fromkeys(e["id"] for e in HIST_DB if req.get("all") or e["id"] in requested))
             links = [{**{key: e[key] for key in ("video", "images", "generation_seconds") if key in e},
                       "regenerated": bool(e.get("regenerated") or (e.get("ui") or {}).get("regeneration"))}
                      for e in HIST_DB if e["id"] in ids and e.get("video")]
@@ -418,7 +695,7 @@ def delete_history(req):
         # No image/video decoding, and no prompts or generation settings are copied.
         if links:
             GALLERY.remember(links)
-        if ids:
+        if ids and states is None:
             state = json.load(comfy("/queue"))
             active = {item[1] for item in state["queue_running"] + state["queue_pending"]}
             cancel = [pid for pid in ids if pid in active]
@@ -433,7 +710,29 @@ def delete_history(req):
             HIST_DB[:] = [entry for entry in HIST_DB if entry["id"] not in removed]
             _save_json(HIST, HIST_DB)
             total = len(HIST_DB)
-    return {"ok": True, "total": total, "ids": ids}
+            active = sum(1 for entry in HIST_DB if entry.get("state") in ("queued", "running"))
+    return {"ok": True, "total": total, "active": active, "ids": ids}
+
+
+def refresh_unfinished_history():
+    """'대기·실행 중'으로 적힌 기록의 지금 상태를 대기열 한 번 받아 확인해 적는다. ComfyUI 가 꺼져 있으면 그대로 둔다."""
+    with HLOCK:
+        pending = [e["id"] for e in HIST_DB if e.get("state") in ("queued", "running")]
+    if not pending:
+        return
+    try:
+        snapshot = globals().get("queue_snapshot")
+        q = snapshot() if snapshot else json.load(comfy("/queue"))
+    except Exception:  # noqa: BLE001 — ComfyUI 꺼짐: 끝난 줄만 정리한다
+        return
+    for pid in pending:
+        try:
+            st = _status(pid, q)
+        except Exception:  # noqa: BLE001 — 도중에 끊기면 나머지는 다음 정리 때
+            return
+        if st["state"] == "unknown":
+            st = {"state": "lost", "error": "결과 없음(ComfyUI 재시작 등으로 중단)"}
+        hist_result(pid, st)
 
 
 def hist_result(pid, st):
@@ -460,7 +759,7 @@ def hist_result(pid, st):
             GALLERY.remember([changed])
         except OSError:
             pass  # A later gallery refresh can retry saving the association.
-CARD_DB = _load_json(CARDS, {"model": {}, "lora": {}})
+CARD_DB = _load_json(CARDS, {"model": {}, "lora": {}}, owned=True)
 CARD_DB.setdefault("model", {})
 CARD_DB.setdefault("lora", {})
 if [name for name, card in CARD_DB["model"].items() if drop_legacy_shift(card.get("user"))]:
@@ -575,6 +874,13 @@ def analyze(kind, name):
     if kind == "model":
         a["h3"] = "audio_patch_proj.weight" in h or meta.get("modelspec.architecture") == "minimax_h3"
         a["turbo"] = any(t in low for t in ("turbo", "distill", "lightspeed", "lightning"))
+        eros_variants = {
+            "10eros_max_8stepturbo_v1.0_ref2va_orthfix_int8.safetensors": "REF2VA Orthfix INT8",
+            "10eros_max_8stepturbo_v1.0_hybrid-int8_hq.safetensors": "Hybrid INT8 HQ",
+        }
+        if a["h3"] and low in eros_variants:
+            a["profile"] = "eros_max_v1"
+            a["display_name"] = "H3 Eros Max v1.0 · " + eros_variants[low]
         if not a["h3"]:
             a["note"] = "MiniMax H3 본체 모델이 아님"
     else:
@@ -687,9 +993,15 @@ def effective(kind, card):
              "shift_video": 7.0 if turbo else 11.0, "shift_audio": 4.0}
         if c.get("steps"):
             e["steps"] = c["steps"]
+        if a.get("profile") == "eros_max_v1":
+            e.update(steps=8, sampler="lcm", shift_video=12.0, shift_audio=3.0)
+        default_sampler = e["sampler"]
     else:
         e = {"strength": c.get("strength", 1.0), "steps": a.get("steps_hint") if a.get("turbo") else None}
     e.update({k: v for k, v in u.items() if v is not None})
+    # 예전에 기본값으로 저장해 둔 샘플러가 H3 에서 결과가 깨지는 계열이면 권장 샘플러로 되돌린다(자동 값이 거절되는 값을 가리키지 않게)
+    if kind == "model" and str(e.get("sampler") or "").endswith("_cfg_pp"):
+        e["sampler"] = default_sampler
     return e
 
 
@@ -724,14 +1036,48 @@ def template_defaults():
             "mode": p[DIRECTOR]["inputs"].get("mode", "REF2VA")}
 
 
+def model_defaults():
+    """새 작업의 기본값: 틀의 기본 모델 + 그 모델의 권장 스텝·샘플러·스케줄러·shift(모델 카드의 effective).
+    틀에 적힌 값(예: shift 10/3)을 그대로 쓰면 일반 화면(모델별 권장값)과 이어 만들기 화면의 기본값이 서로 달라진다."""
+    values = template_defaults()
+    try:
+        recommended = card_for("model", values["model"])["effective"]
+    except (OSError, ValueError, KeyError):
+        return values                       # 모델 파일을 못 읽으면 틀 값 그대로
+    values.update({key: recommended[key] for key in ("steps", "sampler", "scheduler", "shift_video", "shift_audio") if recommended.get(key) is not None})
+    return values
+
+
+# H3 는 CFG 없이(BasicGuider, 조건 하나) 돈다. ComfyUI 의 샘플러·스케줄러 목록은 모든 모델 공용이라 H3 에 맞지 않는 것이 섞여 있다
+# (근거: comfy/samplers.py · comfy/k_diffusion/sampling.py, 2026-11-23 확인).
+def h3_sampler_broken(name):
+    """*_cfg_pp 샘플러는 무조건부(네거티브) 예측으로 진행 방향을 만든다. H3 에는 그 예측이 없어 0 이 들어가고 결과 영상이 깨진다."""
+    return isinstance(name, str) and name.endswith("_cfg_pp")
+
+
+H3_SAMPLING_NOTES = {
+    "samplers": {**{name: "스텝마다 모델을 2~3번 불러 그만큼 오래 걸립니다." for name in
+                    ("heun", "heunpp2", "dpm_2", "dpm_2_ancestral", "dpmpp_2s_ancestral", "dpmpp_sde", "dpmpp_sde_gpu", "seeds_2", "seeds_3",
+                     "exp_heun_2_x0", "exp_heun_2_x0_sde", "sa_solver_pece")},
+                 "dpm_adaptive": "스텝 수와 스케줄러·shift 를 따르지 않습니다.", "dpm_fast": "스케줄러와 shift 를 따르지 않습니다."},
+    "schedulers": {**{name: "영상·소리 shift 를 따르지 않고 고노이즈 구간을 거의 건너뜁니다(구도·움직임이 무너질 수 있음)."
+                      for name in ("karras", "exponential", "kl_optimal")},
+                   "linear_quadratic": "영상·소리 shift 를 따르지 않습니다.",
+                   "ddim_uniform": "첫 스텝이 완전한 노이즈에서 시작하지 않습니다."},
+}
+
+
 def catalog():
     models = object_options("UNETLoader", "unet_name")
     loras = object_options("LoraLoaderModelOnly", "lora_name")
     out = {"models": [card_for("model", n) for n in models], "loras": [card_for("lora", n) for n in loras],
-           "samplers": object_options("KSamplerSelect", "sampler_name"),
+           "samplers": [name for name in object_options("KSamplerSelect", "sampler_name") if not h3_sampler_broken(name)],
            "schedulers": object_options("BasicScheduler", "scheduler"),
-           "presets": _load_json(PRESETS, {}), "default": template_defaults(),
-           "capabilities": {"queue_edit": True, "bulk_edit": True, "bulk_edit_all": True, "photo_sequence": True, "photo_reference_pool": True, "saved_settings": True, "restart_running": True, "priority_queue": True}}
+           "sampling_notes": H3_SAMPLING_NOTES,
+           "presets": _load_json(PRESETS, {}), "default": model_defaults(),
+           "capabilities": {"queue_edit": True, "bulk_edit": True, "bulk_edit_all": True, "photo_sequence": True, "photo_reference_pool": True, "saved_settings": True, "settings_variants": True, "restart_running": True, "priority_queue": True,
+                            "speed_modes": speed_modes_available(), "eros_sla": eros_sla_available(),
+                            "upscale_modes": upscale_modes_available(), "face_crop_max": face_crop_max()}}
     # 작은 LoRA 는 처음 보면 Civitai 정보를 자동으로 가져온다(큰 본체 모델은 버튼으로)
     for c in out["loras"]:
         if "civitai" not in c and c["fetch"]["state"] == "idle" and (c["auto"].get("size_gb") or 99) < 4:
@@ -867,12 +1213,16 @@ def regenerate_gallery(req):
         source = gallery_regeneration_entry(source_id)
         if source["mode"] != target["mode"]:
             raise ValueError("사진 참조 방식이 같은 영상에서 설정을 가져와 주세요.")
+        if str(source.get("sampler") or "").endswith("_cfg_pp"):       # 사진을 다시 올리기 전에 알린다(이 대화상자에서는 샘플러를 바꿀 수 없다)
+            raise ValueError("설정을 가져올 영상이 H3 에서 결과가 깨지는 샘플러로 만들어졌습니다. 다른 영상을 골라 주세요.")
         referenced = [int(value) for value in re.findall(r"<Picture\s*(\d+)>", source["prompt"], re.I)]
         if referenced and max(referenced) > len(target["images"]):
             raise ValueError("복사할 프롬프트가 대상에 없는 참조 사진 번호를 사용합니다. 다른 영상을 골라 주세요.")
         values = dict(target, count=1, edit_id=None, photo_sequence=False, prompt=source["prompt"])
         for key in ("model", "steps", "sampler", "scheduler", "shift_video", "shift_audio", "loras"):
             values[key] = source[key]
+        values["speed"] = source.get("speed") or ""          # 속도 우선 옵션도 모델 설정의 일부로 가져온다(예전 이력에는 없다)
+        values["eros_attention"] = source.get("eros_attention")
         ui = json.loads(json.dumps(target["ui"]))
         source_ui = source["ui"]
         for key in ("subject", "summary", "style", "keep", "sound", "music"):
@@ -886,16 +1236,21 @@ def regenerate_gallery(req):
             ui["f"][key] = target[key]
         ui.update(final=source["prompt"], regeneration=identity)
         values["ui"] = ui
-        items = []
+        items, names = [], []
         for index, name in enumerate(target["images"]):
             if not isinstance(name, str) or not re.fullmatch(r"simpleui_[0-9a-f]{10}\.(jpg|png|webp)", name):
                 raise ValueError("원래 참조 사진 정보를 확인할 수 없습니다.")
             with comfy("/view?" + urllib.parse.urlencode({"filename": name, "type": "input"})) as response:
-                with Image.open(response) as image:
-                    width, height = image.size
-            items.append({"id": "image-" + uuid.uuid4().hex, "enabled": True, "order": index, "slot": index,
+                stored = response.read()
+            # 예전에 올린 사진에 EXIF 방향이 남아 있으면(눕거나 뒤집혀 들어가던 사진) 세운 사본을 올려 그것으로 다시 만든다
+            raw, ext, (width, height) = upright_photo(stored)
+            if raw is not stored:
+                name = upload(raw, ext)
+            names.append(name)
+            items.append({"id": f"image-{name.rsplit('.', 1)[0].rsplit('_', 1)[-1]}-{index}", "enabled": True, "order": index, "slot": index,
                           "start": index, "duration": 1, "type": "image", "value": name, "thumbnail": None,
                           "source_width": width, "source_height": height})
+        target = dict(target, images=names)
         reference = {"entry": target, "prompt": {DIRECTOR: {"inputs": {"timeline_data": json.dumps({"items": items})}}}}
         return build_and_queue(values, reference=reference, queue_first=True)
 
@@ -941,13 +1296,16 @@ def prepare_photo_reference(req):
     image=req.get("image");group=req.get("group")
     if not isinstance(image,str) or not image.startswith("data:image/") or not isinstance(group,str) or not 1<=len(group)<=120:
         raise ValueError("준비할 사진과 폴더 정보를 확인해 주세요.")
+    try:data=base64.b64decode(image.split(",",1)[1],validate=True)
+    except (ValueError,IndexError):raise ValueError("사진을 읽지 못했습니다.") from None
     try:
-        raw=base64.b64decode(image.split(",",1)[1],validate=True)
-        with Image.open(io.BytesIO(raw)) as im:
-            width,height=im.size;fmt=im.format;orientation=im.getexif().get(274)
-        if orientation in (5,6,7,8):width,height=height,width
-    except (ValueError,IndexError,OSError):raise ValueError("사진을 읽지 못했습니다.") from None
-    ext={"PNG":"png","WEBP":"webp"}.get(fmt,"jpg")
+        # EXIF 방향이 걸린 사진은 화소를 세워서 올린다(build_and_queue 와 같은 규칙)
+        raw,ext,(width,height)=upright_photo(data)
+    except ValueError as error:
+        # HEIC 처럼 열 수 없는 형식은 upright_photo 의 안내(JPEG/PNG 로 바꿔 올리기)를 그대로 보인다
+        if str(error).startswith("사진 형식을 열 수 없습니다"):raise
+        raise ValueError("사진을 읽지 못했습니다.") from None
+    except OSError:raise ValueError("사진을 읽지 못했습니다.") from None
     name=upload(raw,ext);original={"value":name,"source_width":width,"source_height":height}
     auxiliary=dict(original);unavailable=False
     if req.get("face_boost") is True:
@@ -1065,6 +1423,27 @@ def build_and_queue(req, reference=None, prepare_only=False, queue_first=False, 
     duration = float(req.get("duration") or 5)
     if not 1 <= duration <= 15:
         raise ValueError("길이는 1~15초 사이로 정해 주세요(H3 최대 15초).")
+    # 반복: 같은 구성으로 시드만 바꿔 count 개를 대기열에 넣는다.
+    # 시드를 적었으면 그 값부터 1씩 늘리고(재현 가능), 비웠으면 매번 랜덤.
+    # 사진을 올리기 전에 확인한다(잘못된 값 때문에 쓰지 않을 사진이 input 폴더에 남지 않게).
+    try:
+        count = len(imgs) if sequence else int(req.get("count") or 1)
+    except (TypeError, ValueError, OverflowError):
+        count = 0
+    if not 1 <= count <= 20:
+        raise ValueError("반복 횟수는 1~20 사이로 정해 주세요.")
+    seed = str(req.get("seed") or "").strip()
+    if seed:
+        try:
+            first_seed = int(seed)
+        except ValueError:
+            raise ValueError("시드는 숫자로 적어 주세요(비우면 랜덤).") from None
+        # 0 은 SeedControl 이 스스로 랜덤을 뽑는 값이라 이력에 적힌 시드로 재현되지 않는다. 범위는 노드의 64비트 한도.
+        if first_seed < 1 or first_seed + count - 1 > 2**64 - 1:
+            raise ValueError("시드는 1 이상의 정수로 적어 주세요(비우면 랜덤).")
+        seeds = [first_seed + i for i in range(count)]
+    else:
+        seeds = [random.randint(1, 2**53) for _ in range(count)]
 
     def read_template():
         with open(TEMPLATE, encoding="utf-8-sig") as handle:
@@ -1082,20 +1461,54 @@ def build_and_queue(req, reference=None, prepare_only=False, queue_first=False, 
         raise ValueError(f"이 화면에서 쓸 수 없는 모델입니다: {mc['auto'].get('note')}")
     for k in LOADERS:
         p[k]["inputs"]["unet_name"] = model
-    steps = int(req.get("steps") or p[SCHED]["inputs"]["steps"])
+    # 요청에 없는 샘플링 값은 틀 값이 아니라 고른 모델의 권장값으로 채운다. 틀 값은 틀을 뽑을 때의 한 모델(터보) 기준이라,
+    # 다른 모델을 값 없이 요청하면 터보 8스텝·shift 10/3 으로 도는 일이 있었다. 권장값을 모르면 틀 값이 남는다.
+    auto = mc.get("effective") or {}
+    steps = int(req.get("steps") or auto.get("steps") or p[SCHED]["inputs"]["steps"])
     if not 1 <= steps <= 60:
         raise ValueError("스텝은 1~60 사이로 정해 주세요.")
     p[SCHED]["inputs"]["steps"] = steps
-    if req.get("scheduler"):
-        p[SCHED]["inputs"]["scheduler"] = req["scheduler"]
+    if req.get("scheduler") or auto.get("scheduler"):
+        p[SCHED]["inputs"]["scheduler"] = req.get("scheduler") or auto["scheduler"]
     if req.get("sampler"):
+        if str(req["sampler"]).endswith("_cfg_pp"):      # h3_sampler_broken 과 같은 규칙(저장된 설정·이력에서 올 수 있다)
+            raise ValueError(f"샘플러 {req['sampler']} 는 CFG 가 없는 H3 에서 결과 영상이 깨집니다. euler 같은 다른 샘플러를 골라 주세요.")
         p[SAMPLER]["inputs"]["sampler_name"] = req["sampler"]
+    elif auto.get("sampler"):
+        p[SAMPLER]["inputs"]["sampler_name"] = auto["sampler"]
     for k in ("shift_video", "shift_audio"):
-        if req.get(k) not in (None, ""):
-            p[SHIFT]["inputs"][k] = float(req[k])
+        value = req.get(k) if req.get(k) not in (None, "") else auto.get(k)
+        if value not in (None, ""):
+            p[SHIFT]["inputs"][k] = float(value)
     # 스케줄러가 shift 노드 뒤 모델을 받아야 Shift Video 가 영상 sigma 스케줄에 반영된다
     # (shift 앞 모델이면 H3 기본값 12 로 고정되고 화면 값은 오디오 환산에만 쓰여 어긋난다).
     p[SCHED]["inputs"]["model"] = [SHIFT, 0]
+    # 속도 노드: 결과가 같은 청크 피드포워드는 항상, 결과가 달라지는 가속은 요청의 speed 로 고른 작업에만.
+    # 이 함수만 떼어 쓰는 곳(시험 등)에서는 add_speed_nodes 가 없을 수 있다.
+    speed_mode = req.get("speed") or ""
+    if not isinstance(speed_mode, str) or speed_mode not in ("", "sparse", "sparse_cache"):
+        raise ValueError("속도 우선 옵션을 확인해 주세요.")
+    eros_attention = req.get("eros_attention")
+    if eros_attention is not None:
+        if mc["auto"].get("profile") != "eros_max_v1" or speed_mode:
+            raise ValueError("SLA 설정은 Eros Max v1.0의 기본 속도 모드에서만 사용할 수 있습니다.")
+        eros_attention = normalize_eros_attention(eros_attention)
+        if not cached(("eros_sla",), eros_sla_available):
+            raise ValueError("현재 ComfyUI의 희소 어텐션 노드에서 SLA를 사용할 수 없습니다.")
+    speed = globals().get("add_speed_nodes")
+    if speed:
+        speed(p, lambda cls: cached(("node", cls), lambda: node_available(cls)), speed_mode,
+              **({"eros_attention": eros_attention} if eros_attention else {}))
+    elif speed_mode or eros_attention:
+        raise ValueError("이 서버는 '속도 우선' 옵션을 지원하지 않습니다.")
+    # 업스케일 화질: 노드와 모델 파일이 있는 ComfyUI 에서만. 없으면 조용히 기본 크기로 만들지 않고, 사진을 올리기 전에 알린다
+    # (이 함수만 떼어 쓰는 일회성 도구·시험에는 아래 이름들이 없을 수 있다)
+    upscale = (globals().get("UPSCALE_SCALES") or {}).get(req.get("resolution")) if isinstance(req.get("resolution"), str) else None
+    if upscale:
+        ready, add_upscale = globals().get("upscale_ready"), globals().get("add_upscale")
+        if not ready or not add_upscale or not cached(("upscale",), ready):
+            raise ValueError("이 ComfyUI 에 업스케일 노드(DaSiWaH3TiledUpscale)나 업스케일 모델 파일이 없어 '기본 + 1.5배 업스케일'을 쓸 수 없습니다. "
+                             "화질을 바꾸거나 docs/MODELS.md 의 업스케일 모델을 받아 주세요.")
     loras = [x for x in (req.get("loras") or []) if x.get("name")]
     if len(loras) > LORA_SLOTS:
         raise ValueError(f"LoRA 는 최대 {LORA_SLOTS}개까지입니다.")
@@ -1133,29 +1546,37 @@ def build_and_queue(req, reference=None, prepare_only=False, queue_first=False, 
             items.append(dict(item, slot=i, order=i, start=i))
             names.append(name)
             sizes.append((item["source_width"], item["source_height"]))
+    def prepare_original(data_url):
+        # Normalize EXIF and upload identical inputs only once in a comparison batch.
+        _, b64 = data_url.split(",", 1)
+        raw, ext, size = upright_photo(base64.b64decode(b64))
+        return raw, size, upload(raw, ext)
+
     for i, data_url in enumerate([] if reference else imgs):
-        head, b64 = data_url.split(",", 1)
-        raw = base64.b64decode(b64)
+        raw, display_size, name = cached(("generation_photo", data_url), lambda: prepare_original(data_url))
         raws.append(raw)
-        im = Image.open(io.BytesIO(raw))
-        display_size = im.size[::-1] if im.getexif().get(274) in (5,6,7,8) else im.size
         sizes.append(display_size)
-        ext = {"PNG": "png", "WEBP": "webp"}.get(im.format, "jpg")
-        names.append(upload(raw, ext))
-        # REF2VA: slot = 사진 번호 / FL2VA: slot 0 = 첫 프레임, 1 = 끝 프레임 / I2VA: slot 0
-        items.append({"id": f"image-{uuid.uuid4().int % 10**13}-{i}", "enabled": True, "order": i, "slot": i,
-                      "start": i, "duration": 1, "type": "image", "value": names[-1], "thumbnail": None,
+        names.append(name)
+        # REF2VA slots refer to photos in order. FL2VA and I2VA use frame slots.
+        items.append({"id": f"image-{name.rsplit('.', 1)[0].rsplit('_', 1)[-1]}-{i}", "enabled": True, "order": i, "slot": i,
+                      "start": i, "duration": 1, "type": "image", "value": name, "thumbnail": None,
                       "source_width": display_size[0], "source_height": display_size[1]})
         if face_mode and not sequence and i == 0:
-            face_items.append(items[-1])  # 일반 생성의 사진 1은 원본(순차 추가는 사진마다 사진 1이 될 수 있어 모두 준비)
+            face_items.append(items[-1])
         elif face_mode:
-            cropped = crop_reference(raw, face_model_path)
+            def prepare_crop():
+                cropped = crop_reference(raw, face_model_path)
+                if cropped is None:
+                    return None
+                crop_raw, crop_size = cropped
+                return upload(crop_raw, 'png'), crop_size
+
+            cropped = cached(("generation_face_crop", name), prepare_crop)
             if cropped is None:
                 face_items.append(items[-1])
             else:
-                crop_raw, crop_size = cropped
-                face_items.append(dict(items[-1], value=upload(crop_raw, 'png'),
-                                       source_width=crop_size[0], source_height=crop_size[1]))
+                crop_name, crop_size = cropped
+                face_items.append(dict(items[-1], value=crop_name, source_width=crop_size[0], source_height=crop_size[1]))
                 face_cropped += 1
 
     aspect = req.get("aspect") or "auto"
@@ -1206,16 +1627,11 @@ def build_and_queue(req, reference=None, prepare_only=False, queue_first=False, 
 
     d.update(mode=mode, width=w, height=h, duration=duration)
     set_prompt(text.replace(FACE_SIDE_TOKEN, (face_side_for(0) or {}).get("used", "right")))
-    # 반복: 같은 구성으로 시드만 바꿔 count 개를 대기열에 넣는다.
-    # 시드를 적었으면 그 값부터 1씩 늘리고(재현 가능), 비웠으면 매번 랜덤.
-    count = len(imgs) if sequence else int(req.get("count") or 1)
-    if not 1 <= count <= 20:
-        raise ValueError("반복 횟수는 1~20 사이로 정해 주세요.")
-    seed = str(req.get("seed") or "").strip()
-    seeds = [int(seed) + i for i in range(count)] if seed else [random.randint(1, 2**53) for _ in range(count)]
     anchor = bool(req.get("anchor")) and mode == "REF2VA"
     if anchor:
         add_anchor(p, names[0])
+    if upscale:
+        add_upscale(p, upscale)      # 첫 장면 고정 뒤에 넣는다: 다듬는 스텝이 같은 조건을 쓰게
     classes = {k: v["class_type"] for k, v in p.items()}
     jobs = []
     def make_entries(done):
@@ -1224,10 +1640,23 @@ def build_and_queue(req, reference=None, prepare_only=False, queue_first=False, 
                "mode": mode, "model": model, "steps": steps,
                "sampler": p[SAMPLER]["inputs"]["sampler_name"], "scheduler": p[SCHED]["inputs"]["scheduler"],
                "shift_video": p[SHIFT]["inputs"]["shift_video"], "shift_audio": p[SHIFT]["inputs"]["shift_audio"], "shift_applied": True,
+               "speed": speed_mode,
+               **({"eros_attention": eros_attention} if eros_attention else {}),
                "loras": [{"name": x["name"], "strength": float(x.get("strength", 1))} for x in loras],
                "aspect": j.get("actual_aspect",aspect), "requested_aspect":aspect,"protect_person":protect_person,"framing_fallback":j.get("framing_fallback",False), "resolution": resolution, "duration": duration, "width": j["width"], "height": j["height"],
-               "count": count, "anchor": anchor, "prompt": text, "images": j["images"], "face_side": j.get("face_side"),
+               "count": count, "anchor": anchor, "prompt": text, "images": j["images"], "ref_area": j.get("ref_area"), "face_side": j.get("face_side"),
                "sequence_index": j["sequence_index"], "ui": req.get("ui")} for j in done]
+
+    def reference_area(job_items, job_w, job_h):
+        # 보조 참조 사진(사진 2부터)의 넓이를 생성 화소 대비로 더한 값. H3 는 사진마다 생성 화소 수까지만 줄여 쓰므로(ref_image_size match)
+        # 한 장의 몫은 1 을 넘지 않고, 더 작은 사진·줄인 얼굴 크롭은 그만큼 덜 든다. 화면이 예상 시간을 실제 걸린 시간에 맞출 때 쓴다
+        if mode != "REF2VA" or not (job_w and job_h):
+            return None
+        total = 0.0
+        for item in job_items[1:]:
+            w, h = item.get("source_width") or 0, item.get("source_height") or 0
+            total += min(1.0, w * h / (job_w * job_h)) if w > 0 and h > 0 else 1.0
+        return round(total, 3)
     priority_number = None
     try:
         for index, s in enumerate(seeds):
@@ -1251,13 +1680,15 @@ def build_and_queue(req, reference=None, prepare_only=False, queue_first=False, 
                 if anchor:
                     p[ANCHOR_IMG]["inputs"]["image"] = job_names[0]
             p[SEED]["inputs"]["seed_value"] = s
+            if upscale:
+                p[globals()["UPSCALE"]]["inputs"]["seed"] = s
             if prepare_only:
                 if count != 1 or edit_id and not reference:
                     raise ValueError("별도 워크플로 준비는 한 편씩 진행합니다.")
                 prepared = {"prompt":p,"images":list(names),"width":job_w,"height":job_h,"seed":s}
                 if edit_id:
                     job = {"id":edit_id,"seed":s,"width":job_w,"height":job_h,"model":model,"steps":steps,
-                           "anchor":anchor,"face_side":face_side_for(0),"images":list(names),"actual_aspect":actual_aspect,"framing_fallback":fallback,
+                           "anchor":anchor,"face_side":face_side_for(0),"images":list(names),"ref_area":reference_area(tl["items"],job_w,job_h),"actual_aspect":actual_aspect,"framing_fallback":fallback,
                            "sequence_index":reference["entry"].get("sequence_index")}
                     entry = make_entries([job])[0]
                     entry.update(t=reference["entry"]["t"],edited_at=time.time())
@@ -1277,12 +1708,17 @@ def build_and_queue(req, reference=None, prepare_only=False, queue_first=False, 
                 PROGRESS.setdefault(r["prompt_id"],{"pct":0.0,"label":"대기"})["classes"]=classes
             jobs.append({"id": r["prompt_id"], "seed": s, "width": job_w, "height": job_h,
                          "model": model, "steps": steps, "anchor": anchor, "actual_aspect":actual_aspect,"framing_fallback":fallback,"prompt_verified": bool(edit_id and r.get("prompt_verified")), "face_side": face_side_for(index if sequence else 0),
-                         "images": list(job_names), "sequence_index": index + 1 if sequence else reference["entry"].get("sequence_index") if reference else None})
+                         "images": list(job_names), "ref_area": reference_area(tl["items"], job_w, job_h),
+                         "sequence_index": index + 1 if sequence else reference["entry"].get("sequence_index") if reference else None})
     except Exception as exc:
         # 여러 편 등록 중 실패: 이미 ComfyUI 에 들어간 작업은 이력에 남겨 추적·중지·결과 연결이 되게 한다
         if jobs and not edit_id:
-            hist_add(make_entries(jobs))
-            raise ValueError(f"{len(jobs)}개는 대기열에 등록했고 그다음 등록에서 실패했습니다: {exc}") from exc
+            try:
+                hist_add(make_entries(jobs))
+            except OSError:
+                print("이력 파일 저장 실패: 등록된 작업은 메모리의 이력에 남아 다음 저장 때 기록됩니다.", flush=True)
+            reason = comfy_rejection(exc) if isinstance(exc, urllib.error.HTTPError) else exc
+            raise ValueError(f"{len(jobs)}개는 대기열에 등록했고 그다음 등록에서 실패했습니다: {reason}") from exc
         raise
     now = time.time()
     entries = make_entries(jobs)
@@ -1297,14 +1733,97 @@ def build_and_queue(req, reference=None, prepare_only=False, queue_first=False, 
                 entry.update(entries[0])
             entry["edited_at"] = now
             entry.pop("t_end", None)
-            _save_json(HIST, HIST_DB)
+            try:
+                _save_json(HIST, HIST_DB)
+            except OSError:
+                # 수정은 이미 ComfyUI 대기열에 반영됐다. 바뀐 항목은 메모리의 이력에 있어 다음 저장 때 기록된다.
+                print("이력 파일 저장 실패: 수정한 작업은 메모리의 이력에 남아 다음 저장 때 기록됩니다.", flush=True)
     else:
-        hist_add(entries)
+        try:
+            hist_add(entries)
+        except OSError:
+            # 작업은 이미 ComfyUI 대기열에 있다. 여기서 실패로 답하면 화면이 등록 실패로 보고 다시 넣어 같은 작업이 두 번 생긴다.
+            # 항목은 메모리의 이력에 들어가 있어 다음 저장 때 함께 기록된다.
+            print("이력 파일 저장 실패: 등록된 작업은 메모리의 이력에 남아 다음 저장 때 기록됩니다.", flush=True)
     return {"jobs": jobs, "id": jobs[0]["id"], "seed": jobs[0]["seed"], "width": jobs[0]["width"], "height": jobs[0]["height"],
             "model": os.path.basename(model.replace("\\", "/")), "steps": steps, "loras": len(loras), "mode": mode,
             "anchor": anchor, "face_crops": dict({"cropped": face_cropped, "original": (len(imgs) if sequence else len(imgs) - 1) - face_cropped},
                                **({"unavailable": face_unavailable} if face_unavailable else {}))
             if face_mode or face_unavailable else None}
+
+
+def queue_settings_variants(body):
+    images, mode, variants = (body.get(key) for key in ("images", "mode", "variants"))
+    photo_label = body.get("photo_label")
+    if photo_label is not None:
+        if not isinstance(photo_label, str) or len(photo_label) > 260:
+            raise ValueError("사진 이름을 확인해 주세요.")
+        photo_label = " ".join(photo_label.split())
+    photo_metadata = {"batch_photo": photo_label} if photo_label else {}
+    limits = {"REF2VA": (1, 9), "FL2VA": (2, 2), "I2VA": (1, 1)}
+    if not isinstance(mode, str) or mode not in limits or not isinstance(images, list) or not limits[mode][0] <= len(images) <= limits[mode][1]:
+        raise ValueError("현재 방식에 사용할 사진 수를 확인해 주세요.")
+    if any(not isinstance(photo, str) or not photo.startswith("data:image/") or "," not in photo for photo in images):
+        raise ValueError("현재 사진을 읽을 수 없습니다.")
+    if not isinstance(variants, list) or not variants:
+        raise ValueError("대기열에 추가할 설정 묶음을 선택해 주세요.")
+    try:
+        raw_seed = body.get("seed")
+        seed = int(("" if raw_seed is None else str(raw_seed).strip()) or random.randint(1, 2**53))
+    except (ValueError, TypeError):
+        raise ValueError("시드는 1 이상의 정수로 적어 주세요.") from None
+    if not 1 <= seed <= 2**64 - 1:
+        raise ValueError("시드는 1부터 2⁶⁴−1 사이로 적어 주세요.")
+
+    allowed = ("prompt", "model", "steps", "sampler", "scheduler", "shift_video", "shift_audio",
+               "loras", "speed", "eros_attention", "aspect", "resolution", "duration", "anchor",
+               "face_boost", "protect_person")
+    requests = []
+    for variant in variants:
+        if not isinstance(variant, dict):
+            raise ValueError("비교할 설정을 확인해 주세요.")
+        name, generation = variant.get("name"), variant.get("generation")
+        if not isinstance(name, str) or not name.strip() or len(name) > 60 or not isinstance(generation, dict):
+            raise ValueError("비교할 설정 이름과 내용이 필요합니다.")
+        ui = generation.get("ui")
+        if not isinstance(ui, dict) or not isinstance(generation.get("prompt"), str):
+            raise ValueError("비교할 영상 프롬프트와 입력값을 확인해 주세요.")
+        params = {key: generation[key] for key in allowed if key in generation}
+        requests.append((name, dict(params, images=images, mode=mode, seed=str(seed), count=1,
+                                    ui={**ui, "settings_bundle":name, **photo_metadata})))
+
+    cache, jobs, failed = BuildCache(), [], []
+    uncertain, unchecked_index, skipped = None, None, []
+    for index, (name, request) in enumerate(requests):
+        try:
+            model = request.get("model")
+            if not isinstance(model, str) or not model:
+                raise ValueError("설정 묶음의 모델을 확인해 주세요.")
+            models = cache.get(("options","models"), lambda: set(object_options("UNETLoader", "unet_name")))
+            if model not in models:
+                raise ValueError("설정 묶음의 모델이 현재 설치되어 있지 않습니다.")
+            modes = cache.get(("model",model), lambda: card_for("model", model))["auto"].get("modes")
+            if modes and ("FL2VA" if mode == "I2VA" else mode) not in modes:
+                raise ValueError("이 모델은 현재 사진 방식에서 사용할 수 없습니다.")
+            result = build_and_queue(request, build_cache=cache)
+            job = result["jobs"][0]
+            jobs.append({**job, "settings_bundle":name, "variant_index":index, "loras":request.get("loras") or [],
+                         "face_crop_warning":(result.get("face_crops") or {}).get("unavailable")})
+        except urllib.error.HTTPError as error:
+            if error.code < 500:
+                failed.append({"name":name, "variant_index":index, "error":comfy_rejection(error)})
+                continue
+            uncertain = name
+        except (OSError, json.JSONDecodeError):
+            uncertain = name
+        except (ValueError, TypeError, KeyError, OverflowError) as error:
+            failed.append({"name":name, "variant_index":index, "error":str(error)})
+            continue
+        if uncertain is not None:
+            unchecked_index = index
+            skipped = [item[0] for item in requests[index + 1:]]
+            break
+    return {"jobs":jobs, "failed":failed, "uncertain":uncertain, "uncertain_index":unchecked_index, "skipped":skipped, "seed":str(seed)}
 
 
 def bulk_queue_context():
@@ -1406,8 +1925,10 @@ def bulk_edit_queue(req):
                     for key in ("shots", "actionMode", "final", "oneTake"):
                         if key in incoming: ui[key] = incoming[key]
                 if "model" in fields:
-                    for key in ("model", "steps", "sampler", "scheduler", "shift_video", "shift_audio", "loras"):
+                    for key in ("model", "steps", "sampler", "scheduler", "shift_video", "shift_audio", "loras", "speed"):
                         if key in req: values[key] = req[key]
+                    if "eros_attention" in req or ("model" in req and req["model"] != entry.get("model")):
+                        values["eros_attention"] = req.get("eros_attention")
                     if "trig" in incoming: ui["trig"] = incoming["trig"]
                 if "anchor" in fields:
                     values["anchor"] = req["anchor"]
@@ -1447,6 +1968,165 @@ def add_anchor(p, image_name):
                  "inputs": {"positive": [GUIDE, 0], "latent": [GUIDE, 1], "vae": [VIDEO_VAE, 0],
                             "image": [ANCHOR_IMG, 0], "frame_idx": 0}}
     p[GUIDER]["inputs"]["conditioning"] = [ANCHOR, 0]
+
+
+def add_upscale(p, scale):
+    """기본 크기로 만든 잠재 영상을 디코드하기 전에 키운다(노드 1개 추가 — AGENTS.md 의 예외 목록, 고른 작업에만).
+
+    DaSiWa 의 업스케일 노드 하나가 (1) 학습된 잠재 업스케일 모델로 영상 잠재를 키우고 (2) 같은 문구·참조 조건으로 한 스텝(denoise 0.2)
+    다듬는다. 소리 잠재는 그대로다. 연결은 노드 문서(docs/minimax_h3_tiled_upscale.md)의 '새 구간만 출력' 경로 그대로:
+    Segment Prepare 의 잠재·맥락 → 업스케일 → Segment Decode. 모델은 속도 노드를 거치기 전의 H3 모델을 준다(문서: 감싸지 않은 모델).
+    조건은 처음 생성과 같은 것(사진 1 첫 장면 고정을 켰으면 그 조건)."""
+    decode, prepare, guider = p.get(DECODE), p.get(PREPARE), p.get(GUIDER)
+    if (not decode or not prepare or not guider or UPSCALE in p or decode["inputs"].get("latent") != [PREPARE, 0]
+            or decode["inputs"].get("context") != [PREPARE, 1] or not guider["inputs"].get("conditioning")):
+        raise ValueError("템플릿 구조가 예상과 달라 업스케일 화질을 쓸 수 없습니다(ARCHITECTURE §2 확인).")
+    p[UPSCALE] = {"class_type": UPSCALE_NODE, "inputs": {
+        "model": [SHIFT, 0], "conditioning": list(guider["inputs"]["conditioning"]), "latent": [PREPARE, 0],
+        "scale": float(scale), "upscale_model": UPSCALE_MODEL, "steps": 1, "denoise": 0.2, "seed": 0,
+        "director_guide": [DIRECTOR, 0], "vae": [VIDEO_VAE, 0], "continuity_context": [PREPARE, 1],
+        "cfg": 1.0, "sampler_name": "euler", "scheduler": "simple"}}
+    decode["inputs"]["latent"] = [UPSCALE, 0]
+
+
+NODE_KNOWN = {}        # 노드 종류 -> (있는지, 확인한 시각). ComfyUI 에 그 노드가 설치돼 있는지
+
+
+def upscale_ready():
+    """이 ComfyUI 에 업스케일 노드가 있고 그 노드가 학습된 업스케일 모델 파일을 목록에 내놓는지. 있다는 답은 계속, 없다는 답은 5분만 믿는다."""
+    known = NODE_KNOWN.get("upscale")
+    if known and (known[0] or time.time() - known[1] < 300):
+        return known[0]
+    info = json.load(comfy(f"/object_info/{UPSCALE_NODE}")).get(UPSCALE_NODE) or {}
+    choices = (((info.get("input") or {}).get("required") or {}).get("upscale_model") or [[]])
+    listed = choices[0] if isinstance(choices[0], list) else ((choices[1] if len(choices) > 1 and isinstance(choices[1], dict) else {}).get("options") or [])
+    found = UPSCALE_MODEL in listed
+    NODE_KNOWN["upscale"] = (found, time.time())
+    return found
+
+
+def upscale_modes_available():
+    """이 ComfyUI 에서 고를 수 있는 업스케일 화질. 확인에 실패하면 없는 것으로 본다."""
+    try:
+        return list(UPSCALE_SCALES) if upscale_ready() else []
+    except (OSError, ValueError, KeyError, TypeError, IndexError):
+        return []
+
+
+def face_crop_max():
+    """얼굴 크롭의 긴 변 상한(환경 변수 SIMPLEUI_FACE_CROP_MAX, 0 = 줄이지 않음). 화면이 예상 시간을 낼 때 쓴다."""
+    try:
+        from face_references import crop_limit
+        return crop_limit()
+    except ImportError:      # Pillow 가 없으면 얼굴 크롭 자체를 쓰지 못한다
+        return 0
+
+
+def node_available(cls):
+    """ComfyUI 에 이 노드 종류가 있는지(설치된 커스텀 노드 버전에 따라 다르다). 있다는 답은 계속, 없다는 답은 5분만 믿는다."""
+    known = NODE_KNOWN.get(cls)
+    if known and (known[0] or time.time() - known[1] < 300):
+        return known[0]
+    found = cls in json.load(comfy(f"/object_info/{cls}"))
+    NODE_KNOWN[cls] = (found, time.time())
+    return found
+
+
+def eros_sla_available():
+    key = "BlockSparseAttention:sla"
+    known = NODE_KNOWN.get(key)
+    if known and (known[0] or time.time() - known[1] < 300):
+        return known[0]
+    try:
+        with comfy("/object_info/BlockSparseAttention") as response:
+            schema = json.load(response)
+        options = schema["BlockSparseAttention"]["input"]["required"]["selection"][1]["options"]
+        found = any(option.get("key") == "sla" for option in options)
+    except (OSError, ValueError, KeyError, TypeError, IndexError, AttributeError):
+        found = False
+    NODE_KNOWN[key] = (found, time.time())
+    return found
+
+
+def normalize_eros_attention(value):
+    limits = {"keep_percent": (0.5, 95.0), "start_percent": (0.0, 0.99)}
+    if not isinstance(value, dict) or set(value) != set(limits):
+        raise ValueError("Eros Max SLA의 블록 유지 비율과 적용 시작 지점을 확인해 주세요.")
+    for key, (lo, hi) in limits.items():
+        if type(value[key]) not in (int, float) or not lo <= value[key] <= hi:
+            raise ValueError("Eros Max SLA 설정이 허용 범위를 벗어났습니다.")
+    return {key: float(value[key]) for key in limits}
+
+
+def add_speed_nodes(p, available=node_available, mode="", *, eros_attention=None):
+    """속도 노드를 shift 노드와 미리보기 노드 사이에 차례로 끼운다(값이 아니라 노드가 늘어나는 변경 — AGENTS.md 의 예외 목록 참고).
+
+    1) 항상(결과가 같다): MiniMaxChunkFeedForward(KJNodes). H3 블록의 피드포워드를 토큰 묶음으로 나눠 계산한다. 토큰 행은 서로
+       독립이고 int8 활성 양자화도 행 단위라 결과가 같다(같은 시드로 실측해 프레임이 완전히 같음을 확인). 순간 메모리가 줄어 16GB
+       카드에서 가중치가 VRAM 에 더 머물고, 5초 768x960 에서 스텝당 19.12초 → 17.85초(-6.6%)였다(docs/PERFORMANCE.md).
+       끄려면 환경 변수 SIMPLEUI_CHUNK_FF=0. 노드가 없는 ComfyUI 나 예상과 다른 틀이면 넣지 않는다(생성을 막지 않는다).
+    2) mode 가 "sparse"·"sparse_cache" 일 때만(결과가 기본과 달라진다 — 사용자가 고른 작업에만):
+       BlockSparseAttention(ComfyUI 코어, sol-attn): 어텐션을 점수가 높은 블록만 정확히 계산한다. 스텝의 앞 20% 는 그대로 둔다.
+       MiniMaxH3Cache(DaSiWa): 변화가 작은 스텝은 블록 계산을 건너뛰고 앞 스텝의 결과를 다시 쓴다. 이 노드는 H3 의 계산 함수(_forward)를
+       자기 사본으로 바꿔 끼우는데, 그 사본은 코어가 희소 어텐션에 넘겨주는 토큰 배치 정보(minimax_h3_layout)와 블록별 어텐션 지정을
+       전달하지 않는다. 그래서 캐시를 함께 쓰면 9004 의 sink_conditioning(문구·참조·소리 행을 정확히 계산)은 효과가 없고
+       희소 어텐션은 일반 경로로만 돈다. 노드 순서를 바꿔도 같다(시안용이라고 안내하는 이유).
+       고른 방식의 노드가 이 ComfyUI 에 없으면 조용히 빼지 않고 오류로 알린다.
+    3) Eros Max 전용 SLA를 켜면 같은 희소 어텐션 노드에서 SLA와 사용자 지정 유지 비율을 쓴다.
+    반환: 끼운 노드 종류 목록."""
+    preview = p.get(PREVIEW)
+    if not preview or preview["inputs"].get("model") != [SHIFT, 0] or any(key in p for key in (CHUNK_FF, SPARSE, STEP_CACHE)):
+        if mode or eros_attention:
+            raise ValueError("템플릿 구조가 예상과 달라 '속도 우선' 옵션을 쓸 수 없습니다(ARCHITECTURE §2 확인).")
+        return []
+    wanted = ("BlockSparseAttention",) if eros_attention else SPEED_MODES.get(mode, ())
+    if mode and not wanted:
+        raise ValueError("속도 우선 옵션을 확인해 주세요.")
+    for cls in wanted:
+        if not available(cls):
+            raise ValueError(f"이 ComfyUI 에 {cls} 노드가 없어 고른 '속도 우선' 옵션을 쓸 수 없습니다. 기본으로 바꿔 주세요.")
+    added, source = [], [SHIFT, 0]
+    chunked = os.environ.get("SIMPLEUI_CHUNK_FF", "1").strip().lower() not in ("0", "off", "false", "no")
+    if chunked:
+        try:
+            chunked = available("MiniMaxChunkFeedForward")
+        except (OSError, ValueError, KeyError):
+            chunked = False                  # 확인하지 못했으면 이 노드 없이 보낸다(생성을 막지 않는다)
+    if chunked:
+        p[CHUNK_FF] = {"class_type": "MiniMaxChunkFeedForward", "inputs": {"model": source, "chunks": 4, "seq_threshold": 4096}}
+        source = [CHUNK_FF, 0]
+        added.append("MiniMaxChunkFeedForward")
+    if "BlockSparseAttention" in wanted:
+        inputs = {"model": source, "end_percent": 1.0, "dense_blocks": "", "extra_tokens": 256,
+                  "sink_conditioning": "exact_kv_and_rows", "verbose": False}
+        if eros_attention:
+            inputs.update(selection="sla", start_percent=eros_attention["start_percent"], min_tokens=0)
+            inputs["selection.keep_percent"] = eros_attention["keep_percent"]
+        else:
+            inputs.update(selection="sol-attn", start_percent=0.2, min_tokens=12288)
+            inputs["selection.tau"] = 1.3
+        p[SPARSE] = {"class_type": "BlockSparseAttention", "inputs": inputs}
+        source = [SPARSE, 0]
+        added.append("BlockSparseAttention")
+    if "MiniMaxH3Cache" in wanted:
+        p[STEP_CACHE] = {"class_type": "MiniMaxH3Cache", "inputs": {"model": source, "reuse_threshold": 0.05, "start_percent": 0.15,
+                                                                     "end_percent": 0.9, "max_steps": 2, "device": "auto", "verbose": False}}
+        source = [STEP_CACHE, 0]
+        added.append("MiniMaxH3Cache")
+    preview["inputs"]["model"] = source
+    return added
+
+
+def speed_modes_available():
+    """이 ComfyUI 에서 고를 수 있는 '속도 우선' 방식(필요한 노드가 모두 있는 것만). 확인에 실패하면 없는 것으로 본다."""
+    modes = []
+    for mode, classes in SPEED_MODES.items():
+        try:
+            if all(node_available(cls) for cls in classes):
+                modes.append(mode)
+        except (OSError, ValueError, KeyError):
+            pass
+    return modes
 
 
 def video_of(entry):
@@ -1495,11 +2175,15 @@ def _status(pid, q=None):
             if pid in PROGRESS:
                 PROGRESS[pid]["pct"] = 0.0
         return held
-    # 이미 받은 대기열 스냅샷이 있으면 그걸로 먼저 판정(대기·실행 중인 작업은 history 에 아직 없다)
-    if q is not None:
-        found = _queue_state(pid, q)
-        if found:
-            return found
+    # 대기열 스냅샷으로 먼저 판정한다(대기·실행 중인 작업은 history 에 아직 없다). 스냅샷은 1초 동안 여러 조회가
+    # 나눠 쓰므로, 화면이 작업마다·창마다 물어도 ComfyUI 의 전체 대기열은 초당 한 번만 받는다.
+    # 대기열에 없을 때만 history 를 묻는다: 작업은 대기열에서 빠지는 순간 history 에 적히므로 그 사이의 빈틈이 없다.
+    if q is None:
+        snapshot = globals().get("queue_snapshot")
+        q = snapshot() if snapshot else json.load(comfy("/queue"))
+    found = _queue_state(pid, q)
+    if found:
+        return found
     h = json.load(comfy(f"/history/{urllib.parse.quote(pid)}"))
     if pid in h:
         e = h[pid]
@@ -1513,29 +2197,53 @@ def _status(pid, q=None):
             elif m[0] == "execution_interrupted":
                 msg = "중지됨(이 화면의 중지 버튼이나 ComfyUI 화면에서 멈춤)"
         return {"state": "error", "error": msg or st.get("status_str", "error"), **execution_timing(e)}
-    if q is None:
-        q = json.load(comfy("/queue"))
-    return _queue_state(pid, q) or {"state": "unknown"}
+    # 대기열에도 이력에도 없다. 판정에 쓴 스냅샷은 최대 1초 묵은 것일 수 있으므로(다른 곳에서 방금 등록한 작업),
+    # '찾을 수 없음'으로 답하기 전에 새 스냅샷으로 한 번 더 본다. 사라진 작업이 많아도 0.2초에 한 번만 받는다.
+    snapshot = globals().get("queue_snapshot")
+    return (snapshot and _queue_state(pid, snapshot(max_age=0.2))) or {"state": "unknown"}
+
+
+def status_many(ids):
+    """여러 작업의 상태를 한 번에 돌려준다(화면이 추적 중인 작업 수만큼 요청을 보내지 않게).
+
+    대기열 스냅샷 하나로 대기·실행 중인 작업을 판정하고, 대기열에 없는 작업만 history 를 한 번씩 묻는다.
+    """
+    ids = list(dict.fromkeys(pid for pid in ids if isinstance(pid, str) and 0 < len(pid) <= 100))
+    if not ids or len(ids) > 200:
+        raise ValueError("상태를 확인할 작업을 1~200개로 지정해 주세요.")
+    q = None if backend_restart_hold() else queue_snapshot()
+    jobs = {}
+    for pid in ids:
+        jobs[pid] = _status(pid, q)
+        hist_result(pid, jobs[pid])
+    return {"jobs": jobs}
 
 
 def hist_list(offset, limit, identity=None):
     """최근 순. 아직 결과가 없는 항목은 지금 상태를 물어 채운다(ComfyUI 가 잊은 작업은 '결과 없음')."""
+    offset, limit = max(0, offset), max(1, limit)
     with HLOCK:
         if identity is not None and (not isinstance(identity,str) or not identity or len(identity)>100):raise ValueError("작업 ID를 확인해 주세요.")
         items = [entry for entry in reversed(HIST_DB) if identity is None or entry["id"]==identity]
-    page = items[offset:offset + limit]
+        # 이 페이지만 복사해 둔다: 응답을 만드는 동안 다른 요청이 같은 항목을 고쳐도(상태·수정) 직렬화가 깨지지 않게
+        page = json.loads(json.dumps(items[offset:offset + limit]))
     q = None  # 페이지마다 대기열은 한 번만 받는다(대기 수백 건이면 항목마다 받던 것이 수백 번이 됐다)
     for i, e in enumerate(page):
         if e.get("state") in ("queued", "running"):
             try:
                 if q is None:
-                    q = json.load(comfy("/queue"))
+                    snapshot = globals().get("queue_snapshot")
+                    q = snapshot() if snapshot else json.load(comfy("/queue"))
                 st = _status(e["id"], q)
             except Exception:  # noqa: BLE001 — ComfyUI 꺼짐: 지금 상태만 모름
                 continue
             if st["state"] == "unknown":
                 st = {"state": "lost", "error": "결과 없음(ComfyUI 재시작 등으로 중단)"}
             hist_result(e["id"], st)
+            with HLOCK:
+                # 방금 적힌 결과(끝난 시각·생성 시간)까지 담도록 최신 항목을 다시 복사한다
+                live = next((entry for entry in HIST_DB if entry["id"] == e["id"]), None)
+                e = json.loads(json.dumps(live)) if live is not None else e
             page[i] = dict(e, **{k: v for k, v in st.items() if k in ("state", "video", "error", "pct", "position")})
     return {"items": page, "total": len(items)}
 
@@ -1546,7 +2254,8 @@ def gallery_progress():
         now = time.monotonic()
         if GALLERY_PROGRESS_CACHE["value"] is not None and now - GALLERY_PROGRESS_CACHE["at"] < 2:
             return GALLERY_PROGRESS_CACHE["value"]
-        state = json.load(comfy("/queue", timeout=8))
+        snapshot = globals().get("queue_snapshot")
+        state = snapshot() if snapshot else json.load(comfy("/queue", timeout=8))
         running, pending = state.get("queue_running", []), state.get("queue_pending", [])
         active = {item[1] for item in running + pending}
         with HLOCK:
@@ -1600,7 +2309,8 @@ def track_story_job(pid,graph):
 
 STORIES=StoryProjects(os.path.join(HERE,"story_data"),OUTPUT,
     lambda request,reference:build_and_queue(request,reference,prepare_only=True),
-    comfy,upload,_status,track_story_job,client_id=CLIENT_ID)
+    comfy,upload,_status,track_story_job,client_id=CLIENT_ID,
+    analyze_ending=StoryEndingAnalyzer(PROMPT_HELPER.home))
 
 
 def production_queue_snapshot():
@@ -1692,6 +2402,23 @@ def production_prompt_graph(graph,text):
     return graph
 
 
+def production_face_side(text,entry):
+    """대기 그래프에 넣을 글의 {{face_side}} 를 등록할 때와 같은 규칙으로 left/right 로 바꾼다(모델에 자리표시가 그대로 들어가지 않게).
+    그 작업을 등록할 때 재 둔 방향이 이력에 있으면 그 값, 없으면 사진 1을 다시 재고, 그것도 안 되면 right(등록 때의 기본값).
+    반환: (그래프에 넣을 글, 이력에 적을 방향 또는 None). 이력의 글은 자리표시를 그대로 둔다(등록 때와 같다)."""
+    token="{{face_side}}"
+    if token not in text:return text,None
+    side=(entry or {}).get("face_side")
+    if not isinstance(side,dict) or side.get("used") not in ("left","right"):
+        side={"side":"unavailable","offset":None,"used":"right"}
+        images=(entry or {}).get("images") or []
+        measure,fetch=globals().get("judge_face_side"),globals().get("input_bytes")
+        if images and measure and fetch:
+            try:side=measure(fetch(images[0]))
+            except (urllib.error.URLError,OSError,ValueError,TypeError):pass
+    return text.replace(token,side["used"]),side
+
+
 def production_repair_prompt_state(dry_run=True):
     """Align previously saved edits only; expose counts, never work text or IDs."""
     if type(dry_run) is not bool:raise ValueError("검사 옵션을 확인해 주세요.")
@@ -1719,6 +2446,13 @@ def production_repair_prompt_state(dry_run=True):
 
 def production_write_api(path,args,snapshot):
     if path not in PRODUCTION_WRITES:raise ValueError("허용되지 않은 앱 실행입니다.")
+    if path=="/api/generate/variants":
+        source = args.get("source")
+        if not isinstance(source, dict):
+            raise ValueError("비교에 사용할 현재 사진과 설정을 확인해 주세요.")
+        return queue_settings_variants({**source, "variants":args.get("variants")})
+    if path=="/api/story/save":
+        return STORIES.save(args)
     if path=="/api/production-assistant/patch-queue":
         from production_assistant import replacement
         edits=args.get("edits");full=args.get("prompt")
@@ -1767,9 +2501,11 @@ def production_write_api(path,args,snapshot):
                             raise ValueError("조회 후 문구가 바뀌었습니다. 다시 조회해 주세요.")
                         updated=full if "prompt" in args else original
                         for edit in edits or []:updated=replacement(updated,edit["before"],edit["after"])
-                        graph=production_prompt_graph(row[2],updated)
                         entry=json.loads(json.dumps(entries[pid]))
+                        resolved,side=production_face_side(updated,entry)
+                        graph=production_prompt_graph(row[2],resolved)
                         entry.update(prompt=updated,edited_at=time.time())
+                        if side:entry["face_side"]=side
                         if not isinstance(entry.get("ui"),dict):entry["ui"]={}
                         entry["ui"]["final"]=updated
                         staged.append({"id":pid,"before":row[2],"prompt":graph,"entry":entry})
@@ -1789,12 +2525,16 @@ def production_write_api(path,args,snapshot):
         updated=full if "prompt" in args else original
         for edit in edits or []:
             updated=replacement(updated,edit["before"],edit["after"])
-        graph=production_prompt_graph(row[2],updated)
+        with HLOCK:saved=next((json.loads(json.dumps(entry)) for entry in HIST_DB if entry["id"]==pid),None)
+        resolved,side=production_face_side(updated,saved)
+        graph=production_prompt_graph(row[2],resolved)
         result=replace_queued_prompt(pid,graph,expected_graph=row[2])
         with HLOCK:
             for entry in HIST_DB:
                 if entry["id"]==pid:
-                    entry["prompt"]=updated;entry.setdefault("ui",{})["final"]=updated;entry["edited_at"]=time.time();break
+                    entry["prompt"]=updated;entry.setdefault("ui",{})["final"]=updated;entry["edited_at"]=time.time()
+                    if side:entry["face_side"]=side
+                    break
             _save_json(HIST,HIST_DB)
         return {"ok":True,"id":pid,"prompt_verified":bool(result.get("prompt_verified"))}
     if path=="/api/cancel":
@@ -1825,7 +2565,18 @@ def production_write_api(path,args,snapshot):
     with urllib.request.urlopen(request,timeout=3600 if path=="/api/queue/bulk-edit" else 120) as response:return json.load(response)
 
 
-PRODUCTION_ASSISTANT=ProductionAssistant(PROMPT_HELPER,production_read_api,production_queue_snapshot,production_queue_item,production_validate_write,production_write_api,chat=ProductionChat(os.path.join(HERE,"production-chat.json")))
+def production_story_snapshot(project_id):
+    if project_id is None:
+        items=STORIES.list_projects()["items"]
+        if len(items)!=1:return None
+        project_id=items[0]["id"]
+    try:return STORIES.draft_snapshot(project_id)
+    except (OSError,ValueError,KeyError,TypeError):return None
+
+
+PRODUCTION_ASSISTANT=ProductionAssistant(PROMPT_HELPER,production_read_api,production_queue_snapshot,production_queue_item,production_validate_write,production_write_api,chat=ProductionChat(os.path.join(HERE,"production-chat.json")),load_story=production_story_snapshot)
+if restart_story_proposal:
+    PRODUCTION_ASSISTANT.restore_story_proposal(restart_story_proposal)
 
 
 class H(BaseHTTPRequestHandler):
@@ -1833,34 +2584,229 @@ class H(BaseHTTPRequestHandler):
 
     def _json(self, obj, code=200):
         b = json.dumps(obj, ensure_ascii=False).encode()
+        # 글 위주의 응답(이력·모델 목록·갤러리 목록)은 압축해 보낸다. 휴대폰·원격 접속에서 차이가 크다.
+        # 아주 작은 응답은 이득이 없고, 사진이 실린 큰 응답은 잘 줄지 않으면서 CPU 만 쓰므로 그대로 보낸다.
+        packed = 1024 <= len(b) <= 1024 * 1024 and self._accepts_gzip()
+        if packed:
+            import gzip
+            b = gzip.compress(b, 5)
         self.send_response(code)
         self.send_header("Content-Type", "application/json; charset=utf-8")
+        if packed:
+            self.send_header("Content-Encoding", "gzip")
+            self.send_header("Vary", "Accept-Encoding")
         self.send_header("Content-Length", str(len(b)))
         self.end_headers()
         self.wfile.write(b)
 
-    def do_GET(self):
-        u = urllib.parse.urlparse(self.path)
-        q = dict(urllib.parse.parse_qsl(u.query))
+    def _accepts_gzip(self):
+        """요청이 gzip 응답을 받겠다고 했는지(Accept-Encoding). q=0 은 거절이고, gzip 을 직접 적은 쪽이 * 보다 우선한다."""
+        wanted = {}
+        for token in str((getattr(self, "headers", None) or {}).get("Accept-Encoding") or "").lower().split(","):
+            name, _, params = token.partition(";")
+            try:
+                wanted[name.strip()] = float(params.partition("q=")[2].strip()) if "q=" in params else 1.0
+            except ValueError:   # 값이 비었거나 숫자가 아니면 거절로 본다
+                wanted[name.strip()] = 0.0
+        return wanted.get("gzip", wanted.get("*", 0.0)) > 0
+
+    _packed_pages = {}   # 화면 파일의 압축본: 경로 → ((수정 시각, 크기), gzip 바이트). 파일이 바뀔 때만 다시 압축한다
+
+    def _page(self, source, content_type):
+        """화면 파일(HTML·JS)을 보낸다. 받는 쪽이 gzip 을 받으면 압축본을 보낸다(일반 화면을 여는 데 약 300KB → 90KB)."""
+        packed = self._accepts_gzip()
+        info = os.stat(source)
+        key = (info.st_mtime_ns, info.st_size)
+        cached = self._packed_pages.get(source) if packed else None
+        if cached and cached[0] == key:
+            body = cached[1]
+        else:
+            with open(source, "rb") as page:
+                body = page.read()
+            if packed:
+                import gzip
+                body = gzip.compress(body, 6)
+                self._packed_pages[source] = (key, body)
+        self.send_response(200)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Cache-Control", "no-store")
+        if packed:
+            self.send_header("Content-Encoding", "gzip")
+        self.send_header("Vary", "Accept-Encoding")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def parse_request(self):
+        """요청 줄·헤더를 읽은 직후, 본문을 읽기 전에 받지 않을 POST 를 거른다."""
+        if not super().parse_request():
+            return False
+        self._headers_flushed = False   # 위에서 '100 Continue' 를 보냈더라도 그것은 최종 응답이 아니다
+        if self.command == "POST":
+            rejected = self._post_rejection()
+            if rejected:
+                self._reject(*rejected)
+                return False
+        return True
+
+    def end_headers(self):
+        self._headers_flushed = True
+        super().end_headers()
+
+    def _reject(self, code, reason, discard):
+        """본문을 읽지 않고 거절한다. 이 연결은 다시 쓰지 않는다(남은 본문이 다음 요청으로 읽히지 않게)."""
+        import time
+        body = json.dumps({"error": reason}, ensure_ascii=False).encode()
         try:
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Connection", "close")
+            self.end_headers()
+            self.wfile.write(body)
+            # 읽지 않은 본문을 남긴 채 닫으면 받는 쪽에서 안내 응답보다 연결 초기화가 먼저 보일 수 있다.
+            # 작은 본문만, 정해진 시간 안에서만 읽어 버린다.
+            deadline = time.monotonic() + 2
+            while discard > 0 and time.monotonic() < deadline:
+                self.connection.settimeout(max(0.05, min(0.5, deadline - time.monotonic())))
+                chunk = self.rfile.read1(min(discard, 65536))
+                if not chunk:
+                    break
+                discard -= len(chunk)
+        except OSError:
+            pass   # 받을 쪽이 이미 떠났거나 더 보내지 않는다
+        self.close_connection = True
+
+    def _post_rejection(self):
+        """받지 않을 POST 면 (상태 코드, 안내문, 읽어서 버릴 본문 바이트 수), 받아도 되면 None."""
+        lengths = [value.strip(" \t") for value in self.headers.get_all("Content-Length") or []]
+        # 본문 경계가 모호한 요청(조각 전송, 길이 두 개, 숫자가 아닌 길이)은 남은 바이트가 다음 요청으로 읽힐 수 있어 받지 않는다.
+        # 길이는 ASCII 숫자 18자리까지만 받는다(그 이상은 어차피 한도를 넘고, 끝없는 자릿수는 변환하지 않는다).
+        if (self.headers.get("Transfer-Encoding") is not None or len(lengths) > 1
+                or (lengths and not (lengths[0].isascii() and lengths[0].isdigit() and len(lengths[0]) <= 18))):
+            return 400, "요청 길이를 확인하지 못했습니다.", 0
+        length = int(lengths[0]) if lengths else 0
+        origin = self.headers.get("Origin")
+        site = self.headers.get("Sec-Fetch-Site")
+        # 로그인이 없는 서버라, 브라우저로 연 다른 웹 페이지가 이 주소로 몰래 POST(이력 삭제·작업 중지 등)를 보내는 것을 막는다.
+        # Origin 이 없는 요청(스크립트·서버 내부 호출)은 받되, 브라우저가 같은 사이트 요청이 아니라고 표시한 것은 받지 않는다.
+        if (origin is not None and not self._same_origin(origin)) or (
+                origin is None and site is not None and site.strip(" \t").lower() not in ("same-origin", "none")):
+            return (403, "다른 사이트에서 보낸 요청은 처리하지 않습니다. 이 화면을 연 주소 그대로 사용해 주세요(프록시를 쓰면 SIMPLEUI_TRUSTED_ORIGINS 에 화면 주소를 적습니다).",
+                    length if length <= 1024 * 1024 else 0)
+        try:
+            limit = max(1, int(os.environ.get("SIMPLEUI_MAX_BODY_MB") or 1024))
+        except ValueError:
+            limit = 1024
+        if length > limit * 1024 * 1024:
+            return 413, f"요청이 너무 큽니다(최대 {limit}MB). 사진 수나 크기를 줄여 주세요.", 0
+        return None
+
+    def _same_origin(self, origin):
+        """브라우저가 붙인 Origin 이 이 요청이 도착한 주소(Host)와 호스트·포트까지 같은지.
+
+        Host 에 포트가 없으면 Origin 의 스킴 기본 포트로 온 것으로 본다(브라우저는 기본 포트일 때만 포트를 뺀다).
+        X-Forwarded-Host 는 주소를 바꿔 전달하는 프록시용이다. 다른 사이트의 페이지는 이 헤더를 붙여 보낼 수 없다
+        (붙이면 브라우저가 사전 확인 요청을 보내고, 이 서버는 그 요청을 허용하지 않는다).
+        """
+        defaults = {"http": 80, "https": 443}
+        trusted = {value.strip().lower().rstrip("/") for value in (os.environ.get("SIMPLEUI_TRUSTED_ORIGINS") or "").split(",") if value.strip()}
+        if "*" in trusted or origin.strip().lower().rstrip("/") in trusted:
+            return True
+        try:
+            page = urllib.parse.urlsplit(origin.strip())
+            if page.scheme not in defaults or not page.hostname:
+                return False   # "null"(파일·샌드박스 문서) 등
+            default = defaults[page.scheme]
+            wanted = (page.hostname.rstrip("."), default if page.port is None else page.port)
+            for host in [self.headers.get("Host")] + (self.headers.get("X-Forwarded-Host") or "").split(","):
+                if not host or not host.strip():
+                    continue
+                arrived = urllib.parse.urlsplit(f"{page.scheme}://{host.strip()}")
+                if ((arrived.hostname or "").rstrip("."), default if arrived.port is None else arrived.port) == wanted:
+                    return True
+        except ValueError:
+            pass   # 형식이 잘못된 주소·포트
+        return False
+
+    @staticmethod
+    def _attachment(name):
+        """내려받기 이름. 헤더를 깨는 글자(줄바꿈·따옴표)를 빼고, 한글 이름은 RFC 5987 형식으로 함께 싣는다."""
+        name = str(name or "").replace("\\", "/").rsplit("/", 1)[-1]
+        name = "".join(ch for ch in name if ch >= " " and ch not in '"\x7f').strip() or "video.mp4"
+        plain = name.encode("ascii", "replace").decode().replace("?", "_")
+        return f"attachment; filename=\"{plain}\"; filename*=UTF-8''{urllib.parse.quote(name, safe='')}"
+
+    @staticmethod
+    def _error_text(error):
+        """화면에 보일 오류 문구. 서버의 전체 경로(사용자 폴더 이름 포함)는 파일 이름만 남긴다."""
+        import re
+        if isinstance(error, str):
+            text = error
+        elif isinstance(error, OSError) and getattr(error, "filename", None):
+            text = f"{error.strerror or type(error).__name__}: {os.path.basename(str(error.filename))}"
+        elif isinstance(error, KeyError):
+            text = f"필요한 값이 없습니다: {error.args[0] if error.args else ''}"
+        else:
+            text = str(error) or type(error).__name__
+        # 문구에 섞인 경로에서는 이 서버가 아는 폴더(ComfyUI 폴더, 사용자 홈)의 앞부분만 지운다.
+        # 경로처럼 보이는 글을 추측해 고치지 않으므로 다른 문구·주소는 바뀌지 않는다.
+        roots = {os.path.dirname(os.path.abspath(str(globals().get("HERE") or "."))), os.path.expanduser("~")}
+        for root in sorted((root for root in roots if len(root) > 3), key=len, reverse=True):
+            # 구분자는 \ 와 / 가 섞이거나 겹쳐 적혀도(repr) 같은 폴더로 본다. 이름이 이어지는 이웃 폴더(ComfyUI-backup)는 건드리지 않는다.
+            names = [re.escape(name) for name in re.split(r"[\\/]+", root) if name]
+            pattern = (r"[\\/]+" if root[:1] in "\\/" else r"(?<![A-Za-z0-9])") + r"[\\/]+".join(names) + r"(?:[\\/]+|(?=$|[\s'\"<>|,;)\]]))"
+            text = re.sub(pattern, "", text, flags=re.IGNORECASE)
+        return text.encode("utf-8", "replace").decode("utf-8")   # 짝 없는 대리 문자로 응답 인코딩이 깨지지 않게
+
+    def _fail(self, error, code):
+        """오류 응답. 이미 응답을 내보내기 시작했다면 두 번째 응답을 섞지 않고 연결을 닫아 끊겼음을 알린다."""
+        if getattr(self, "_headers_flushed", False):
+            self.close_connection = True
+            return
+        self._headers_buffer = []   # send_response 뒤 end_headers 전에 실패한 경우의 반쯤 쌓인 헤더를 버린다
+        try:
+            self._json({"error": self._error_text(error)}, code)
+        except OSError:
+            self.close_connection = True   # 받을 쪽이 이미 떠남
+
+    def _relay(self, response, disposition=None):
+        """ComfyUI /view 응답(영상)을 그대로 전달한다. Range 응답의 상태·헤더를 유지한다.
+
+        길이를 모르거나 알린 길이만큼 오지 않았으면 연결을 닫는다. 열어 둔 연결에서 덜 온 본문 뒤에
+        다음 응답이 이어지면 받는 쪽이 영상의 끝과 끊김을 구분하지 못한다.
+        """
+        with response:
+            length = (response.headers.get("Content-Length") or "").strip()
+            self.send_response(response.status)
+            for key in ("Content-Type", "Content-Length", "Content-Range", "Accept-Ranges"):
+                if response.headers.get(key):
+                    self.send_header(key, response.headers[key])
+            if disposition:
+                self.send_header("Content-Disposition", disposition)
+            if not length.isdigit():
+                self.send_header("Connection", "close")
+            self.end_headers()
+            sent = 0
+            while chunk := response.read(1 << 16):
+                self.wfile.write(chunk)
+                sent += len(chunk)
+            if not length.isdigit() or sent != int(length):
+                self.close_connection = True
+
+    def do_GET(self):
+        try:
+            u = urllib.parse.urlparse(self.path)
+            q = dict(urllib.parse.parse_qsl(u.query))
             if u.path in ("/","/story","/gallery"):
                 source=INDEX if u.path=="/" else os.path.join(HERE,"story.html" if u.path=="/story" else "gallery.html")
-                with open(source,"rb") as page: b=page.read()
-                self.send_response(200)
-                self.send_header("Content-Type", "text/html; charset=utf-8")
-                self.send_header("Cache-Control", "no-store")
-                self.send_header("Content-Length", str(len(b)))
-                self.end_headers()
-                self.wfile.write(b)
+                self._page(source, "text/html; charset=utf-8")
             elif u.path == "/bulk-progress.js":
-                with open(os.path.join(HERE,"bulk-progress.js"),"rb") as script:b=script.read()
-                self.send_response(200);self.send_header("Content-Type","text/javascript; charset=utf-8");self.send_header("Cache-Control","no-store");self.send_header("Content-Length",str(len(b)));self.end_headers();self.wfile.write(b)
+                self._page(os.path.join(HERE,"bulk-progress.js"), "text/javascript; charset=utf-8")
             elif u.path == "/queue-pause.js":
-                with open(os.path.join(HERE,"queue-pause.js"),"rb") as script:b=script.read()
-                self.send_response(200);self.send_header("Content-Type","text/javascript; charset=utf-8");self.send_header("Cache-Control","no-store");self.send_header("Content-Length",str(len(b)));self.end_headers();self.wfile.write(b)
+                self._page(os.path.join(HERE,"queue-pause.js"), "text/javascript; charset=utf-8")
             elif u.path == "/production-assistant.js":
-                with open(os.path.join(HERE,"production_assistant.js"),"rb") as script:b=script.read()
-                self.send_response(200);self.send_header("Content-Type","text/javascript; charset=utf-8");self.send_header("Cache-Control","no-store");self.send_header("Content-Length",str(len(b)));self.end_headers();self.wfile.write(b)
+                self._page(os.path.join(HERE,"production_assistant.js"), "text/javascript; charset=utf-8")
             elif u.path == "/api/production-assistant/conversation":
                 self._json(PRODUCTION_ASSISTANT.conversation(revision=q.get("revision"),session=q.get("session")))
             elif u.path == "/api/production-assistant/status":
@@ -1875,7 +2821,7 @@ class H(BaseHTTPRequestHandler):
                 self._json({"ok": True, "sequence_face_crop": True, "face_detector_ready": face_detector_ready(),
                             "production_assistant":True,"shared_production_chat":True,"backend_restart_guard": True, "backend_restarting": bool(backend_restart_hold())})
             elif u.path == "/api/status":
-                self._json(status(q["id"]))
+                self._json(status_many(q["ids"].split(",")) if "ids" in q else status(q["id"]))
             elif u.path == "/api/history":
                 self._json(hist_list(int(q.get("offset") or 0), min(100, int(q.get("limit") or 20)),q.get("id")))
             elif u.path == "/api/queue/bulk-context":
@@ -1883,7 +2829,8 @@ class H(BaseHTTPRequestHandler):
             elif u.path == "/api/gallery":
                 with HLOCK:
                     metadata = [{**{key: entry[key] for key in ("id", "mode", "video", "images", "width", "height", "duration", "model", "steps", "seed", "loras", "generation_seconds") if key in entry},
-                                 "regenerated": bool((entry.get("ui") or {}).get("regeneration"))}
+                                 "regenerated": bool((entry.get("ui") or {}).get("regeneration")),
+                                 **{key:entry["ui"][key] for key in ("settings_bundle", "batch_photo") if (entry.get("ui") or {}).get(key)}}
                                 for entry in HIST_DB if entry.get("video")]
                 self._json(GALLERY.list(q.get("offset", 0), q.get("limit", 48), q.get("mode", "all"),
                                         q.get("order", "newest"), q.get("q", ""), q.get("known", ""), metadata, q.get("focus")))
@@ -1908,19 +2855,15 @@ class H(BaseHTTPRequestHandler):
                 self._json(PROMPT_HELPER.status(q.get("id")))
             elif u.path == "/api/story/project":
                 self._json(STORIES.get(q.get("id")))
+            elif u.path == "/api/story/projects":
+                self._json(STORIES.list_projects())
             elif u.path == "/api/story/video":
                 video=STORIES.video(q.get("id"),q.get("clip"))
                 query=urllib.parse.urlencode(video)
                 headers={"Range":self.headers["Range"]} if self.headers.get("Range") else {}
                 try: response=comfy("/view?"+query,None,headers)
                 except urllib.error.HTTPError as error: response=error
-                with response:
-                    self.send_response(response.status)
-                    for key in ("Content-Type","Content-Length","Content-Range","Accept-Ranges"):
-                        if response.headers.get(key): self.send_header(key,response.headers[key])
-                    if q.get("download"): self.send_header("Content-Disposition","attachment; filename=story-video.mp4")
-                    self.end_headers()
-                    while chunk:=response.read(65536): self.wfile.write(chunk)
+                self._relay(response,"attachment; filename=story-video.mp4" if q.get("download") else None)
             elif u.path == "/api/ui-state":
                 have = {}
                 for part in UI_STATE_PARTS:
@@ -1933,7 +2876,10 @@ class H(BaseHTTPRequestHandler):
                 if "name" in q:
                     if q["name"] not in settings:
                         return self._json({"error": "저장된 설정을 찾지 못했습니다."}, 404)
-                    self._json(settings[q["name"]])
+                    row = settings[q["name"]]
+                    if q.get("without_images") == "1":
+                        row = {**row, "data": {key: value for key, value in row["data"].items() if key not in ("images", "hidden")}}
+                    self._json(row)
                 else:
                     self._json({"items": [{"name": name, "saved_at": value["saved_at"]} for name, value in sorted(settings.items(), key=lambda item: item[1]["saved_at"], reverse=True)]})
             elif u.path == "/api/input":
@@ -1959,7 +2905,7 @@ class H(BaseHTTPRequestHandler):
             elif u.path == "/api/catalog":
                 self._json(catalog())
             elif u.path == "/api/fetch-state":
-                self._json({f"{k}|{n}": v for (k, n), v in FETCH.items()})
+                self._json({f"{k}|{n}": v for (k, n), v in list(FETCH.items())})   # 조회 중 작업 스레드가 항목을 더해도 안전하게
             elif u.path == "/api/video":
                 qs = urllib.parse.urlencode({k: q.get(k, "") for k in ("filename", "subfolder", "type")})
                 hdr = {"Range": self.headers["Range"]} if self.headers.get("Range") else {}
@@ -1967,23 +2913,20 @@ class H(BaseHTTPRequestHandler):
                     r = comfy("/view?" + qs, None, hdr)
                 except urllib.error.HTTPError as e:
                     r = e
-                self.send_response(r.status)
-                for k in ("Content-Type", "Content-Length", "Content-Range", "Accept-Ranges"):
-                    if r.headers.get(k):
-                        self.send_header(k, r.headers[k])
-                if q.get("download"):
-                    self.send_header("Content-Disposition", f'attachment; filename="{q.get("filename")}"')
-                self.end_headers()
-                while chunk := r.read(1 << 16):
-                    self.wfile.write(chunk)
+                self._relay(r, self._attachment(q.get("filename")) if q.get("download") else None)
             else:
                 self._json({"error": "not found"}, 404)
         except (ConnectionError, BrokenPipeError):
-            pass
+            # 받는 쪽이 떠났거나 ComfyUI 가 보내다 끊겼다. 반쯤 보낸 응답 뒤에 다음 응답이 이어지지 않게 연결을 닫는다.
+            self.close_connection = True
+        except urllib.error.HTTPError as e:
+            self._fail(comfy_rejection(e), 502)
         except urllib.error.URLError as e:
-            self._json({"error": f"ComfyUI(8188)에 연결할 수 없습니다: {e}"}, 502)
+            self._fail(f"ComfyUI(8188)에 연결할 수 없습니다: {e.reason}", 502)
+        except ValueError as e:
+            self._fail(e, 400)
         except Exception as e:  # noqa: BLE001
-            self._json({"error": str(e)}, 500)
+            self._fail(e, 500)
 
     def do_POST(self):
         try:
@@ -1998,6 +2941,8 @@ class H(BaseHTTPRequestHandler):
                 self._json(release_photo_references(body))
             elif self.path == "/api/generate":
                 self._json(build_and_queue(body))
+            elif self.path == "/api/generate/variants":
+                self._json(queue_settings_variants(body))
             elif self.path == "/api/generate/priority":
                 self._json(build_and_queue(body, queue_first=True))
             elif self.path == "/api/queue/pause":
@@ -2006,6 +2951,8 @@ class H(BaseHTTPRequestHandler):
                 self._json(PRODUCTION_ASSISTANT.conversation(body))
             elif self.path == "/api/production-assistant/start":
                 self._json(PRODUCTION_ASSISTANT.start(body))
+            elif self.path == "/api/production-assistant/attach-story":
+                self._json(PRODUCTION_ASSISTANT.attach_story(body))
             elif self.path == "/api/production-assistant/repair-prompt-state":
                 self._json(production_repair_prompt_state(body.get("dry_run",True)))
             elif self.path == "/api/production-assistant/claim":
@@ -2027,11 +2974,16 @@ class H(BaseHTTPRequestHandler):
             elif self.path == "/api/story/save":
                 self._json(STORIES.save(body))
             elif self.path == "/api/story/generate":
-                self._json(STORIES.start(body.get("id"),body.get("index")))
+                self._json(STORIES.start(body.get("id"),body.get("index"),body.get("revision")))
             elif self.path == "/api/story/approve":
-                self._json(STORIES.approve(body.get("id"),body.get("index")))
+                self._json(STORIES.approve(body.get("id"),body.get("index"),body.get("revision")))
+            elif self.path == "/api/story/handoff":
+                self._json(STORIES.save_handoff(body.get("id"),body.get("index"),body.get("revision"),
+                                                body.get("version"),body.get("text")))
             elif self.path == "/api/story/merge":
-                self._json(STORIES.start_merge(body.get("id")))
+                self._json(STORIES.start_merge(body.get("id"),body.get("revision")))
+            elif self.path == "/api/story/auto":
+                self._json(STORIES.start_auto(body.get("id"),body.get("revision")))
             elif self.path == "/api/story/cancel":
                 self._json(STORIES.cancel(body.get("id")))
             elif self.path == "/api/queue/bulk-edit":
@@ -2039,7 +2991,8 @@ class H(BaseHTTPRequestHandler):
             elif self.path == "/api/queue/restart":
                 self._json(restart_running_prompt(body.get("id")))
             elif self.path == "/api/settings/save":
-                self._json(save_settings(body.get("name"), body.get("data")))
+                result = save_settings(body.get("name"), body.get("data"), body.get("expected_saved_at", ...))
+                self._json(result, 409 if result.get("conflict") else 200)
             elif self.path == "/api/settings/rename":
                 self._json(rename_settings(body.get("name"), body.get("new_name")))
             elif self.path == "/api/settings/delete":
@@ -2069,18 +3022,9 @@ class H(BaseHTTPRequestHandler):
                     _save_json(CARDS, CARD_DB)
                 self._json(card_for(kind, name))
             elif self.path == "/api/preset/save":
-                name = (body.get("name") or "").strip()[:60]
-                if not name:
-                    raise ValueError("조합 이름을 적어 주세요.")
-                ps = _load_json(PRESETS, {})
-                ps[name] = body.get("data") or {}
-                _save_json(PRESETS, ps)
-                self._json(ps)
+                self._json(save_preset(body.get("name"), body.get("data")))
             elif self.path == "/api/preset/delete":
-                ps = _load_json(PRESETS, {})
-                ps.pop(body.get("name"), None)
-                _save_json(PRESETS, ps)
-                self._json(ps)
+                self._json(delete_preset(body.get("name")))
             elif self.path == "/api/history/delete":
                 self._json(delete_history(body))
             elif self.path == "/api/gallery/update":
@@ -2107,16 +3051,29 @@ class H(BaseHTTPRequestHandler):
                 self._json({"ok": True})
             else:
                 self._json({"error": "not found"}, 404)
+        except urllib.error.HTTPError as e:
+            self._fail(comfy_rejection(e), 502)
         except urllib.error.URLError as e:
-            self._json({"error": f"ComfyUI(8188)에 연결할 수 없습니다: {e}"}, 502)
+            self._fail(f"ComfyUI(8188)에 연결할 수 없습니다: {e.reason}", 502)
         except Exception as e:  # noqa: BLE001
-            self._json({"error": str(e)}, 400)
+            self._fail(e, 400)
 
     def log_message(self, fmt, *a):
-        line = a[0] if a else ""
+        # 요청 한 건에 한 줄만 남긴다. 오류 응답은 오류 기록(a[0] 이 숫자)과 요청 기록이 따로 오므로 요청 기록만 쓴다.
+        # 잘못된 요청은 command·path 가 없을 수 있다(예: https 로 잘못 접속한 브라우저의 TLS 바이트).
+        # 예전에는 여기서 예외가 나 요청마다 스택이 찍혔다.
+        if not str(fmt).startswith('"%s"'):
+            return
+        line = a[0] if a and isinstance(a[0], str) else ""
         # 자주 부르는 조회만 숨긴다(이력 삭제 같은 POST 는 남김)
-        if not (line.startswith("GET ") and any(s in line for s in ("/api/production-assistant/status", "/api/production-assistant/conversation", "/api/status", "/api/fetch-state", "/api/history", "/api/input", "/api/video", "/api/gallery", "/api/queue/bulk-context", "/api/ui-state"))):
-            print("%s %s" % (self.command, self.path), flush=True)
+        if line.startswith("GET ") and any(s in line for s in ("/api/production-assistant/status", "/api/production-assistant/conversation", "/api/status", "/api/fetch-state", "/api/history", "/api/input", "/api/video", "/api/gallery", "/api/queue/bulk-context", "/api/ui-state")):
+            return
+        command, path = getattr(self, "command", None), getattr(self, "path", None)
+        if command and path:
+            # 경로만 남긴다: 주소의 ?뒤에는 저장 설정 이름·파일 이름 같은 값이 실릴 수 있다
+            print("%s %s" % (command, str(path).split("?", 1)[0]), flush=True)
+        else:
+            print("알 수 없는 요청을 거절했습니다(http:// 주소로 접속했는지 확인).", flush=True)
 
 
 if __name__ == "__main__":

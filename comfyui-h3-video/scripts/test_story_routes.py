@@ -60,13 +60,19 @@ class StoryRouteTests(unittest.TestCase):
         self.assertEqual(self.calls,[])
 
     def test_story_actions_dispatch_only_the_supplied_project_and_stage(self):
-        body={'id':'a'*32,'index':2,'definition':{'synthetic':True}}
-        for route,method,args in [('save','save',(body,)),('generate','start',(body['id'],2)),
-            ('approve','approve',(body['id'],2)),('merge','start_merge',(body['id'],)),('cancel','cancel',(body['id'],))]:
+        body={'id':'a'*32,'index':2,'revision':7,'definition':{'synthetic':True}}
+        for route,method,args in [('save','save',(body,)),('generate','start',(body['id'],2,7)),
+            ('approve','approve',(body['id'],2,7)),('merge','start_merge',(body['id'],7)),
+            ('auto','start_auto',(body['id'],7)),('cancel','cancel',(body['id'],))]:
             response=self.request('/api/story/'+route,body)
             self.assertEqual(response.code,200);self.assertEqual(self.calls[-1],(method,args))
         self.request('/api/story/project?id='+body['id'])
         self.assertEqual(self.calls[-1],('get',(body['id'],)))
+        self.request('/api/story/projects')
+        self.assertEqual(self.calls[-1],('list_projects',()))
+        handoff={**body,'version':'take-version','text':'Observed synthetic ending'}
+        self.request('/api/story/handoff',handoff)
+        self.assertEqual(self.calls[-1],('save_handoff',(body['id'],2,7,'take-version','Observed synthetic ending')))
         self.request('/api/generate',{'synthetic':'single-video'})
         self.assertEqual(self.calls[-1],('single',({'synthetic':'single-video'},)))
 

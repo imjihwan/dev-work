@@ -1,10 +1,11 @@
-"""Prepare UI progress metadata only; never mutate the generation queue."""
+"""Hand off UI progress and the latest reviewed story proposal without applying either."""
 import json
 import os
 from pathlib import Path
 import urllib.parse
 import urllib.request
 import urllib.error
+import time
 
 PROJECT = Path(__file__).resolve().parents[1]
 _comfy = Path(os.environ["SIMPLEUI_COMFY"]) if os.environ.get("SIMPLEUI_COMFY") else (
@@ -22,15 +23,28 @@ if story_home.is_dir():
     for state_file in story_home.glob("*/project.json"):
         if json.loads(state_file.read_text(encoding="utf-8")).get("active"):
             raise SystemExit("A UI-owned story operation is still active; no process was stopped.")
-# Inspect only the active-state flag; never emit transcript messages or IDs.
+story_proposal = None
 chat_file = HOME / "production-chat.json"
 if chat_file.is_file():
     try:
-        chat_active = json.loads(chat_file.read_text(encoding="utf-8")).get("active")
+        chat_state = json.loads(chat_file.read_text(encoding="utf-8"))
     except (OSError, ValueError, AttributeError):
         raise SystemExit("Cannot verify assistant idle state; no process was stopped.") from None
-    if chat_active:
+    if chat_state.get("active"):
         raise SystemExit("A UI-owned assistant operation is still active; no process was stopped.")
+    messages = chat_state.get("messages", [])
+    last = messages[-1] if messages else {}
+    turn = chat_state.get("latest_turn")
+    created = chat_file.stat().st_mtime
+    if turn and time.time() - created < 900 and (last.get("plan") or {}).get("state") == "확인 대기":
+        try:
+            proposal = read("http://127.0.0.1:8190/api/production-assistant/status?id=" + urllib.parse.quote(turn))
+        except urllib.error.URLError:
+            proposal = {}
+        actions = (proposal.get("production") or {}).get("actions", [])
+        if (proposal.get("state") == "done" and proposal.get("chat_message_id") == last.get("id") and len(actions) == 1
+                and actions[0].get("path") == "/api/story/save"):
+            story_proposal = {"turn": turn, "message": last["id"], "created": created, "plan": proposal["production"]}
 try:
     bulk=read("http://127.0.0.1:8190/api/queue/bulk-progress")
 except urllib.error.HTTPError as exc:
@@ -63,6 +77,9 @@ for item in jobs:
 destination = HOME / "ui-restart-state.tmp"
 assert destination.resolve().is_relative_to(HOME.resolve())
 temporary = destination.with_suffix(".writing.tmp")
-temporary.write_text(json.dumps({"client_id": clients[-1] if clients else None, "client_ids": clients, "progress": progress}), encoding="utf-8")
+handoff = {"client_id": clients[-1] if clients else None, "client_ids": clients, "progress": progress}
+if story_proposal:
+    handoff["story_proposal"] = story_proposal
+temporary.write_text(json.dumps(handoff), encoding="utf-8")
 os.replace(temporary, destination)
-print("Prepared progress metadata; no prompts, photos or result paths were included.")
+print("Prepared UI restart state. No jobs or proposals were executed.")

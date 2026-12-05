@@ -6,9 +6,26 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import tomllib
 
 VERSION = "1.0.89"
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def configure_account(account):
+    """Keep Grok's bundled skills outside the app's text-only sessions."""
+    account.mkdir(exist_ok=True)
+    config = account / "config.toml"
+    original = config.read_bytes() if config.exists() else (
+        b'[cli]\nauto_update = false\nuse_leader = false\n[session]\nload_envrc = false\n[models]\ndefault = "grok-4.7"\n')
+    settings = tomllib.loads(original.decode("utf-8-sig"))
+    if "skills" in settings:
+        return  # Keep an explicitly configured account's skill exclusions.
+    bundle = (account / "bundled" / "skills").resolve().as_posix()
+    suffix = f"\n\n[skills]\nignore = {json.dumps([bundle], ensure_ascii=False)}\n"
+    temp = config.with_suffix(".toml.installing")
+    temp.write_bytes(original.rstrip() + suffix.encode("utf-8"))
+    os.replace(temp, config)
 
 
 def main():
@@ -31,11 +48,7 @@ def main():
     dest.parent.mkdir(parents=True, exist_ok=True)
     if not source.is_file(): raise SystemExit("The pinned Windows x64 package is missing.")
     subprocess.run([node, "-e", "const f=require('fs'),z=require('zlib');f.writeFileSync(process.argv[2],z.brotliDecompressSync(f.readFileSync(process.argv[1])));", str(source), str(dest)], check=True)
-    account = home / "grok-account"
-    account.mkdir(exist_ok=True)
-    config = account / "config.toml"
-    if not config.exists():
-        config.write_text('[cli]\nauto_update = false\nuse_leader = false\n[session]\nload_envrc = false\n[models]\ndefault = "grok-4.7"\n', encoding="utf-8")
+    configure_account(home / "grok-account")
     result = subprocess.run([str(dest), "--version"], capture_output=True, text=True, check=True)
     if not result.stdout.startswith("grok " + VERSION + " "):
         raise SystemExit("Unexpected CLI version.")

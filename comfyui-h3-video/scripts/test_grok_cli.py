@@ -350,6 +350,10 @@ class GrokTests(unittest.TestCase):
     def test_remaining_request_budget_overrides_long_effort(self):
         self.assert_timeout('xhigh',40,timeout_s=40)
 
+    def test_story_budget_allows_ten_minutes_on_medium_and_inherits_remaining_time(self):
+        self.assert_timeout('medium',600,timeout_s=600,timeout_cap_s=600)
+        self.assert_timeout('medium',225,timeout_s=225,timeout_cap_s=600)
+
     def test_numeric_diagnostics_and_disk_failure_cannot_expose_text(self):
         with tempfile.TemporaryDirectory() as directory:
             c=GrokCLI(directory);process=MagicMock();process.poll.return_value=0;process.returncode=0

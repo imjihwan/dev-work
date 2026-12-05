@@ -11,6 +11,23 @@
     "cpu_only": true,
     "installer": "scripts/install_person_detector.py"
   },
+  "story_vision": {
+    "model": {
+      "url": "https://huggingface.co/ggml-org/Qwen3-VL-2B-Instruct-GGUF/resolve/ea6a11058182570be6436b9a2e4ee7f7b49f908d/Qwen3-VL-2B-Instruct-Q8_0.gguf",
+      "filename": "Qwen3-VL-2B-Instruct-Q8_0.gguf",
+      "size": 1834427296,
+      "sha256": "b7802e29f71a9e5b5e3f83f613df898a2204342dcea71a231ea501d481813c39"
+    },
+    "projector": {
+      "url": "https://huggingface.co/ggml-org/Qwen3-VL-2B-Instruct-GGUF/resolve/ea6a11058182570be6436b9a2e4ee7f7b49f908d/mmproj-Qwen3-VL-2B-Instruct-Q8_0.gguf",
+      "filename": "mmproj-Qwen3-VL-2B-Instruct-Q8_0.gguf",
+      "size": 445053056,
+      "sha256": "69066c8f279ec85ff48ab4059f6ebba0d2932ca57667f2bbdac7d9805bca9e7b"
+    },
+    "folder": "local-prompt-helper/story-vision",
+    "license": "Apache-2.0",
+    "cpu_only": true
+  },
   "prompt_helper": {
     "model": {
       "url": "https://huggingface.co/unsloth/Qwen3.5-2B-GGUF/resolve/f6d5376be1edb4d416d56da11e5397a961aca8ae/Qwen3.5-2B-Q4_K_M.gguf",
@@ -81,6 +98,32 @@
           "path": "dasiwa_minimax_h3_ref2va_v5xs_pruned_graviton_int8_row-wise_convrot_runtime_mixed.safetensors"
         }
       ]
+    },
+    {
+      "id": "eros_max_v1_ref2va_orthfix_int8",
+      "role": "(선택) H3 Eros Max v1.0 REF2VA Orthfix INT8 · 참조 사진",
+      "required": false,
+      "source": "hf",
+      "repo": "TenStrip/10Eros-Max",
+      "revision": "a1da02c55bcc1985735d33f8f2ea72beffb831e6",
+      "path": "10Eros_Max_8stepTurbo_v1.0_ref2va_orthfix_int8.safetensors",
+      "filename": "10Eros_Max_8stepTurbo_v1.0_ref2va_orthfix_int8.safetensors",
+      "dest": "models/diffusion_models/MiniMaxH3",
+      "size": 20197375632,
+      "sha256": "267331410282a5dab628632d62db1fbac4e96f4e3f8d488099cf33a58bb8e1d2"
+    },
+    {
+      "id": "eros_max_v1_hybrid_int8_hq",
+      "role": "(선택) H3 Eros Max v1.0 Hybrid INT8 HQ · 첫·끝 장면 및 참조 사진",
+      "required": false,
+      "source": "hf",
+      "repo": "TenStrip/10Eros-Max",
+      "revision": "a1da02c55bcc1985735d33f8f2ea72beffb831e6",
+      "path": "10Eros_Max_8stepTurbo_v1.0_hybrid-int8_HQ.safetensors",
+      "filename": "10Eros_Max_8stepTurbo_v1.0_hybrid-int8_HQ.safetensors",
+      "dest": "models/diffusion_models/MiniMaxH3",
+      "size": 22893198448,
+      "sha256": "776194990379ecaf81f8c56925164894f78f3ab27d905c23d85c1164f20ec5bc"
     },
     {
       "id": "text_encoder_nvfp4",
@@ -213,6 +256,18 @@
       "dest": "models/loras",
       "size": 310169280,
       "sha256": "6f90eb51502e6eaad0e86c608c752fa8b379af559d24fe6acecc40e0f542f146"
+    },
+    {
+      "id": "latent_upscaler_3d",
+      "role": "(선택) 잠재 업스케일 모델 — 화질 '기본 + 1.5배 업스케일'에 필요(없으면 그 화질만 고를 수 없다)",
+      "required": false,
+      "source": "hf",
+      "repo": "LBH-123-AI/Minimax_h3_latent_Upscaler",
+      "path": "minimax_h3_latent_upscaler_3d_conv_v1/minimax_h3_latent_upscaler_3d_conv_v1_bf16.safetensors",
+      "filename": "minimax_h3_latent_upscaler_3d_conv_v1_bf16.safetensors",
+      "dest": "models/latent_upscale_models",
+      "size": 690592992,
+      "sha256": "4f57821f5837f32f7142b67d815606dbd7550f194e5c769f7d6c3f83b146a5e6"
     }
   ],
   "local_translation": {

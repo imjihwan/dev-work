@@ -2,7 +2,7 @@
 const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),assert=require('node:assert/strict');
 const root=process.argv[2]||path.join(__dirname,'../simple_ui');
 const snippets=['index.html','gallery.html','story.html'].map(file=>{
-  const html=fs.readFileSync(path.join(root,file),'utf8');
+  const html=fs.readFileSync(path.join(root,file),'utf8').replace(/\r\n/g,'\n');
   assert(html.includes('id="defaultMuteToggle"'));
   return html.slice(html.indexOf('// Browser playback mute.'),html.indexOf('// End browser playback mute.'));
 });

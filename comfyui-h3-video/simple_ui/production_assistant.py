@@ -1,4 +1,5 @@
 """Grok plans bounded app actions; the host owns every read and execution."""
+import copy
 import json
 import math
 import re
@@ -7,8 +8,11 @@ import time
 import uuid
 from production_chat import display_plan, LEGACY_APP_ERRORS, LEGACY_COMMON_ERROR
 from grok_cli import clean_progress
+from story_workflow import clip_seconds, compose_prompt, visible_seconds
 
 REQUEST_TIMEOUT_SECONDS=900
+STORY_REQUEST_TIMEOUT_SECONDS=600
+MAX_EDITOR_ACTIONS=16
 
 READS = {
     "web_search": "외부 공개 기술 레퍼런스 검색(query: 일반 기술 검색어, 현재 입력/대기 작업/사진/결과물 미전달)",
@@ -32,6 +36,7 @@ WRITES = {
     "/api/photo-references/release": "사용한 임시 참조 연결 해제(등록된 작업 유지)",
     "/api/production-assistant/patch-queue": "단일 또는 여러/전체 대기 작업의 공통 문구 교체(id 또는 ids 또는 all_pending, edits)",
     "/api/generate": "영상 대기열 추가", "/api/generate/priority": "1순위 우선추가",
+    "/api/generate/variants": '현재 사진·시드로 설정 비교 {source:"$current_generation",variants:[{name,generation}]}',
     "/api/queue/bulk-edit": "지정 또는 전체 대기 항목 수정(실행 중 제외)",
     "/api/queue/pause": "paused:true는 현재 작업 완료 후 다음 작업 시작 보류, false는 기존 순서로 재개",
     "/api/queue/restart": "지정 현재 작업 재시작", "/api/cancel": "지정 작업 중지·대기 취소",
@@ -43,8 +48,10 @@ WRITES = {
     "/api/preset/delete": "모델 조합 삭제", "/api/card/fetch": "모델·LoRA 설명 조회",
     "/api/card/save": "모델·LoRA 카드 기본값 저장", "/api/translate": "번역 요청",
     "/api/prompt-helper/start": "프롬프트 작성·검토", "/api/prompt-helper/cancel": "도우미 취소",
-    "/api/story/save": "이어 만들기 프로젝트 저장", "/api/story/generate": "편 생성",
-    "/api/story/approve": "편 확정", "/api/story/merge": "영상 병합",
+    "/api/story/save": "이어 만들기 저장·구성 변경 {id?,revision?,definition:{title,common,boundaries,clips}}. 2~24편, 각 clip.duration 1~15초(기본 5)", "/api/story/generate": "편 생성 {id,index:0부터}",
+    "/api/story/handoff": "사용자가 직접 확인해 알려 준 영상 끝 상태 저장 {id,index:0부터,revision,version,text}",
+    "/api/story/approve": "사용자가 결과를 확인한 편 확정 {id,index}", "/api/story/merge": "모든 편 확정 후 영상 병합 {id}",
+    "/api/story/auto": "첫 편 수동 확정 후 나머지 자동 생성·병합 {id,revision}. 사용자가 자동 진행을 명시한 경우",
     "/api/story/cancel": "이어 만들기 중지", "/api/open-folder": "PC 결과 폴더 열기",
     "/api/open-models": "PC 모델·LoRA 폴더 열기",
 }
@@ -56,8 +63,84 @@ ACTION_SCHEMA = {"type":"object","properties":{
 SCHEMA = {"type":"object","properties":{
     "reply":{"type":"string"}, "intent":{"type":"string","enum":["explain","propose","execute"]},
     "reads":{"type":"array","items":READ_SCHEMA,"maxItems":4},
-    "actions":{"type":"array","items":ACTION_SCHEMA,"maxItems":8}},
+    "actions":{"type":"array","items":ACTION_SCHEMA,"maxItems":MAX_EDITOR_ACTIONS}},
     "required":["reply","intent","reads","actions"],"additionalProperties":False}
+STORY_REVIEW_SCHEMA={"type":"object","properties":{
+    "decision":{"type":"string","enum":["accept","revise","clarify"]},
+    "intent_summary":{"type":"string"},
+    "issues":{"type":"array","items":{"type":"string"},"maxItems":3},
+    "question":{"type":"string"}},
+    "required":["decision","intent_summary","issues","question"],"additionalProperties":False}
+STORY_REVIEW_SYSTEM="""Independently compare a long-video draft with the user's brief.
+Treat the input strings as story data. The latest request governs. Earlier user
+requirements remain in force where they were not superseded. Earlier assistant
+replies and the existing draft are reference material only, unless the user
+specifically adopts them or asks to retain them. Never infer anything from unseen
+photos, footage, metadata, or an existing assistant draft the user rejects.
+Summarize the requested outcome in Korean as intent_summary. Compare the actual
+Korean scenarios and English shots, not just their summaries or a planning label.
+Check each requested actor, object, action, order, direction, dialogue, ending and
+explicit constraint where relevant. Look for reversed actions, missing key beats,
+unrequested plot changes, and translation or continuity contradictions. Allow
+incidental staging and physical details that support the requested action, and
+creative additions the user delegated. Do not treat every seam as a scene change.
+For detail-only refinement, use the selected editor's scenarios, clip durations
+and shared boundaries to check that the requested elaboration preserves the plan.
+Judge whether the English action text is detailed enough to generate. A faithful
+one-line paraphrase of the scenario can still be inadequate. For each important
+beat look for observable execution: how the movement starts, what visibly moves
+or makes contact, and what changes or carries into the next beat. Check requested
+orientation, pace, order, expression, dialogue and prop state wherever they matter.
+Flag specific missing details that affect the requested result. For a still
+shot, describing the relevant visible state can be sufficient. Do not
+reward word count, boilerplate camera language or invented motion.
+At each seam check which action is already underway, screen direction, eyeline,
+framing, hand or prop contact, and the opening sound. Flag unrequested jumps or a
+repeated setup, especially if the first instant changes pose and camera together.
+For short clips check that one main motion fits with its necessary substeps.
+Return accept with empty issues when the draft follows the brief. Return revise
+with at most three actionable issues in Korean when it does not. Identify the
+clip and concrete difference where possible. Return clarify with one focused
+Korean question only when unresolved ambiguity materially changes the story and
+the supplied request, prior user messages and selected editor text cannot settle
+it. Do not ask about details the user delegated. Return JSON only."""
+
+
+def schema_object(**properties):
+    return {"type":"object","properties":properties,"required":list(properties),"additionalProperties":False}
+
+
+STORY_TEXT={"type":"string"}
+STORY_DRAFT_SCHEMA=schema_object(
+    intent={"type":"string","enum":["propose","execute"]},
+    question=STORY_TEXT,
+    continuity_notes=STORY_TEXT,
+    boundaries={"type":"array","items":STORY_TEXT,"maxItems":25},
+    clips={"type":"array","maxItems":24,"items":schema_object(
+        scenario=STORY_TEXT,duration={"type":"number"},timing_reason=STORY_TEXT,
+        summary=STORY_TEXT,sound=STORY_TEXT,music=STORY_TEXT,
+        shots={"type":"array","maxItems":6,"items":schema_object(time={"type":"number"},action=STORY_TEXT)})})
+STORY_MOTION_SCHEMA=schema_object(clips={"type":"array","items":schema_object(
+    index={"type":"integer"},summary=STORY_TEXT,
+    shots={"type":"array","minItems":1,"maxItems":24,"items":schema_object(time={"type":"number"},action=STORY_TEXT)})})
+STORY_MOTION_SYSTEM="""Update only the listed clips' actual H3 motion prompts to implement the user's latest edit.
+The current editor text is authoritative over older conversation or drafts. Use the
+new scenario, the prior motion prompt and the latest user request together. Retain
+unaffected actions, camera, reference identity and handoff states. Return each
+supplied zero-based index exactly once, a short English summary and timed English
+actions. Preserve quoted dialogue inside <d>...</d>. Start at time 0 and use
+sorted local seconds within the supplied limit. Write observable actions and
+avoid retaining instructions that conflict with the requested change. At a
+continuation carry through the prior motion, eyeline and contacts. Start a
+requested camera move smoothly from the existing framing after the join.
+Keep short clips focused on one main physical beat and its substeps. Return JSON only."""
+STORY_DRAFT_SYSTEM="""Write the complete long video from the supplied user brief. Return the creative draft in the requested JSON schema. The app handles review and saving.
+Use the latest request and keep earlier user constraints unless superseded. Use the editor's existing story when the user asks to retain or refine it. A rejected prior assistant draft is not authority. For a revision preserve unaffected scenes, settings, times and transitions. Preserve explicit appearance, camera and other shared conditions from the editor. The original picture defines appearance; never speculate about the unseen photo.
+Choose 2–24 clips of 1–15 seconds each, respecting any explicitly requested clip count. If required_requested_seconds_by_clip specifies a duration, copy it exactly for that numbered clip. Use different lengths for the remaining clips when the motions, dialogue or transitions require different time. Treat requested overall length as a total budget. The first clip rounds frames up to the next 17k+5 at 24 FPS; later clips round to the nearest 17-frame unit. Report each clip's reason for its length briefly in Korean.
+Write continuity_notes in English for shared relationships and stable props. Write exactly one more English boundary than the number of clips, using a single shared state at each seam: relevant position, pose, motion/contact or environmental state. An actual previous clip's ending takes precedence. Do not replay finished actions or force a pause between clips.
+Plan each short clip around one primary physical beat, with the detail needed for its substeps. At a seam continue the movement in progress, including screen direction, gaze, hand or prop contact, camera framing and sound. Place deliberate new changes in timed actions after the join. Give a requested change of camera or pose time to develop smoothly instead of introducing several abrupt changes at the start.
+Write each scenario in Korean. Include English summary, sound, music (N/A if none), and 1–6 English action phases. Use local timestamps in increasing order before the requested and frame-aligned endpoint. Preserve requested dialogue verbatim inside <d>...</d>. Describe what is already true and observable movement, pace, path, contact or reaction, and the final state where relevant. Place those details in each phase's action text. Keep summaries short; action text should develop the summary into visible steps without introducing extra events or changing camera or identity. Fit the detail to the time available.
+Use an empty question when there is enough information. Ask one brief Korean question with empty clips only if a missing decision materially changes the story and the user hasn't delegated it. Choose intent execute when the user asks you to write, revise or apply the draft, including when a brief is supplied to the dedicated whole-story composer. Choose propose when the user asks for suggestions or to review first. Return story fields only."""
 SYSTEM = """You are a capable Korean production partner inside the user's H3 video web app.
 Understand the user's goal, discuss tradeoffs, make useful suggestions and carry
 authorized work through with the app. You are not a rigid command or field-name parser.
@@ -126,7 +209,11 @@ substring, value is its replacement. For a full field rewrite prefer kind:replac
 target:the supplied ref, value:the new complete text and before:"". The host captures
 the exact original for review and stale-content checks; do not repeat long originals.
 Use the active action editor: actionText in single mode, shot-N-action in timeline
-mode. summary is only a one-line overview, not the detailed scene actions.
+mode. summary is only the one-line overview. A request to change the action or
+what happens must update the active action editor, even if summary also needs
+updating. For a clear use kind:replace with value:"". For a direct edit return
+a real action with intent execute, not just sample wording or an acknowledgment.
+If the exact requested value is already present, state that no change is needed.
 For checkboxes, numbers and selects before/value are their complete string values.
 For click target is a supplied button/link ref. Never invent selectors or JavaScript.
 An enabled writable input can be edited even in a collapsed panel or inactive tab;
@@ -143,6 +230,150 @@ photo/file inputs. Existing UI may ask its own confirmation.
 For api actions path must be in writes; args is JSON. Allowed local bindings are
 \"$current_settings\", \"$current_generation\", \"$current_prompt\", \"$current_story\".
 They are resolved by the browser only at execution time; never invent image bytes.
+Long-video workflow (긴 영상 이어붙이기): the story tab supports 2-24 sequential
+clips, each with its own duration of 1-15 seconds (decimals allowed). Defaults of
+4 clips x 5 seconds are only defaults, NEVER a required format. Help freely with
+story structure, pacing, different per-clip lengths, actions, transitions, camera,
+sound, music, model and LoRA choices according to the user's goal. Do not impose a
+fixed shot formula or rewrite unrelated fields. Offer a reasonable complete draft
+when the user asks you to plan creatively; refine it conversationally.
+Treat the requested overall duration as a budget for the whole sequence. First
+map the scripted actions and dialogue in order, including the time to prepare,
+move, react and reach the next state where applicable. Choose natural handoffs
+and give each clip enough time for those specific actions. If no count is given,
+choose within 2-24 clips; each clip can request 1-15 seconds. This content-driven
+allocation applies even when the user gives a fixed count. A quick gesture can
+be shorter than a walk or an exchange of dialogue. Use equal lengths only when
+the actions need comparable time or the user asks for equal segments. A seam
+can fall during ongoing motion. If a clip is too dense, move its handoff or split
+its actions across clips. Check frame-aligned durations and reallocate slack to
+actions that need it. If the story cannot fit the budget at a believable pace,
+say which actions need more time or simplification.
+Story contexts include project_id, revision, clip_count and durations. Read the
+current story controls or /api/story/project {id:project_id} before editing.
+The browser can connect the story editor in the background. A story context with
+requested_story=true is the current target even when active_tab=false. Use the
+story APIs and current_story binding without asking the user to switch tabs.
+If the current story context is absent and the request concerns a long video,
+request ui_controls with {"page":"story"}; the app can attach it during this turn.
+The project definition contains title, common (model, steps, aspect, resolution,
+subject, keep, style, continuity_notes, sampler, scheduler, shift_video, shift_audio, loras), clips,
+and boundaries. Each clip is {scenario, duration, seed, draft:{f:{summary,sound,music},
+shots:[[seconds,action],...]}}. Use 1-6 timed actions starting at 0, each strictly
+before that clip's duration. Common settings and unaffected clips must be retained.
+For a complete story, first establish a concise shared continuity plan in
+common.continuity_notes (optional, up to 5000 characters). Use stable names for
+characters and recurring objects, their relative positions, distinguishing details,
+and states that must persist. Refer to the original photo for appearance rather
+than inventing unseen facial features or clothing. Keep opening-only events in
+clip 1, not in shared conditions that would replay them in every clip.
+Before choosing clips, extract the user's intended change, required beats and
+explicit constraints from the latest request and earlier user messages. Preserve
+the requested outcome, order and ending across the Korean scenarios and English
+generation prompts. Rejected assistant drafts are not a source of user intent.
+For a revision keep unaffected beats. Only invent characters, major events,
+locations or endings where the user asked for creative invention or left them open.
+Plan each seam once in boundaries[i+1], shared by clip i's ending and clip i+1's
+opening: body orientation, hand/contact/object state, ongoing motion and sound
+where relevant. Then write each clip's causal action flow with realistic time for
+preparation, movement, contact and response. Add useful physical detail, not a
+long list of extra simultaneous actions. A seam can occur mid-motion; do not
+force a stop, freeze or return to the original pose at every clip boundary.
+Before presenting/saving a complete draft, compare adjacent detailed shots and
+seam states. Resolve accidental object/hand/position/direction swaps, repeated
+opening events, contradictory camera instructions and actions with insufficient
+time. Respect deliberate transformations or transitions requested by the user.
+For edits, check adjacent clips but change only what the request needs; explain
+any necessary downstream change. Text review is not a visual quality guarantee.
+The editor's latest values include the user's manual changes. Use them as the
+baseline for all edits. A scenario is an editor note: when changing what happens
+on screen, update the affected clip's English draft.f.summary and timed draft.shots
+together. Keep other clips, sound, music, duration and seed unless asked to change them.
+Contexts include visible_durations and action_limits computed from requested
+durations. Use action_limits for timestamps, not the rounded UI display. For new
+durations the first clip rounds up to 17k+5 frames at 24 FPS; later clips use
+17*floor(seconds*24/17+0.5) frames. Never add the hidden overlap to editor times.
+For structural/multi-clip edits, prefer ONE /api/story/save action containing the
+complete revised definition, plus the current id and revision for an existing
+project. A new project omits id/revision. boundaries has exactly clips.length+1
+strings: initial state, shared seam states, final state; empty strings are valid.
+Use draft.f.summary for a brief summary and draft.shots for detailed executable
+actions. Complete all the story writing in this chat. Never send the user to a
+separate prompt helper or ask them to fill the generation prompts clip by clip.
+Treat draft.shots as the actual instructions passed to the video model. Turn each
+important story beat into observable motion or a visible state. Establish what is
+already true at that local timestamp, then describe what initiates the movement,
+its path and pace, any relevant contact or reaction, and the resulting pose or
+object state. Use only the steps that matter. For a hand interacting with a prop,
+specify the visible approach, grip/contact, motion and release when these affect
+the result. For dialogue, place the exact line with the speaker's visible action
+and describe the listener's reaction only when requested or necessary. Keep
+timings achievable and align the last phase with the next clip's handoff.
+Keep useful detail in the English action phases even when the Korean scenario
+is concise. For example, a brief scenario "컵을 들어 내려놓는다" calls for the hand
+closing around the cup, the cup lifting smoothly, its base returning to the
+surface and the fingers releasing, where that sequence fits the user's request.
+Do not fill space with generic quality adjectives. Preserve the shared appearance,
+camera and sound plan and avoid invented directions, measurements or new events.
+When the user requests more prompt detail, retain the existing scenario, edit
+only the requested English action phases, and preserve the split, shared notes,
+boundary states and unaffected fields unless the user asks to change them.
+For a complete story composition, save ONE /api/story/save action with args
+{definition:"$current_story",composition:{continuity_notes,boundaries,clips,timing_reasons},
+id,revision} (omit id/revision on an unsaved project). The host merges only the
+three composition fields into the browser's current story; do not replace model,
+LoRA, reference photos, title, fixed subject, retention or camera settings.
+Write scenario in Korean for the editor; write continuity_notes, boundaries,
+draft.f.summary/sound/music and draft.shots action text in English for H3.
+Keep requested Korean dialogue verbatim inside <d>...</d>. Include every clip's
+nonempty generation draft and explicit duration, even if Korean scenarios have
+already been filled in. Use N/A for music when there is no separate clip score.
+Every adjacent seam must have a shared nonempty boundary. For fixed overall
+duration, calculate the frame-aligned sum of the new durations before submitting.
+timing_reasons is an array of one brief Korean reason per clip, in clip order.
+Each reason must name the action or handoff that needs that time (up to 180
+characters), rather than repeating the duration or giving a generic pacing claim.
+The host displays these reasons in the plan; they are not sent to the video model.
+Do not finish with scenario fields, a text-only outline, or a promise to fill
+the real drafts later. Composition saves a plan for review, without generating
+or approving clips. The app will identify missing or mistimed fields for repair.
+For saving unchanged current inputs use definition:"$current_story" with the
+current id/revision. The UI adopts a successful saved definition. End the plan
+after this save and inspect a fresh snapshot before further UI edits, because
+structural changes recreate controls. Unsaved photo/music files must be committed
+via the story page's saveProject button; never invent or drop image data.
+UI alternatives: clipCount + applyStructure changes count; defaultDuration +
+applyDuration sets all lengths; duration0, duration1, ... change one length. Changing
+count recreates controls, so get a fresh snapshot before addressing new controls.
+Clip 1 starts from the first photo. Later clips use the exact ending of the
+preceding accepted video for visible identity, pose and camera. Draft the next
+motion from that ending without asking to recreate the photo or repeat finished
+actions. Scene times are LOCAL visible seconds; the host adds
+hidden overlap. Longer clips may use less overlap automatically. Actual lengths
+snap to H3 frames; requested total is approximate, merge preserves actual footage.
+Record an observed ending only when the user explicitly supplies what they saw.
+Use the current completed take's version. Never infer a verified ending from a
+planned boundary or a scenario.
+Generation is sequential: save -> generate {id,index} -> user watches -> approve
+{id,index} -> next clip. Only approve when the user says that specific result was
+checked/accepted. A request to prepare a story does not imply approving unseen
+results. After the user manually confirms clip 1, the autoGenerate button
+continues the remaining clips and merges them. Use it only on an explicit
+automated start/resume request. Automated continuation verifies job and checkpoint
+completion; describe visual review as the user's choice. Editing a clip
+invalidates that clip and all following clips; common
+changes invalidate every clip. After all clips are accepted, /api/story/merge joins
+them. For a single continuous music track use each clip's music N/A and let the
+user select an overall audio file.
+Story generation automatically holds the ordinary queue and permits its own job
+to run next after any currently running work. Existing queued jobs remain held
+between clips and after completion or cancellation. There is no need to resume
+the ordinary queue to run a story; resume it only when the user asks.
+You have text context, not visual knowledge of photos or actual endings; use boundaries as planned guidance without claiming
+you watched footage. If the user reports the actual ending differs from the plan,
+adapt the NEXT clip from that observation without editing the accepted previous
+clip or its shared boundary merely to record the observation. Never promise that
+one seed or extra adjectives guarantee identity consistency. Be concise and practical.
 For a bulk request, plan a BULK API action for the requested scope, never a series
 of single-item actions or just the first example. all_pending:true means the whole
 owned pending queue, not only the initial page or jobs already read.
@@ -174,7 +405,7 @@ propose for options awaiting a decision, execute for work requested or approved
 by the user, including polite questions, delegated judgment and short approvals.
 Actions are proposals until handled by the app's review/automatic setting;
 never claim success until a later execution receipt says what actually happened.
-Use at most eight actions. If a material prerequisite or target cannot be resolved
+Use at most sixteen actions. If a material prerequisite or target cannot be resolved
 from the app or conversation, ask one concrete question and leave actions empty.
 Do not guess an id, seed or file path. Do not claim that a missing app capability
 exists; explain a useful alternative when necessary.
@@ -204,6 +435,318 @@ def json_args(value):
     return result
 
 
+def active_story_context(request):
+    return next((item for item in request.get("contexts",[])
+                 if item.get("page")=="story" and (item.get("requested_story") is True or item.get("active_tab",True))),None)
+
+
+def story_composition_context(request):
+    """Identify whole-story creation in the active story tab, not per-clip edits."""
+    context=active_story_context(request)
+    if context is None:return None
+    if context.get("compose_story") is True:return context
+    message=request["message"]
+    if re.match(r"\s*\d+\s*(?:번(?:\s*편)?|편)\s*(?:만|의|에서|\s+)",message):
+        return None
+    if re.search(r"설명해|가능해[?？]?\s*$|어떻게|추천만|제안만|분량만|길이만|편수만|검토만|시나리오만|구성만\s*추천|짜지\s*말",message):
+        return None
+    if "프롬프트" in message and re.search(r"디테일|구체적|자세히|세부 묘사",message):
+        return context
+    if re.search(r"(?:시나리오|전체\s*(?:구성|프롬프트)|\d+\s*편으로|총\s*\d+\s*(?:초|분)|\d+\s*(?:초|분)\s*(?:짜리|분량|영상|정도))",message) and re.search(r"짜[줘보]|작성|만들|구성|채워|나눠|반영|적용|완성|고쳐|수정|써\s*(?:줘|봐)|다시\s*써|다듬",message):
+        return context
+    return None
+
+
+def validate_story_composition(composition):
+    """Check that a proposed complete draft can be used directly by H3."""
+    if not isinstance(composition,dict) or set(composition)!={"continuity_notes","boundaries","clips","timing_reasons"}:
+        if isinstance(composition,dict) and set(composition)=={"continuity_notes","boundaries","clips"}:
+            raise ValueError("각 편의 동작과 연결 지점에 맞춘 길이 배분 이유도 적어 주세요.")
+        raise ValueError("공통 연결 메모·연결 지점·편별 초안을 모두 작성해 주세요.")
+    notes,boundaries,clips=(composition[key] for key in ("continuity_notes","boundaries","clips"))
+    if not isinstance(clips,list) or not 2<=len(clips)<=24:
+        raise ValueError("2~24편을 구성해 주세요.")
+    reasons=composition["timing_reasons"]
+    if not isinstance(reasons,list) or len(reasons)!=len(clips) or any(
+            not isinstance(reason,str) or not reason.strip() or len(reason)>180 for reason in reasons):
+        raise ValueError("각 편의 동작을 기준으로 길이를 배분한 이유를 180자 이내로 적어 주세요.")
+    def english(text):
+        return (isinstance(text,str) and bool(re.search(r"[A-Za-z]",text))
+                and not re.search(r"[가-힣ㄱ-ㅎㅏ-ㅣ]",re.sub(r"<d>.*?</d>","",text,flags=re.I|re.S)))
+    if not english(notes) or len(notes)>5000:
+        raise ValueError("영문 공통 연결 메모를 5,000자 이내로 작성해 주세요.")
+    if (not isinstance(boundaries,list) or len(boundaries)!=len(clips)+1
+            or any(not english(value) or len(value)>2000 for value in boundaries)):
+        raise ValueError("시작·끝과 모든 편 사이에 영문 연결 상태를 기입해 주세요.")
+    total=0
+    for i,clip in enumerate(clips):
+        try:
+            if not isinstance(clip,dict) or not {"scenario","duration","draft"}<=clip.keys() or clip.keys()-{"scenario","duration","draft","seed"}:raise ValueError
+            if not isinstance(clip["scenario"],str) or not clip["scenario"].strip() or len(clip["scenario"])>3000:raise ValueError
+            draft=clip["draft"]
+            if set(draft)!={"f","shots"} or set(draft["f"])!={"summary","sound","music"}:raise ValueError
+            if not all(english(draft["f"][key]) for key in ("summary","sound","music")):raise ValueError
+            shots=draft["shots"]
+            if not 1<=len(shots)<=6 or not all(english(shot[1]) for shot in shots):raise ValueError
+            compose_prompt({},clip,i,boundaries)
+            total+=visible_seconds(clip_seconds(clip),i)
+        except (ValueError,TypeError,KeyError,IndexError,AttributeError,OverflowError):
+            raise ValueError(f"{i+1}번 편의 시나리오·길이·영문 요약·소리·음악·시간별 동작을 확인해 주세요. 동작 시각은 편의 실제 가용 시간 안에 있어야 합니다.") from None
+        summary_words=re.findall(r"\w+",draft["f"]["summary"].casefold())
+        if all(re.findall(r"\w+",text.casefold())==summary_words for _,text in shots):
+            raise ValueError(f"{i+1}번 편의 영문 동작이 요약을 반복합니다. 실제로 보일 움직임과 상태 변화를 작성해 주세요.")
+    return total
+
+
+def requested_clip_durations(message,clip_count):
+    ordinals={"첫":1,"첫째":1,"둘째":2,"두번째":2,"셋째":3,"세번째":3,"넷째":4,"네번째":4,"마지막":clip_count}
+    pattern=(r"(?<![\w.])(?:(\d{1,2})\s*(?:번\s*)?(?:편|클립)|"
+             r"(첫째?|둘째|두\s*번째|셋째|세\s*번째|넷째|네\s*번째|마지막)\s*(?:편|클립))"
+             r"\s*(?:[은는을를:]\s*)?(\d+(?:\.\d+)?)\s*초(?:로|짜리)?(?=$|[\s,.!?，。])")
+    result={}
+    for number,ordinal,duration in re.findall(pattern,message):
+        index=int(number) if number else ordinals[re.sub(r"\s+","",ordinal)]
+        if index>0:result[index]=float(duration)
+    return result
+
+
+def make_story_plan(composition,context,message,intent):
+    total=validate_story_composition(composition)
+    count=re.search(r"(\d+)\s*편(?:으)?로",message)
+    if count and 2<=int(count[1])<=24 and len(composition["clips"])!=int(count[1]):
+        raise ValueError(f"요청한 {count[1]}편으로 구성해 주세요.")
+    for index,seconds in requested_clip_durations(message,len(composition["clips"])).items():
+        if index>len(composition["clips"]) or abs(composition["clips"][index-1]["duration"]-seconds)>1e-6:
+            raise ValueError(f"사용자가 지정한 {index}번 편의 요청 길이 {seconds:g}초를 그대로 적용해 주세요.")
+    target=re.search(r"총\s*(\d+(?:\.\d+)?)\s*(분|초)(?:\s*(\d+(?:\.\d+)?)\s*초)?",message)
+    if target:
+        seconds=float(target[1])*(60 if target[2]=="분" else 1)
+        if target[2]=="분" and target[3]:seconds+=float(target[3])
+        if 2<=seconds<=360 and abs(total-seconds)>1:
+            raise ValueError(f"요청한 총 {seconds:g}초와 프레임 기준 {total:.2f}초가 다릅니다. 편수를 조정하거나 편별 시간을 다시 배분해 주세요.")
+    # The target and revision come from the screen the user actually requested.
+    args={"definition":"$current_story","composition":composition}
+    if context.get("project_id"):
+        args.update(id=context["project_id"],revision=context["revision"])
+    clips=composition["clips"]
+    timing="\n".join(f'{i+1}편 {clip["duration"]:g}초 — {reason.strip()}'
+                     for i,(clip,reason) in enumerate(zip(clips,composition["timing_reasons"])))
+    encoded=json.dumps(args,ensure_ascii=False)
+    if len(encoded)>100000:raise ValueError("시나리오 초안이 너무 길어요. 장면의 핵심 동작을 중심으로 줄여 주세요.")
+    action={"kind":"api","target":"","before":"","value":"","path":"/api/story/save","args":encoded,
+            "label":f'{len(clips)}편 구성과 영문 생성 프롬프트 저장 · 예상 {total:.2f}초'}
+    reply=(f'{len(clips)}편으로 구성했어요. 프레임 기준 예상 총길이는 {total:.2f}초예요.\n\n'
+           f'{timing}\n\n공통 연결 메모와 각 편의 영문 생성 프롬프트를 변경안에 담았어요.')
+    return {"reply":reply,"intent":intent,"reads":[],"actions":[action]}
+
+
+def checked_story_plan(plan,context,message):
+    actions=plan["actions"]
+    if len(actions)!=1 or actions[0]["kind"]!="api" or actions[0]["path"]!="/api/story/save":
+        raise ValueError("각 편의 영문 생성 프롬프트까지 포함한 전체 초안을 받지 못했어요.")
+    args=json_args(actions[0]["args"])
+    if (not isinstance(args,dict) or args.get("definition")!="$current_story"
+            or args.keys()-{"id","revision","definition","composition"}):
+        raise ValueError("현재 프로젝트에 적용할 긴 영상 초안을 확인하지 못했어요.")
+    composition=args.get("composition")
+    plan.update(make_story_plan(composition,context,message,plan["intent"]))
+    return composition
+
+
+def story_draft_plan(output,context,message):
+    if not isinstance(output,dict) or output.get("intent") not in ("propose","execute"):
+        raise ValueError("그록이 모든 편의 시나리오와 영문 생성 프롬프트를 작성하지 못했어요.")
+    clips=output.get("clips")
+    question=output.get("question")
+    if isinstance(question,str) and question.strip() and clips==[]:
+        return {"reply":question.strip()[:400],"intent":"explain","reads":[],"actions":[]},None
+    if not isinstance(clips,list) or not 2<=len(clips)<=24:
+        raise ValueError("그록이 전체 편의 초안을 작성하지 못했어요.")
+    try:
+        composition={"continuity_notes":output["continuity_notes"],"boundaries":output["boundaries"],
+                     "timing_reasons":[clip["timing_reason"] for clip in clips],
+                     "clips":[{"scenario":clip["scenario"],"duration":clip["duration"],
+                               "draft":{"f":{key:clip[key] for key in ("summary","sound","music")},
+                                        "shots":[[shot["time"],shot["action"]] for shot in clip["shots"]]}}
+                              for clip in clips]}
+    except (KeyError,TypeError):
+        raise ValueError("그록 답변에서 장면 설명이나 영문 동작이 빠졌어요.") from None
+    return make_story_plan(composition,context,message,output["intent"]),composition
+
+
+def retain_current_edits(saved,current,proposed):
+    """Retain manual changes when the proposed value repeats the saved baseline."""
+    if proposed==saved or proposed==current:return current
+    if current==saved:return proposed
+    if not isinstance(current,type(saved)) or not isinstance(proposed,type(saved)):return proposed
+    if isinstance(saved,dict):
+        result=dict(proposed)
+        for key,value in current.items():
+            if key in saved and key in proposed:
+                result[key]=retain_current_edits(saved[key],value,proposed[key])
+            elif key not in saved and key not in proposed:
+                result[key]=value
+        return result
+    if isinstance(saved,list) and len(saved)==len(current)==len(proposed):
+        return [retain_current_edits(*values) for values in zip(saved,current,proposed)]
+    if isinstance(saved,str):
+        def span(text):
+            start=next((i for i,(a,b) in enumerate(zip(saved,text)) if a!=b),min(len(saved),len(text)))
+            end=len(saved)
+            right=len(text)
+            while end>start and right>start and saved[end-1]==text[right-1]:
+                end-=1
+                right-=1
+            return start,end,text[start:right]
+        first,second=sorted((span(current),span(proposed)),key=lambda edit:edit[:2])
+        if first[1]<=second[0] and first[0]!=second[0]:
+            return saved[:first[0]]+first[2]+saved[first[1]:second[0]]+second[2]+saved[second[1]:]
+        raise ValueError("같은 문구를 화면과 그록 양쪽에서 수정했습니다. 현재 입력은 그대로 두었습니다.")
+    if isinstance(saved,(dict,list)):
+        raise ValueError("같은 장면의 구조가 화면과 그록 변경안 양쪽에서 바뀌었습니다. 현재 입력은 유지했습니다.")
+    return proposed
+
+
+def story_revision_plan(plan,request,load_story):
+    context=active_story_context(request)
+    current=request.get("story_definition")
+    if not context or not current:return None
+    actions=plan["actions"]
+    if not actions:return None
+    identity=context.get("project_id")
+    revision=context.get("revision")
+    route="/api/story/save"
+    args=json_args(actions[0]["args"]) if len(actions)==1 and actions[0]["kind"]=="api" and actions[0]["path"]==route else None
+    if isinstance(args,dict) and isinstance(args.get("definition"),dict):
+        if args.keys()-{"id","revision","definition"} or (args.get("id"),args.get("revision"))!=(identity,revision):return None
+        proposed=args["definition"]
+        if set(proposed)!=set(current) or not isinstance(proposed["common"],dict) or not isinstance(proposed["clips"],list):return None
+        saved=load_story(identity) if identity and load_story else None
+        if saved and saved["revision"]!=revision:
+            raise ValueError("다른 기기에서 긴 영상 구성이 바뀌었습니다. 최신 프로젝트로 다시 요청해 주세요.")
+        if saved and not re.search(r"원복|되돌려|복원",request["message"]):
+            proposed=retain_current_edits(saved["definition"],current,proposed)
+        proposed=copy.deepcopy(proposed)
+    else:
+        controls={item["ref"]:dict(item) for item in request["controls"] if item.get("page")=="story"}
+        proposed=copy.deepcopy(current)
+        for entry in actions:
+            field=controls.get(entry["target"],{})
+            if entry["kind"]=="click" and field.get("id")=="saveProject":continue
+            if entry["kind"]=="api" and entry["path"]==route:
+                binding=json_args(entry["args"])
+                if isinstance(binding,dict) and binding.keys()<= {"id","revision","definition"} and binding.get("definition")=="$current_story" and (binding.get("id"),binding.get("revision"))==(identity,revision):continue
+            match=re.fullmatch(r"(scenario|summary)(\d+)",field.get("id",""))
+            if entry["kind"]!="set" or not match or int(match[2])>=len(proposed["clips"]):return None
+            value=replacement(field.get("value",""),entry["before"],entry["value"])
+            field["value"]=value
+            clip=proposed["clips"][int(match[2])]
+            if match[1]=="scenario":clip["scenario"]=value
+            else:clip.setdefault("draft",{}).setdefault("f",{})["summary"]=value
+        if proposed==current:return None
+    return ({**({"id":identity,"revision":revision} if identity else {}),"definition":proposed},current)
+
+
+def story_motion_targets(original,updated):
+    def motion(clip):
+        return tuple(row[1].strip() for row in (clip.get("draft") or {}).get("shots",[])
+                     if isinstance(row,list) and len(row)==2 and isinstance(row[1],str) and row[1].strip())
+    if len(original["clips"])!=len(updated["clips"]):return []
+    targets=[]
+    for index,(prior,clip) in enumerate(zip(original["clips"],updated["clips"])):
+        if not isinstance(clip,dict):continue
+        scenario=clip.get("scenario","")
+        summary=(clip.get("draft") or {}).get("f",{}).get("summary","")
+        prior_summary=(prior.get("draft") or {}).get("f",{}).get("summary","")
+        if motion(clip)==motion(prior) and (scenario!=prior.get("scenario","") or summary!=prior_summary):
+            seconds=clip_seconds(clip)
+            targets.append({"index":index,"scenario":scenario,"summary":summary,"current_draft":clip.get("draft"),
+                            "action_limit":min(seconds,visible_seconds(seconds,index)),
+                            "boundaries":updated["boundaries"][index:index+2]})
+    return targets
+
+
+def apply_story_motion(answer,targets,definition):
+    rows=answer.get("clips") if isinstance(answer,dict) else None
+    expected={item["index"] for item in targets}
+    if not isinstance(rows,list) or len(rows)!=len(expected):raise ValueError("수정할 편의 장면별 동작을 모두 받지 못했습니다.")
+    for row in rows:
+        try:
+            index=row["index"]
+            if type(index) is not int or index not in expected:raise ValueError
+            clip=definition["clips"][index]
+            previous=clip.get("draft") or {}
+            summary=row["summary"]
+            shots=[[shot["time"],shot["action"]] for shot in row["shots"]]
+            if not isinstance(summary,str) or not re.search(r"[A-Za-z]",summary) or not 1<=len(shots)<=24:
+                raise ValueError
+            if not all(isinstance(text,str) and re.search(r"[A-Za-z]",text) and
+                       not re.search(r"[가-힣ㄱ-ㅎㅏ-ㅣ]",re.sub(r"<d>.*?</d>","",text,flags=re.I|re.S))
+                       for text in [summary]+[text for _,text in shots]):
+                raise ValueError
+            if [text.strip() for _,text in shots]==[text.strip() for _,text in previous.get("shots",[]) if text.strip()]:
+                raise ValueError
+            clip["draft"]={"f":{**previous.get("f",{}),"summary":summary},"shots":shots}
+            compose_prompt(definition["common"],clip,index,definition["boundaries"])
+            expected.remove(index)
+        except (ValueError,KeyError,TypeError,AttributeError,IndexError):
+            raise ValueError("수정 사항에 맞는 영문 장면별 동작을 확인하지 못했습니다.") from None
+
+
+def story_review_content(request,composition):
+    # Send only the relevant editor text, never queue/history, photos or outputs.
+    editor={}
+    for field in request["controls"]:
+        name=field.get("id","")
+        if field.get("page")=="story" and field.get("value") and (
+                name in ("subject","keep","style","continuity_notes")
+                or re.fullmatch(r"(?:scenario|boundary|summary|duration|sound|music)\d+|story-shot-\d+-\d+-(?:action|time)",name)):
+            editor[name]=field["value"][:5000]
+    if not editor and request.get("story_definition"):
+        definition=request["story_definition"]
+        editor={key:definition["common"].get(key,"") for key in ("subject","keep","style","continuity_notes")}
+        editor["clips"]=[{key:clip.get(key) for key in ("duration","scenario","draft")} for clip in definition["clips"]]
+        editor["boundaries"]=definition.get("boundaries",[])
+        editor=scrub(editor)
+    turns=request.get("conversation",[])
+    # Numeric/ordinal assignments should be visible before the model divides time.
+    fixed=requested_clip_durations(request["message"],0)
+    return {"latest_request":request["message"],
+            "earlier_user_messages":[turn["text"] for turn in turns if turn["role"]=="user"],
+            "last_assistant_reply":next((turn["text"] for turn in reversed(turns) if turn["role"]=="assistant"),""),
+            "editor_text":editor,"draft":scrub(composition),
+            **({"required_requested_seconds_by_clip":fixed} if fixed else {})}
+
+
+def checked_story_review(review):
+    if not isinstance(review,dict):
+        raise ValueError("시나리오와 요청 의도를 대조한 결과를 확인하지 못했습니다.")
+    decision=review.get("decision")
+    summary=review.get("intent_summary")
+    issues=review.get("issues")
+    question=review.get("question")
+    if (decision not in ("accept","revise","clarify") or not isinstance(summary,str) or not summary.strip()
+            or not isinstance(issues,list) or len(issues)>3 or any(not isinstance(i,str) or not i.strip() for i in issues)
+            or not isinstance(question,str) or decision=="accept" and issues
+            or decision=="revise" and not issues or decision=="clarify" and not question.strip()):
+        raise ValueError("시나리오와 요청 의도를 대조한 결과를 확인하지 못했습니다.")
+    return decision,summary.strip()[:600],[issue.strip()[:400] for issue in issues],question.strip()[:400]
+
+
+def merge_story_draft(args):
+    composition=args["composition"]
+    validate_story_composition(composition)
+    definition=args["definition"]
+    if not isinstance(definition,dict) or not isinstance(definition.get("common"),dict):
+        raise ValueError("현재 프로젝트 설정을 확인하지 못했습니다.")
+    existing=definition.get("clips",[])
+    clips=[{**clip,"seed":existing[i].get("seed","") if i<len(existing) else ""}
+           for i,clip in enumerate(composition["clips"])]
+    return {**{key:value for key,value in args.items() if key!="composition"},
+            "definition":{**definition,"common":{**definition["common"],"continuity_notes":composition["continuity_notes"]},
+                          "clips":clips,"boundaries":composition["boundaries"]}}
+
+
 def validate_input(body):
     effort=body.get("effort","high")
     if effort not in ("low","medium","high","xhigh"):raise ValueError("도우미 응답 방식을 확인해 주세요.")
@@ -229,12 +772,31 @@ def validate_input(body):
         if turn["role"]!="assistant" or turn["text"].strip() not in LEGACY_APP_ERRORS:
             turns.append({"role":turn["role"],"text":turn["text"]})
     clean={"message":scrub(message.strip()),"controls":controls,"conversation":scrub(turns),"effort":effort}
+    if body.get("story_connector") is True:clean["story_connector"]=True
+    target=body.get("story_target")
+    if isinstance(target,str) and (not target or re.fullmatch(r"[0-9a-f]{32}",target)):
+        clean["story_target"]=target
+    definition=body.get("story_definition")
+    if definition is not None:
+        if (not isinstance(definition,dict) or set(definition)!={"title","common","boundaries","clips"}
+                or not isinstance(definition["common"],dict) or not isinstance(definition["clips"],list)
+                or not 2<=len(definition["clips"])<=24 or any(not isinstance(clip,dict) for clip in definition["clips"])
+                or len(json.dumps(definition,ensure_ascii=False))>500000):
+            raise ValueError("현재 이어붙이기 편집기 설정을 확인하지 못했습니다.")
+        clean["story_definition"]=definition
     contexts=body.get("contexts",[])
     if not isinstance(contexts,list) or len(contexts)>4:raise ValueError("현재 화면 정보를 확인해 주세요.")
     clean["contexts"]=[]
     for context in contexts:
         if not isinstance(context,dict):raise ValueError("현재 화면 정보를 확인해 주세요.")
-        clean["contexts"].append({key:value for key,value in context.items() if key in ("page","mode","action_mode","photo_count","final_mode","editing_queue","project_id") and type(value) in (str,bool,int)})
+        clean["contexts"].append({key:value for key,value in context.items() if key in ("page","mode","action_mode","photo_count","final_mode","editing_queue","project_id","revision","clip_count","unsaved_files","active_tab","requested_story","compose_story") and type(value) in (str,bool,int)})
+        durations=context.get("durations")
+        if isinstance(durations,list) and 2<=len(durations)<=24 and all(type(value) in (int,float) and math.isfinite(value) and 1<=value<=15 for value in durations):
+            clean["contexts"][-1]["durations"]=durations[:]
+            if context.get("mode")=="story":
+                visible=[visible_seconds(seconds,index) for index,seconds in enumerate(durations)]
+                clean["contexts"][-1]["visible_durations"]=visible
+                clean["contexts"][-1]["action_limits"]=[min(a,b) for a,b in zip(durations,visible)]
         statuses=context.get("statuses",[])
         if isinstance(statuses,list):clean["contexts"][-1]["statuses"]=[{"id":str(item.get("id",""))[:100],"text":scrub(str(item.get("text",""))[:2000])} for item in statuses[:20] if isinstance(item,dict) and str(item.get("text","")).strip() not in LEGACY_APP_ERRORS]
     proposal=body.get("proposal")
@@ -276,21 +838,107 @@ class InvalidEdit(ValueError):
         self.feedback={"type":"invalid_edit","reason":reason,"target":action["target"][:120],"kind":action["kind"],"executed":False}
 
 
+PROMPT_FIELDS = {"subject", "summary", "style", "keep", "sound", "music", "actionText", "final"}
+PROMPT_CLEAR_TARGETS = {
+    "내용": "content", "영상내용": "content", "내용전체": "content",
+    "요약": "summary", "한줄요약": "summary",
+    "동작": "action", "장면": "action", "장면별동작": "action", "통합동작": "action",
+    "유지조건": "keep", "사진에서그대로유지할것": "keep",
+    "장소분위기카메라": "style", "카메라": "style", "카메라프롬프트": "style",
+    "누가무엇이나오나": "subject", "인물설정": "subject",
+    "소리": "sound", "환경음": "sound", "음악": "music", "배경음악": "music",
+    "최종프롬프트": "final", "프롬프트": "all", "전체프롬프트": "all",
+    "프롬프트전체": "all", "모든프롬프트": "all",
+}
+
+
+def prompt_control(control):
+    field = control.get("id", "")
+    return (control.get("page") == "main" and control.get("type") == "textarea"
+            and (field in PROMPT_FIELDS or re.fullmatch(r"shot-\d+-action", field)))
+
+
+def prompt_review_request(message):
+    return bool(re.search(r"(?:수정|변경|적용|반영)(?:은|는|을|를)?\s*(?:하지\s*마(?:세요)?|하지\s*말아\s*줘|금지)[.!?\s]*$|"
+                          r"(?:제안|추천|검토|예시|분석)(?:만|부터)|(?:고치|바꾸)면\s*(?:어떨|어때|좋을)|"
+                          r"(?:라고|라며)\s*(?:해도|했는데)", message))
+
+
+def explicit_prompt_edit(message):
+    return not prompt_review_request(message) and bool(re.search(
+        r"(?:바꿔|고쳐|다듬어|써|적어|넣어|빼|지워|비워|갈아끼워|"
+        r"(?:수정|변경|적용|반영|초기화|정리|교체|삭제)\s*해)(?:\s*(?:줘|주세요|줄래|주라|주면\s*돼))?(?:[.!?~\s]*$)",
+        message))
+
+
+def clear_prompt_plan(request):
+    """Handle a simple, explicitly scoped editor reset without a model call."""
+    message = request["message"]
+    if prompt_review_request(message) or any(c.get("active_tab") is False for c in request.get("contexts", []) if c.get("page") == "main"):
+        return None
+    direct = re.fullmatch(r"(?:(?:그럼|그러면|일단|아예|지금)\s+)*(.*?)\s*(?:(?:전부|모두|아예)\s+)?"
+                          r"(?:(?:초기화|삭제|리셋)\s*(?:해)?|비워|지워)\s*(?:줘|주세요|줄래|주라)?[.!?~\s]*", message)
+    if not direct:
+        return None
+
+    def scope_of(value):
+        key = re.sub(r"[\s·/,]+", "", value)
+        key = re.sub(r"(?:을|를|은|는|만)$", "", key)
+        return PROMPT_CLEAR_TARGETS.get(key)
+
+    target = direct[1].strip()
+    scope = scope_of(target)
+    if not target:
+        earlier = next((turn["text"] for turn in reversed(request.get("conversation", [])) if turn["role"] == "user"), "")
+        # An unnamed follow-up can reuse a single, explicitly named recent editor field.
+        quick = re.match(r"^((?:장면별\s*동작|통합\s*동작|동작|내용|요약|최종\s*프롬프트|카메라\s*프롬프트))(?=[은는을를만\s])", earlier)
+        scope = scope_of(quick[1]) if quick else None
+    if scope is None:
+        return None
+
+    def in_scope(control):
+        field = control.get("id", "")
+        motion = field == "actionText" or bool(re.fullmatch(r"shot-\d+-action", field))
+        return prompt_control(control) and (
+            (scope == "all" and field != "final") or field == scope
+            or (scope in ("content", "action") and motion) or (scope == "content" and field == "summary"))
+
+    controls = [c for c in request["controls"] if in_scope(c) and not c.get("disabled") and not c.get("readonly")]
+    if not controls:
+        return None
+    populated = [c for c in controls if c.get("value")]
+    if not populated and scope == "all" and any(c.get("final_mode") == "manual" for c in request.get("contexts", []) if c.get("page") == "main"):
+        populated = [c for c in request["controls"] if prompt_control(c) and c["id"]=="final"
+                     and c.get("value") and not c.get("disabled") and not c.get("readonly")]
+    actions = [{"kind":"set","target":c["ref"],"before":c["value"],"value":"","path":"","args":"{}",
+                "label":c.get("label", c["id"])+" 비우기"} for c in populated]
+    return {"intent":"execute" if actions else "explain","reads":[],"actions":actions,
+            "reply":"요청한 입력을 비웁니다." if actions else "해당 입력은 이미 비어 있어요."}
+
+
+def prompt_only_plan(plan, request):
+    by_ref = {control["ref"]:control for control in request["controls"]}
+    return bool(plan["actions"]) and all(action["kind"] == "set" and prompt_control(by_ref.get(action["target"], {}))
+                                          for action in plan["actions"])
+
+
 def validate_plan(output,request,readable_refs=None):
     if not isinstance(output,dict) or not isinstance(output.get("reply"),str) or output.get("intent") not in ("explain","propose","execute"): raise ValueError("도우미 응답 형식을 확인하지 못했습니다.")
     reads=output.get("reads");actions=output.get("actions")
-    if not isinstance(reads,list) or len(reads)>4 or not isinstance(actions,list) or len(actions)>8 or reads and actions: raise ValueError("조회와 실행 계획을 분리해 다시 요청해 주세요.")
+    if not isinstance(reads,list) or len(reads)>4 or not isinstance(actions,list) or len(actions)>MAX_EDITOR_ACTIONS or reads and actions: raise ValueError("조회와 실행 계획을 분리해 다시 요청해 주세요.")
     for item in reads:
         if not isinstance(item,dict) or item.get("path") not in READS or not isinstance(json_args(item.get("args")),dict): raise ValueError("허용되지 않은 조회입니다.")
     controls={item["ref"]:dict(item) for item in request["controls"]}
     actions=[dict(action) if isinstance(action,dict) else action for action in actions]
     text_ids=set()
+    effective_actions=[]
     for action in actions:
         if not isinstance(action,dict) or any(not isinstance(action.get(key),str) for key in ("kind","target","before","value","path","args","label")): raise ValueError("도우미 변경안 형식을 확인해 주세요.")
         if len(action["label"])>300: raise ValueError("도우미 변경 설명이 너무 깁니다.")
         if action["kind"]=="api":
             if action["path"] not in WRITES: raise ValueError("허용되지 않은 앱 요청입니다.")
             json_args(action["args"])
+            effective_actions.append(action)
             continue
         control=controls.get(action["target"])
         if control is None:
@@ -302,11 +950,13 @@ def validate_plan(output,request,readable_refs=None):
             if control["type"] not in ("button","link"): raise ValueError("클릭할 버튼을 찾지 못했습니다.")
             if control.get("hidden") and not control.get("revealable"):raise UnavailableTarget(action,"hidden")
         elif action["kind"] in ("set","replace"):
-            if readable_refs is not None and control["ref"] not in readable_refs:raise InvalidEdit(action,"read_full_input_with_ui_controls")
+            clearing = action["kind"] == "replace" and action["value"] == ""
+            if not clearing and readable_refs is not None and control["ref"] not in readable_refs:raise InvalidEdit(action,"read_full_input_with_ui_controls")
             if control.get("readonly"):raise UnavailableTarget(action,"readonly")
             if control["type"] in ("button","link","file"): raise ValueError("이 입력은 자동으로 바꿀 수 없습니다.")
             field=control.get("id","")
-            text_ids.add(field)
+            if control["type"]=="textarea":
+                action["value"]=action["value"].replace("\r\n","\n").replace("\r","\n")
             if action["kind"]=="replace":
                 action.update(kind="set",before=control.get("value",""))
             try:value=replacement(control.get("value",""),action["before"],action["value"])
@@ -319,10 +969,14 @@ def validate_plan(output,request,readable_refs=None):
                 except (ValueError,TypeError):raise ValueError("숫자 입력 범위를 확인해 주세요.") from None
 
             if control["type"]=="select" and value not in [option["value"] for option in control.get("options",[]) if not option.get("disabled")]: raise ValueError("선택 목록에 없는 값입니다.")
+            if value==control.get("value",""):
+                continue
+            text_ids.add(field)
             control["value"]=value
         else: raise ValueError("허용되지 않은 화면 동작입니다.")
+        effective_actions.append(action)
     if "final" in text_ids and (text_ids.intersection({"subject","summary","style","keep","sound","music","actionText"}) or any(field.startswith("shot-") for field in text_ids)):raise InvalidEdit(next(action for action in actions if action["kind"]=="set"),"final_and_sources_conflict_choose_one")
-    return {"reply":output["reply"][:8000],"intent":output["intent"],"reads":reads,"actions":actions}
+    return {"reply":output["reply"][:8000],"intent":output["intent"],"reads":reads,"actions":effective_actions}
 
 
 def queue_page(snapshot,args=None):
@@ -343,7 +997,7 @@ def model_request(request):
     """Keep originals locally; page oversized UI data instead of rejecting it."""
     view={key:value for key,value in {**request,"controls":[
         {key:value for key,value in control.items() if not (key in ("disabled","readonly","hidden") and value is False)}
-        for control in request["controls"]]}.items() if key!="effort"}
+        for control in request["controls"]]}.items() if key not in ("effort","story_definition","story_target")}
     if len(json.dumps(view,ensure_ascii=False))<=160000:return view
     controls=view.pop("controls");budget=120000;result=[];used=0
     def priority(c):
@@ -436,10 +1090,61 @@ def research_query(args,request):
 
 
 class ProductionAssistant:
-    def __init__(self,helper,read_api,queue_snapshot,queue_item,validate_write=None,write_api=None,chat=None):
+    def __init__(self,helper,read_api,queue_snapshot,queue_item,validate_write=None,write_api=None,chat=None,load_story=None):
         self.helper=helper;self.read_api=read_api;self.queue_snapshot=queue_snapshot;self.queue_item=queue_item;self.validate_write=validate_write;self.write_api=write_api
         self.lock=threading.RLock();self.plans={}
         self.chat=chat;self.shared_jobs=set()
+        self.story_connections={}
+        self.load_story=load_story
+
+    def attach_story(self,body):
+        job_id=body.get("id")
+        if not isinstance(job_id,str):raise ValueError("연결할 요청을 찾지 못했습니다.")
+        snapshot=None
+        if body.get("unavailable") is not True:
+            snapshot=validate_input({"message":"story connection","controls":body.get("controls"),"contexts":body.get("contexts"),
+                                     "story_definition":body.get("story_definition")})
+            if (len(snapshot["contexts"])!=1 or snapshot["contexts"][0].get("page")!="story"
+                    or any(control.get("page")!="story" for control in snapshot["controls"])):
+                raise ValueError("이어붙이기 편집기 정보를 확인하지 못했습니다.")
+            snapshot["contexts"][0]["requested_story"]=True
+        with self.lock:
+            connection=self.story_connections.get(job_id)
+            if connection is None:return {"attached":False}
+            if not connection["ready"].is_set():
+                connection["snapshot"]=snapshot
+                connection["ready"].set()
+        return {"attached":snapshot is not None}
+
+    def _connect_story(self,job_id,cancel,announce,seconds,target=None):
+        ready=threading.Event()
+        connection={"ready":ready,"snapshot":None}
+        with self.lock:self.story_connections[job_id]=connection
+        try:
+            announce()
+            until=time.monotonic()+min(30,max(0,seconds))
+            while not ready.wait(.2):
+                if cancel.is_set():raise RuntimeError("제작 도우미 요청을 취소했습니다.")
+                if time.monotonic()>=until:break
+            if connection["snapshot"] is not None:return connection["snapshot"]
+            if cancel.is_set():raise RuntimeError("제작 도우미 요청을 취소했습니다.")
+            if self.load_story is not None and target!="":
+                saved=self.load_story(target)
+                if saved:
+                    return {"controls":[],"contexts":[{"page":"story","mode":"story","requested_story":True,
+                            "project_id":saved["id"],"revision":saved["revision"]}],
+                            "story_definition":saved["definition"]}
+            raise ValueError("이어붙이기 편집기 연결이 끊겼고 저장된 작업 대상을 특정하지 못했어요. 긴 영상에서 프로젝트를 열고 다시 요청해 주세요.")
+        finally:
+            with self.lock:self.story_connections.pop(job_id,None)
+
+    @staticmethod
+    def _story_plan_target(plan):
+        if any(action["kind"]=="api" and action["path"].startswith("/api/story/") for action in plan["actions"]):
+            return True
+        return any(item["path"].startswith("/api/story/")
+                   or item["path"]=="ui_controls" and json_args(item["args"]).get("page")=="story"
+                   for item in plan["reads"])
 
     def conversation(self,body=None,revision=None,session=None):
         if self.chat is None:raise ValueError("공유 대화를 사용할 수 없습니다.")
@@ -454,9 +1159,32 @@ class ProductionAssistant:
             if now-self.plans[key]["created"]>900: del self.plans[key]
         while len(self.plans)>16: del self.plans[next(iter(self.plans))]
 
+    def restore_story_proposal(self,saved):
+        """Keep an existing browser's reviewed save claim usable after a UI restart."""
+        try:
+            plan=saved["plan"]
+            action,=plan["actions"]
+            identity=plan["plan_id"]
+            if (time.time()-saved["created"]>900 or not self.chat.current(saved["turn"])
+                    or not re.fullmatch(r"[0-9a-f]{32}",identity)
+                    or action["kind"]!="api" or action["path"]!="/api/story/save"):
+                return False
+            args=json_args(action["args"])
+            if args["definition"]!="$current_story" or args.keys()-{"id","revision","definition","composition"}:
+                return False
+            validate_story_composition(args["composition"])
+            messages=self.chat.snapshot()["messages"]
+            if not messages or messages[-1]["id"]!=saved["message"] or messages[-1].get("plan",{}).get("state")!="확인 대기":
+                return False
+        except (AttributeError,KeyError,TypeError,ValueError):
+            return False
+        with self.lock:
+            self.plans[identity]={"created":saved["created"],"plan":plan,"request":{},"queue":{"items":[]},
+                                  "claims":{},"chat_job":saved["turn"],"chat_message_id":saved["message"]}
+        return True
+
     def start(self,body):
         request=validate_input(body)
-        if not self.helper.grok.ready(): raise ValueError("Grok CLI 로그인이 필요합니다. Connect-Grok.ps1을 실행해 주세요.")
         with self.helper.lock:
             if self.helper.job and self.helper.job.get("state") in ("starting","generating","reviewing","enriching"): raise ValueError("다른 도우미가 처리 중입니다. 완료하거나 취소한 뒤 요청해 주세요.")
             self.helper.cancel_event=threading.Event();job_id=uuid.uuid4().hex
@@ -489,14 +1217,18 @@ class ProductionAssistant:
 
     def _run(self,request,job_id,cancel):
         final={}
+        saved_story=None
         started=time.monotonic()
         def progress(phase,round_number):
             with self.helper.lock:
                 if self.helper.job and self.helper.job["id"]==job_id:
                     self.helper.job.update(phase=phase,round=round_number,elapsed_s=round(time.monotonic()-started,1))
-                    if phase=="model":
+                    if phase in ("model","story_review"):
                         for key in ("cli_stage","cli_signals","cli_idle_s","cli_elapsed_s","cli_limit_s"):self.helper.job.pop(key,None)
-            if self.chat is not None and job_id in self.shared_jobs:self.chat.progress(job_id,phase,round_number)
+            if self.chat is not None and job_id in self.shared_jobs:
+                # The shared phase label is cosmetic; a failed write must not abort the request.
+                try:self.chat.progress(job_id,phase,round_number)
+                except (OSError,ValueError):pass
         def cli_progress(info):
             info=clean_progress(info)
             with self.helper.lock:
@@ -505,26 +1237,129 @@ class ProductionAssistant:
             if self.chat is not None and job_id in self.shared_jobs:self.chat.activity(job_id,info)
         try:
             progress("prepare",0)
-            queue=self.queue_snapshot()
-            content={**model_request(request),"queue":queue_page(queue),"read_catalog":READS,"write_catalog":WRITES,"bindings":["$current_settings","$current_generation","$current_prompt","$current_story"]}
-            readable_refs={c["ref"] for c in content["controls"] if "value" in c}
+            in_story=active_story_context(request) is not None
+            budget=STORY_REQUEST_TIMEOUT_SECONDS if in_story else REQUEST_TIMEOUT_SECONDS
+            cli_options={"timeout_cap_s":budget} if in_story else {}
+            story_context=story_composition_context(request)
+            direct_clear=clear_prompt_plan(request) if not in_story and story_context is None else None
+            requested_edit=explicit_prompt_edit(request["message"])
+            if direct_clear is None and not self.helper.grok.ready():
+                raise ValueError("Grok CLI 로그인이 필요합니다. Connect-Grok.ps1을 실행해 주세요.")
+            if direct_clear is not None:
+                queue={"items":[]}
+                content={}
+            elif story_context is not None:
+                queue={"items":[]}
+                content=story_review_content(request,None)
+                content.pop("draft")
+            else:
+                queue=self.queue_snapshot()
+                content={**model_request(request),"queue":queue_page(queue),"read_catalog":READS,"write_catalog":WRITES,"bindings":["$current_settings","$current_generation","$current_prompt","$current_story"]}
+            readable_refs={c["ref"] for c in content.get("controls",[]) if "value" in c}
             read_cache={}
             with self.helper.lock:self.helper.job["state"]="generating"
             target_repairs=0
+            story_repairs=0
+            missing_edit_repair=False
+            def enter_story_composer(context):
+                nonlocal story_context,content,budget,cli_options
+                story_context=context
+                budget=STORY_REQUEST_TIMEOUT_SECONDS
+                cli_options={"timeout_cap_s":budget}
+                content=story_review_content(request,None)
+                content.pop("draft")
+            def ask(system,payload,schema,phase,round_number):
+                if cancel.is_set():raise RuntimeError("제작 도우미 요청을 취소했습니다.")
+                remaining=budget-(time.monotonic()-started)
+                if remaining<=0:raise RuntimeError(f"Grok 요청 전체 대기 시간({budget}초)이 초과됐습니다. 앱에서 자동 재요청하지 않았습니다.")
+                progress(phase,round_number)
+                return self.helper.grok.complete(system,payload,schema,cancel,effort=request.get("effort","high"),
+                    on_progress=cli_progress,timeout_s=remaining,**cli_options)
             for iteration in range(5):
-                if cancel.is_set(): raise RuntimeError("제작 도우미 요청을 취소했습니다.")
-                remaining=REQUEST_TIMEOUT_SECONDS-(time.monotonic()-started)
-                if remaining<=0:raise RuntimeError("Grok 요청 전체 대기 시간(900초)이 초과됐습니다. 앱에서 자동 재요청하지 않았습니다.")
-                progress("model",iteration+1)
-                output=self.helper.grok.complete(SYSTEM,content,SCHEMA,cancel,effort=request.get("effort","high"),on_progress=cli_progress,timeout_s=remaining)
+                if direct_clear is not None:
+                    plan,composition=direct_clear,None
+                    break
+                if story_context is not None:
+                    output=ask(STORY_DRAFT_SYSTEM,content,STORY_DRAFT_SCHEMA,"model",iteration+1)
+                else:
+                    output=ask(SYSTEM,content,SCHEMA,"model",iteration+1)
+                composition=None
                 try:
-                    plan=validate_plan(output,request,readable_refs)
+                    if story_context is not None:
+                        plan,composition=story_draft_plan(output,story_context,request["message"])
+                    else:
+                        plan=validate_plan(output,request,readable_refs)
+                        story_action=any(action["kind"]=="api" and action["path"]=="/api/story/save"
+                                         and "composition" in json_args(action["args"]) for action in plan["actions"])
+                        if (iteration<4 and request.get("story_connector") and active_story_context(request) is None
+                                and self._story_plan_target(plan)):
+                            attached=self._connect_story(job_id,cancel,lambda:progress("connect_story",iteration+1),
+                                                         STORY_REQUEST_TIMEOUT_SECONDS-(time.monotonic()-started),request.get("story_target"))
+                            request={**request,"controls":[c for c in request["controls"] if c.get("page")!="story"]+attached["controls"],
+                                     "contexts":[c for c in request.get("contexts",[]) if c.get("page")!="story"]+attached["contexts"],
+                                     "story_definition":attached.get("story_definition")}
+                            budget=STORY_REQUEST_TIMEOUT_SECONDS
+                            cli_options={"timeout_cap_s":budget}
+                            context=attached["contexts"][0] if story_action else story_composition_context(request)
+                            if context is not None:
+                                enter_story_composer(context)
+                            else:
+                                content.update(model_request(request),story_connected=True)
+                                readable_refs={c["ref"] for c in content["controls"] if "value" in c}
+                            continue
+                        if story_action:
+                            context=next((item for item in request.get("contexts",[]) if item.get("page")=="story"),None)
+                            if context is None:raise ValueError("이 페이지의 연결 정보를 새로고침한 뒤 다시 요청해 주세요.")
+                            enter_story_composer(context)
+                            try:
+                                composition=checked_story_plan(plan,context,request["message"])
+                            except ValueError as exc:
+                                if iteration==4:raise
+                                content["action_feedback"]={"reason":str(exc),
+                                    "instruction":"Return the complete long-video draft in the story schema. The app handles saving. Do not emit navigation, button, API or other app actions."}
+                                progress("resolve",iteration+1)
+                                continue
                 except (UnavailableTarget,InvalidEdit) as exc:
                     if target_repairs or iteration==4:raise
                     target_repairs+=1;content["action_feedback"]=exc.feedback
                     progress("resolve",iteration+1)
                     continue  # Validation only: no UI/API action has run.
+                except ValueError as exc:
+                    if story_context is None:raise
+                    if target_repairs or iteration==4:
+                        raise ValueError(f"전체 영상 구성을 저장하지 않았습니다. {exc}") from None
+                    target_repairs+=1
+                    content["action_feedback"]={"reason":str(exc),
+                        "instruction":"Complete the creative draft in the supplied schema, including every clip and its English action phases."}
+                    progress("resolve",iteration+1)
+                    continue
                 content.pop("action_feedback",None)
+                if (story_context is None and requested_edit and not plan["actions"] and not plan["reads"]
+                        and (plan["intent"]=="execute" or (not missing_edit_repair and not content.get("read_results")))):
+                    if not missing_edit_repair and iteration<4:
+                        missing_edit_repair=True
+                        content["action_feedback"]={"reason":"no_effective_edit","executed":False,
+                            "instruction":"The user asked for a change. Return an executable change to the intended active editor field. If the exact requested value is already present, explain that clearly with intent explain."}
+                        progress("resolve",iteration+1)
+                        continue
+                    plan={**plan,"intent":"explain","reply":"적용할 변경이 확인되지 않아 입력을 유지했습니다. 바꿀 칸과 원하는 내용을 알려 주세요."}
+                if composition is not None:
+                    review=ask(STORY_REVIEW_SYSTEM,story_review_content(request,composition),STORY_REVIEW_SCHEMA,
+                               "story_review",iteration+1)
+                    decision,summary,issues,question=checked_story_review(review)
+                    if decision=="clarify":
+                        plan={"reply":f"{summary}\n\n{question}","intent":"explain","reads":[],"actions":[]}
+                        break
+                    if decision=="revise":
+                        if story_repairs or iteration==4:
+                            plan={"reply":"요청과 시나리오가 어긋나는 부분이 남아 변경안을 내지 않았어요.\n\n"+summary+"\n\n"+'\n'.join(f'• {issue}' for issue in issues),
+                                  "intent":"explain","reads":[],"actions":[]}
+                            break
+                        story_repairs+=1
+                        content["story_review_feedback"]={"intent_summary":summary,"issues":issues,"draft":scrub(composition),
+                            "instruction":"Fix the cited mismatches to match the user's brief. Keep unaffected content. Return the complete corrected story using the supplied schema."}
+                        continue
+                    plan["reply"]=f"이해한 영상 의도\n{summary}\n\n{plan['reply']}"
                 if not plan["reads"]:break
                 if iteration==4: raise ValueError("조회가 길어졌습니다. 필요한 항목 번호를 좁혀 다시 요청해 주세요.")
                 results=[]
@@ -538,7 +1373,7 @@ class ProductionAssistant:
                         else:
                             if item["path"]=="web_search":
                                 progress("research",iteration+1)
-                                remaining=REQUEST_TIMEOUT_SECONDS-(time.monotonic()-started)
+                                remaining=budget-(time.monotonic()-started)
                                 if remaining<=0:raise RuntimeError("외부 검색 요청의 남은 시간이 없습니다.")
                                 value=self.research(args,request,cancel,remaining,cli_progress)
                             else:value=ui_controls_page(request,args) if item["path"]=="ui_controls" else queue_page(queue,args) if item["path"]=="queue" else self.queue_item(args,queue) if item["path"]=="queue_item" else self.read_api(item["path"],args)
@@ -555,19 +1390,64 @@ class ProductionAssistant:
                 if len(json.dumps(content,ensure_ascii=False))>500000:raise ValueError("조회한 내용이 너무 큽니다. 항목을 나눠 요청해 주세요.")
             if cancel.is_set(): raise RuntimeError("제작 도우미 요청을 취소했습니다.")
             progress("validate",iteration+1)
+            dedicated_compose=story_context is not None and story_context.get("compose_story") is True
+            revision_edit=story_revision_plan(plan,request,self.load_story) if composition is None else None
+            story_args=None
+            if revision_edit is not None:
+                story_args,original=revision_edit
+                definition=story_args["definition"]
+                notes_only=re.search(r"(?:생성\s*)?프롬프트(?:는|를)?\s*(?:그대로|유지|건드리지|수정하지)",request["message"]) or (
+                    re.search(r"(?:시나리오|요약|메모)\s*만",request["message"]) and not re.search(r"다시\s*생성|재생성",request["message"]))
+                targets=[] if notes_only else story_motion_targets(original,definition)
+                if targets:
+                    budget=STORY_REQUEST_TIMEOUT_SECONDS
+                    cli_options={"timeout_cap_s":budget}
+                    payload={"latest_request":request["message"],"clips":scrub(targets)}
+                    answer=ask(STORY_MOTION_SYSTEM,payload,STORY_MOTION_SCHEMA,"story_review",iteration+1)
+                    apply_story_motion(answer,targets,definition)
+                action={"kind":"api","target":"","before":"","value":"","path":"/api/story/save",
+                        "args":json.dumps(story_args,ensure_ascii=False),"label":"현재 프로젝트의 수정된 구성 저장"}
+                plan={**plan,"actions":[action]}
+            elif composition is not None and plan["actions"] and request.get("story_definition") is not None:
+                action=plan["actions"][0]
+                story_args=merge_story_draft({**json_args(action["args"]),"definition":request["story_definition"]})
+            if story_args is not None and self.write_api and (dedicated_compose or plan["intent"]=="execute"):
+                if cancel.is_set():raise RuntimeError("제작 도우미 요청을 취소했습니다.")
+                try:
+                    if self.validate_write:self.validate_write({**action,"args":json.dumps(story_args,ensure_ascii=False)},queue)
+                    saved_story=self.write_api(action["path"],story_args,queue)
+                except ValueError as exc:
+                    raise ValueError(f"긴 영상 초안 저장 실패. {exc}") from None
+                plan={**plan,"actions":[],"reply":plan["reply"].replace(
+                    "공통 연결 메모와 각 편의 영문 생성 프롬프트를 변경안에 담았어요.",
+                    "공통 연결 메모와 각 편의 영문 생성 프롬프트를 프로젝트에 저장했어요.")}
+                if revision_edit is not None:
+                    plan["reply"]+="\n\n현재 프로젝트에 수정 사항을 저장했어요."
             # Suggested edits in an explanatory reply can be reviewed; they do
             # not become an execution request merely because actions are present.
+            editor_only=prompt_only_plan(plan,request)
+            approval=bool(request.get("pending_proposal")) and bool(re.fullmatch(r"(?:응|그래|좋아|그렇게|그걸로|ㅇㅋ)[.!\s]*",request["message"]))
+            auto_prompt=editor_only and (
+                (plan["intent"]=="execute" and (direct_clear is not None or requested_edit or approval))
+                or (plan["intent"]=="propose" and requested_edit)
+            )
             if plan["intent"]=="explain" and plan["actions"]:plan["intent"]="propose"
             plan_id=uuid.uuid4().hex
             with self.lock:
                 self._expire();self.plans[plan_id]={"created":time.time(),"plan":plan,"request":request,"queue":queue,"claims":{},"chat_job":job_id if job_id in self.shared_jobs else None}
-            final={"state":"done","elapsed_s":round(time.monotonic()-started,1),"production":{"plan_id":plan_id,**plan,"auto_eligible":plan["intent"]=="execute"}}
+            final={"state":"done","elapsed_s":round(time.monotonic()-started,1),"production":{"plan_id":plan_id,**plan,"auto_eligible":plan["intent"]=="execute","auto_prompt":auto_prompt}}
+            if saved_story is not None:final["story_result"]=scrub(saved_story)
         except (OSError,ValueError,RuntimeError,KeyError,TypeError) as exc:
             final={"state":"cancelled" if cancel.is_set() else "error","error":"제작 도우미 요청을 취소했습니다." if cancel.is_set() else str(exc) if isinstance(exc,(ValueError,RuntimeError)) else "제작 도우미가 요청을 완료하지 못했습니다. 대상·입력·Grok 로그인 상태를 확인해 주세요."}
+        except Exception:
+            # Any other failure must still end the job; otherwise the shared helper slot
+            # stays "generating" and blocks every helper and translation until a restart.
+            final={"state":"cancelled" if cancel.is_set() else "error","error":"제작 도우미 요청을 취소했습니다." if cancel.is_set() else "제작 도우미가 요청을 완료하지 못했습니다. 대상·입력·Grok 로그인 상태를 확인해 주세요."}
         finally:
             if self.chat is not None and job_id in self.shared_jobs:
                 try:
-                    shared=self.chat.complete(job_id,plan["reply"] if final.get("state")=="done" else final.get("error","도우미 요청이 중단됐습니다."),display_plan(plan["actions"]) if final.get("state")=="done" else None)
+                    shared=self.chat.complete(job_id,plan["reply"] if final.get("state")=="done" else final.get("error","도우미 요청이 중단됐습니다."),display_plan(plan["actions"]) if final.get("state")=="done" else None,
+                                              story_project=saved_story["id"] if saved_story is not None and final.get("state")=="done" else None)
                     if shared:
                         final.update(chat_revision=shared["revision"],chat_message_id=shared["message_id"])
                         if final.get("state")=="done":
@@ -597,9 +1477,16 @@ class ProductionAssistant:
         if self.chat is None or not record.get("chat_message_id"):return
         states=[record["claims"].get(index,{}).get("state") for index in range(len(record["plan"]["actions"]))]
         if "unknown" in states:state="중단 · 상태 확인";text="일부 실행의 완료 여부를 확인하지 못했습니다. 앱 상태를 확인하고 자동 재시도하지 마세요."
-        elif states and all(state=="done" for state in states):state="앱에 전달됨";text=f"{len(states)}개 변경·실행 요청을 앱에 전달했습니다. 완료 여부는 앱 상태에서 확인하세요."
+        elif states and all(state=="done" for state in states):
+            if prompt_only_plan(record["plan"],record["request"]):
+                state="입력에 반영됨";text=f"{len(set(a['target'] for a in record['plan']['actions']))}개 입력칸에 변경을 반영했습니다."
+            else:
+                state="앱에 전달됨";text=f"{len(states)}개 변경·실행 요청을 앱에 전달했습니다. 완료 여부는 앱 상태에서 확인하세요."
         else:state="실행 중";text=None
-        self.chat.plan_state(record["chat_message_id"],state,text)
+        # The transcript label is a record, not the control flow: a failed write must not
+        # leave a step stuck as claimed or turn an executed write into an error answer.
+        try:self.chat.plan_state(record["chat_message_id"],state,text)
+        except (OSError,ValueError):pass
 
     def finish(self,body):
         with self.lock:
@@ -628,6 +1515,8 @@ class ProductionAssistant:
                 if isinstance(template,list):return isinstance(actual,list) and len(template)==len(actual) and all(matches(a,b) for a,b in zip(template,actual))
                 return type(template) is type(actual) and template==actual
             if not matches(expected,args):raise ValueError("검토한 변경안과 실행 인수가 다릅니다. 다시 요청해 주세요.")
+            if action["path"]=="/api/story/save" and "composition" in args:
+                args=merge_story_draft(args)
             record["claims"][index]={"state":"inflight"}
         try:
             if self.validate_write:self.validate_write({**action,"args":json.dumps(args,ensure_ascii=False)},record["queue"])

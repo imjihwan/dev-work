@@ -73,6 +73,50 @@ class HistoryDeleteTests(unittest.TestCase):
         self.delete({"ids":["waiting"]})
         self.assertEqual(self.running,[[0,"running"]])
 
+    def test_tidying_finished_records_leaves_the_queue_and_running_jobs_alone(self):
+        # 끝난 기록만 정리: 밤새 걸어 둔 대기·실행 작업은 그대로, ComfyUI 에는 아무것도 보내지 않는다(꺼져 있어도 된다)
+        self.entries.extend([{"id":"failed","state":"error"},{"id":"gone","state":"lost"},{"id":"clip","state":"done","video":{"filename":"synthetic.mp4"}}])
+        self.fail="/queue"
+        result=self.delete({"states":["done","error","lost"]})
+        self.assertEqual(result["ids"],["done","failed","gone","clip"])
+        self.assertEqual([e["id"] for e in self.entries],["waiting","running"])
+        self.assertEqual(result["total"],2)
+        self.assertEqual(self.calls,[])
+        self.assertEqual(self.pending,[[1,"waiting"],[2,"foreign-waiting"]]);self.assertEqual(self.running,[[0,"running"]])
+        self.gallery.remember.assert_called_once()          # 영상이 있던 기록은 갤러리 연결을 남긴다
+        # 일부 상태만
+        self.entries.extend([{"id":"failed2","state":"error"},{"id":"done2","state":"done"}])
+        self.assertEqual(self.delete({"states":["error"]})["ids"],["failed2"])
+        self.assertEqual([e["id"] for e in self.entries],["waiting","running","done2"])
+
+    def test_tidying_first_records_jobs_that_finished_unseen(self):
+        # 화면이 첫 페이지만 새로 읽어 뒤쪽 기록이 '대기'로 남아 있어도, 정리 전에 지금 상태를 적어 함께 정리한다
+        refresh=next(node for node in TREE.body if isinstance(node,ast.FunctionDef) and node.name=="refresh_unfinished_history")
+        states={"waiting":{"state":"queued"},"running":{"state":"done","video":{"filename":"r.mp4"}},"old":{"state":"unknown"}}
+        self.entries.append({"id":"old","state":"queued"})
+        def hist_result(pid,st):
+            for e in self.entries:
+                if e["id"]==pid and st["state"] in ("done","error","lost"):e.update(state=st["state"])
+        snapshots=[]
+        self.env.update(queue_snapshot=lambda:snapshots.append(1) or {"queue_running":[],"queue_pending":[]},
+                        _status=lambda pid,q:states[pid],hist_result=hist_result)
+        exec(compile(ast.Module(body=[refresh],type_ignores=[]),"history-refresh","exec"),self.env)
+        result=self.delete({"states":["done","error","lost"]})
+        self.assertEqual(snapshots,[1],"one queue snapshot for every stale entry")
+        self.assertEqual(sorted(result["ids"]),["done","old","running"])
+        self.assertEqual([e["id"] for e in self.entries],["waiting"])
+        self.assertEqual((result["total"],result["active"]),(1,1))
+        # ComfyUI 가 꺼져 있으면 지금 적힌 상태로만 정리한다
+        def offline():raise OSError("offline")
+        self.entries.extend([{"id":"later","state":"queued"},{"id":"finished","state":"done"}])
+        self.env["queue_snapshot"]=offline
+        self.assertEqual(self.delete({"states":["done"]})["ids"],["finished"])
+
+    def test_tidying_refuses_states_that_would_cancel_work(self):
+        for bad in (["queued"],["running"],["done","queued"],[],"done",[1]):
+            with self.assertRaises(ValueError):self.delete({"states":bad})
+        self.assertEqual(len(self.entries),3);self.assertEqual(self.calls,[]);self.assertEqual(self.saved,[])
+
     def test_completed_history_does_not_mutate_queue(self):
         self.delete({"ids":["done"]})
         self.assertEqual(self.calls,[("/queue",None)])

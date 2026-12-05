@@ -15,7 +15,7 @@ import urllib.parse
 import uuid
 import sys
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 from pathlib import Path
 from PIL import Image, ImageOps
 
@@ -25,7 +25,7 @@ sys.path.insert(0,str(SOURCE))
 from bulk_progress import BulkProgress
 from queue_bulk import BuildCache, QueueBulkEditor
 TREE = ast.parse((SOURCE / "server.py").read_text(encoding="utf-8"))
-NAMES = {"_load_json", "_save_json", "save_settings", "rename_settings", "delete_settings", "hist_add", "snap", "canvas", "add_anchor", "build_and_queue", "person_canvas", "bulk_edit_queue", "bulk_queue_context", "commit_bulk_history", "bulk_queue_editor", "judge_face_side", "prepare_photo_reference", "pooled_photo_reference", "release_photo_references"}
+NAMES = {"_load_json", "_save_json", "save_settings", "rename_settings", "delete_settings", "hist_add", "snap", "canvas", "add_anchor", "build_and_queue", "queue_settings_variants", "person_canvas", "bulk_edit_queue", "bulk_queue_context", "commit_bulk_history", "bulk_queue_editor", "judge_face_side", "upright_photo", "add_speed_nodes", "normalize_eros_attention", "add_upscale", "prepare_photo_reference", "pooled_photo_reference", "release_photo_references"}
 
 
 class FeatureTests(unittest.TestCase):
@@ -41,7 +41,12 @@ class FeatureTests(unittest.TestCase):
                     "TEMPLATE":str(ROOT / "simple_ui/template_api.json"),
                     "card_for":lambda *args:{"auto":{"h3":True,"fmt":"int8"}},
                     "object_options":lambda cls, field:["test-model.safetensors","other-model.safetensors"] if cls=="UNETLoader" else [],
-                    "comfy":self.comfy, "upload":self.upload, "replace_queued_prompt":self.replace}
+                    "comfy":self.comfy, "upload":self.upload, "replace_queued_prompt":self.replace,
+                    "node_available":lambda cls:cls in self.nodes,
+                    "eros_sla_available":lambda:"BlockSparseAttention" in self.nodes,
+                    "upscale_ready":lambda:self.upscale}
+        self.upscale=True                                                # 업스케일 노드와 모델 파일이 있는 ComfyUI 로 친다
+        self.nodes={"MiniMaxChunkFeedForward","BlockSparseAttention","MiniMaxH3Cache"}      # 이 가짜 ComfyUI 에 설치된 것으로 치는 선택 노드
         self.crop_calls=[]
         def crop(raw, model):
             self.crop_calls.append(raw)
@@ -207,6 +212,247 @@ class FeatureTests(unittest.TestCase):
         self.assertEqual((prepared['width'],prepared['height']),(768,1536))
         state=json.loads(prepared['prompt'][self.env['DIRECTOR']]['inputs']['timeline_data'])
         self.assertEqual((state['items'][0]['source_width'],state['items'][0]['source_height']),(16,32))
+        # Director 는 EXIF 방향을 무시한다: 올라가는 사진 자체가 세워져 있어야 캔버스와 맞는다
+        with Image.open(io.BytesIO(self.uploaded[-1])) as stored:
+            self.assertEqual(stored.size,(16,32));self.assertNotIn(274,stored.getexif());self.assertEqual(stored.format,'JPEG')
+
+    def test_every_exif_orientation_is_stored_upright_and_plain_photos_are_untouched(self):
+        # 왼쪽 위만 흰 사진: 방향 표시대로 돌린 뒤의 흰 칸 위치가 Pillow 의 exif_transpose 와 같아야 한다
+        base=Image.new('RGB',(40,20),(0,0,0))
+        for x in range(10):
+            for y in range(10):base.putpixel((x,y),(255,255,255))
+        for orientation in range(2,9):
+            for kind in ('JPEG','PNG'):
+                with self.subTest(orientation=orientation,kind=kind):
+                    exif=Image.Exif();exif[274]=orientation;stream=io.BytesIO();base.save(stream,format=kind,exif=exif,**({'quality':95} if kind=='JPEG' else {}))
+                    raw,ext,size=self.env['upright_photo'](stream.getvalue())
+                    expected=ImageOps.exif_transpose(Image.open(io.BytesIO(stream.getvalue())))
+                    with Image.open(io.BytesIO(raw)) as stored:
+                        self.assertEqual(stored.size,expected.size);self.assertEqual(size,expected.size);self.assertNotIn(274,stored.getexif())
+                        self.assertEqual(ext,'jpg' if kind=='JPEG' else 'png')
+                        for corner in ((2,2),(expected.width-3,2),(2,expected.height-3),(expected.width-3,expected.height-3)):
+                            self.assertEqual(stored.convert('L').getpixel(corner)>128,expected.convert('L').getpixel(corner)>128,corner)
+        for orientation in (None,1):
+            exif=Image.Exif()
+            if orientation:exif[274]=orientation
+            stream=io.BytesIO();base.save(stream,format='JPEG',exif=exif);original=stream.getvalue()
+            raw,ext,size=self.env['upright_photo'](original)
+            self.assertIs(raw,original);self.assertEqual((ext,size),('jpg',(40,20)))      # 재압축하지 않는다
+
+    def test_phone_photos_read_as_mpo_are_stored_as_jpeg_not_as_a_large_png(self):
+        # 휴대폰 사진은 보조 영상이 붙은 JPEG(MPO)인 경우가 많다. PNG 로 다시 만들면 한 장이 수십 MB 가 된다.
+        base=Image.new('RGB',(40,20),(90,120,150));exif=Image.Exif();exif[274]=6;stream=io.BytesIO()
+        base.save(stream,format='MPO',save_all=True,append_images=[Image.new('RGB',(40,20),(10,10,10))],exif=exif)
+        with Image.open(io.BytesIO(stream.getvalue())) as source:self.assertEqual(source.format,'MPO')
+        raw,ext,size=self.env['upright_photo'](stream.getvalue())
+        with Image.open(io.BytesIO(raw)) as stored:
+            self.assertEqual((stored.format,ext,stored.size,size),('JPEG','jpg',(20,40),(20,40)));self.assertNotIn(274,stored.getexif())
+
+    def test_unreadable_photo_format_reports_a_korean_message(self):
+        # HEIC 처럼 Pillow 가 모르는 형식은 영어 'cannot identify image file' 이 '실패:' 뒤에 붙던 것을 할 일을 알리는 한국어로 바꾼다
+        with self.assertRaises(ValueError) as caught:self.env['upright_photo'](b'not an image')
+        self.assertIn('HEIC',str(caught.exception));self.assertIn('JPEG',str(caught.exception));self.assertNotIn('cannot identify',str(caught.exception))
+
+    def test_rotated_photo_with_exif_that_cannot_be_written_back_is_still_accepted(self):
+        # exif_transpose 는 돌린 뒤 EXIF 를 다시 쓰다가 이런 사진에서 예외를 낸다. 이전에는(눕힌 채로라도) 등록되던 사진이다.
+        from PIL.TiffImagePlugin import IFDRational
+        base=Image.new('RGB',(40,20),(90,120,150));exif=Image.Exif();exif[274]=6;stream=io.BytesIO();base.save(stream,format='JPEG',exif=exif)
+        original=Image.Image.getexif
+        def unwritable(image):
+            data=original(image)
+            if data.get(274)==6:data[271]=IFDRational(1,3)        # Make 칸에 글자가 아닌 값: 읽히지만 다시 쓰면 예외
+            return data
+        with patch.object(Image.Image,'getexif',unwritable):
+            with self.assertRaises(Exception):ImageOps.exif_transpose(Image.open(io.BytesIO(stream.getvalue())))
+            raw,ext,size=self.env['upright_photo'](stream.getvalue())
+        with Image.open(io.BytesIO(raw)) as stored:self.assertEqual((stored.size,size,ext),((20,40),(20,40),'jpg'))
+
+    def test_same_photo_and_prompt_build_the_same_graph_so_the_encoding_cache_is_reused(self):
+        # 사진 이름·항목 id 가 임의 값이면 같은 사진·같은 문구의 재등록도 그래프가 달라져 텍스트·참조 인코딩을 다시 돈다
+        names={}
+        def upload(raw,ext):
+            self.uploaded.append(raw);return names.setdefault(raw,f"simpleui_{len(names):010x}.{ext}")
+        self.env['upload']=upload
+        graphs=[self.env['build_and_queue'](self.request(images=self.photos[:2],count=1,seed='7'),prepare_only=True)['prompt'] for _ in range(2)]
+        director=self.env['DIRECTOR']
+        self.assertEqual(graphs[0][director]['inputs']['timeline_data'],graphs[1][director]['inputs']['timeline_data'])
+        self.assertEqual(graphs[0],graphs[1])
+        items=json.loads(graphs[0][director]['inputs']['timeline_data'])['items']
+        self.assertEqual(len({item['id'] for item in items}),2)
+
+    def test_chunked_feedforward_is_inserted_between_shift_and_preview_without_touching_other_wiring(self):
+        # 결과가 같은 속도 노드(실측: 프레임 동일, 스텝당 -6.6%). 모델 경로에만 끼어들고 스케줄러는 여전히 shift 노드를 본다.
+        template=json.loads((ROOT/"simple_ui/template_api.json").read_text(encoding="utf-8-sig"))
+        graph=self.env["build_and_queue"](self.request(count=1),prepare_only=True)["prompt"]
+        chunk,preview,shift=self.env["CHUNK_FF"],self.env["PREVIEW"],self.env["SHIFT"]
+        self.assertEqual(graph[chunk],{"class_type":"MiniMaxChunkFeedForward","inputs":{"model":[shift,0],"chunks":4,"seq_threshold":4096}})
+        self.assertEqual(graph[preview]["inputs"]["model"],[chunk,0])
+        self.assertEqual(graph[self.env["SCHED"]]["inputs"]["model"],[shift,0])
+        self.assertEqual(set(graph)-set(template),{chunk})
+        links=lambda g:{(key,name):value for key,node in g.items() for name,value in node["inputs"].items() if isinstance(value,list) and len(value)==2 and isinstance(value[0],str)}
+        changed={key for key,value in links(graph).items() if key[0] in template and links(template).get(key)!=value}
+        self.assertEqual(changed,{(preview,"model")})
+
+    def test_chunked_feedforward_is_skipped_when_unavailable_switched_off_or_the_check_fails(self):
+        def built():
+            return self.env["build_and_queue"](self.request(count=1),prepare_only=True)["prompt"]
+        chunk,preview,shift=self.env["CHUNK_FF"],self.env["PREVIEW"],self.env["SHIFT"]
+        self.nodes.clear()                                              # 이 노드가 없는 KJNodes 판
+        graph=built();self.assertNotIn(chunk,graph);self.assertEqual(graph[preview]["inputs"]["model"],[shift,0])
+        self.nodes.add("MiniMaxChunkFeedForward")
+        with patch.dict(os.environ,{"SIMPLEUI_CHUNK_FF":"0"}):self.assertNotIn(chunk,built())
+        self.env["node_available"]=MagicMock(side_effect=OSError("ComfyUI 응답 없음"))
+        graph=built();self.assertNotIn(chunk,graph);self.assertEqual(graph[preview]["inputs"]["model"],[shift,0])   # 확인 실패가 생성을 막지 않는다
+        self.env["node_available"]=lambda cls:True
+        self.assertIn(chunk,built())
+
+    def test_values_missing_from_a_request_follow_the_models_recommendation_not_the_template(self):
+        # 틀 값은 터보 모델 기준(8스텝·euler·shift 10/3)이다. 값 없이 일반 모델을 요청하면 그 모델의 권장값으로 돌아야 한다.
+        recommended={"steps":25,"sampler":"res_multistep","scheduler":"simple","shift_video":11.0,"shift_audio":4.0}
+        self.env["card_for"]=lambda *args:{"auto":{"h3":True,"fmt":"int8"},"effective":dict(recommended)}
+        request=self.request(count=1);del request["steps"]
+        graph=self.env["build_and_queue"](request,prepare_only=True)["prompt"]
+        env=self.env
+        self.assertEqual((graph[env["SCHED"]]["inputs"]["steps"],graph[env["SAMPLER"]]["inputs"]["sampler_name"],graph[env["SCHED"]]["inputs"]["scheduler"]),(25,"res_multistep","simple"))
+        self.assertEqual((graph[env["SHIFT"]]["inputs"]["shift_video"],graph[env["SHIFT"]]["inputs"]["shift_audio"]),(11.0,4.0))
+        explicit=self.env["build_and_queue"](self.request(count=1,steps=6,sampler="lcm",shift_video=8,shift_audio=3),prepare_only=True)["prompt"]
+        self.assertEqual((explicit[env["SCHED"]]["inputs"]["steps"],explicit[env["SAMPLER"]]["inputs"]["sampler_name"]),(6,"lcm"))
+        self.assertEqual((explicit[env["SHIFT"]]["inputs"]["shift_video"],explicit[env["SHIFT"]]["inputs"]["shift_audio"]),(8.0,3.0))
+        self.env["card_for"]=lambda *args:{"auto":{"h3":True,"fmt":"int8"}}          # 권장값을 모르면 틀 값이 남는다
+        template=json.loads((ROOT/"simple_ui/template_api.json").read_text(encoding="utf-8-sig"))
+        fallback=self.env["build_and_queue"](request,prepare_only=True)["prompt"]
+        self.assertEqual(fallback[env["SCHED"]]["inputs"]["steps"],template[env["SCHED"]]["inputs"]["steps"])
+        self.assertEqual(fallback[env["SHIFT"]]["inputs"]["shift_video"],template[env["SHIFT"]]["inputs"]["shift_video"])
+
+    def test_speed_option_chains_the_chosen_nodes_and_is_recorded_with_the_job(self):
+        # 결과가 달라지는 가속은 고른 작업에만: shift → 청크 FF → 희소 어텐션 → 스텝 캐시 → 미리보기 순으로 모델 경로에 끼운다
+        env=self.env;chunk,sparse,cache,preview,shift=env["CHUNK_FF"],env["SPARSE"],env["STEP_CACHE"],env["PREVIEW"],env["SHIFT"]
+        plain=env["build_and_queue"](self.request(count=1),prepare_only=True)["prompt"]
+        self.assertEqual((sparse in plain,cache in plain),(False,False))
+        graph=env["build_and_queue"](self.request(count=1,speed="sparse"),prepare_only=True)["prompt"]
+        self.assertEqual(graph[sparse]["class_type"],"BlockSparseAttention")
+        self.assertEqual((graph[sparse]["inputs"]["model"],graph[preview]["inputs"]["model"]),([chunk,0],[sparse,0]))
+        self.assertEqual((graph[sparse]["inputs"]["selection"],graph[sparse]["inputs"]["selection.tau"],graph[sparse]["inputs"]["start_percent"]),("sol-attn",1.3,0.2))
+        self.assertNotIn(cache,graph)
+        both=env["build_and_queue"](self.request(count=1,speed="sparse_cache"),prepare_only=True)["prompt"]
+        self.assertEqual((both[cache]["class_type"],both[cache]["inputs"]["model"],both[preview]["inputs"]["model"]),("MiniMaxH3Cache",[sparse,0],[cache,0]))
+        self.assertEqual(both[env["SCHED"]]["inputs"]["model"],[shift,0])
+        env["build_and_queue"](self.request(count=1,speed="sparse"))
+        self.assertEqual(env["HIST_DB"][-1]["speed"],"sparse")
+        env["build_and_queue"](self.request(count=1))
+        self.assertEqual(env["HIST_DB"][-1]["speed"],"")
+
+    def test_eros_sla_only_applies_to_eros_and_preserves_the_requested_values(self):
+        env = self.env
+        attention = {"keep_percent": 17.5, "start_percent": 0.35}
+        request = self.request(count=1, eros_attention=attention)
+        with self.assertRaises(ValueError):
+            env["build_and_queue"](request, prepare_only=True)
+        env["card_for"] = lambda *args: {"auto": {"h3": True, "fmt": "int8", "profile": "eros_max_v1"}}
+        env["build_and_queue"](request)
+        graph = self.sent[-1][1]["prompt"]
+        sparse = graph[env["SPARSE"]]["inputs"]
+        self.assertEqual((sparse["selection"], sparse["selection.keep_percent"], sparse["start_percent"]), ("sla", 17.5, 0.35))
+        self.assertNotIn(env["STEP_CACHE"], graph)
+        self.assertEqual(env["HIST_DB"][-1]["eros_attention"], attention)
+        for invalid in (
+            self.request(eros_attention=attention, speed="sparse"),
+            self.request(eros_attention={"keep_percent": 100, "start_percent": 0.35}),
+        ):
+            with self.assertRaises(ValueError):
+                env["build_and_queue"](invalid, prepare_only=True)
+
+    def test_upscale_quality_adds_one_node_before_decode_and_keeps_the_base_canvas(self):
+        # '기본 + 1.5배 업스케일': 기본 크기로 만든 잠재 영상을 디코드 전에 키운다. 노드 하나만 늘고 나머지 연결은 그대로다.
+        env=self.env;upscale,prepare,decode,shift=env["UPSCALE"],env["PREPARE"],env["DECODE"],env["SHIFT"]
+        base=env["build_and_queue"](self.request(count=1,resolution="auto"),prepare_only=True)
+        self.assertNotIn(upscale,base["prompt"])
+        result=env["build_and_queue"](self.request(count=2,resolution="up15",seed="7"))
+        graphs=[payload["prompt"] for _,payload in self.sent[-2:]]
+        for graph,job in zip(graphs,result["jobs"]):
+            node=graph[upscale]
+            self.assertEqual(node["class_type"],"DaSiWaH3TiledUpscale")
+            self.assertEqual((node["inputs"]["scale"],node["inputs"]["steps"],node["inputs"]["denoise"],node["inputs"]["upscale_model"]),
+                (1.5,1,0.2,"minimax_h3_latent_upscaler_3d_conv_v1_bf16.safetensors"))
+            self.assertEqual((node["inputs"]["latent"],node["inputs"]["continuity_context"],graph[decode]["inputs"]["latent"],graph[decode]["inputs"]["context"]),
+                ([prepare,0],[prepare,1],[upscale,0],[prepare,1]))
+            # 다듬는 한 스텝은 속도 노드를 거치기 전의 모델과, 처음 생성과 같은 조건을 쓴다
+            self.assertEqual((node["inputs"]["model"],node["inputs"]["conditioning"]),([shift,0],graph[env["GUIDER"]]["inputs"]["conditioning"]))
+            self.assertEqual(node["inputs"]["seed"],graph[env["SEED"]]["inputs"]["seed_value"])
+            # 만드는 크기는 '기본'과 같다(키우는 것은 그 뒤)
+            self.assertEqual((job["width"],job["height"]),(base["width"],base["height"]))
+            self.assertEqual({key:value for key,value in graph.items() if key!=upscale and key!=decode and key!=env["SEED"]},
+                {key:value for key,value in graphs[0].items() if key!=upscale and key!=decode and key!=env["SEED"]})
+        self.assertNotEqual(graphs[0][upscale]["inputs"]["seed"],graphs[1][upscale]["inputs"]["seed"])
+        self.assertEqual(env["HIST_DB"][-1]["resolution"],"up15")
+        # 사진 1 첫 장면 고정과 함께 쓰면 그 조건으로 다듬는다
+        anchored=env["build_and_queue"](self.request(count=1,resolution="up15",anchor=True),prepare_only=True)["prompt"]
+        self.assertEqual(anchored[upscale]["inputs"]["conditioning"],[env["ANCHOR"],0])
+
+    def test_upscale_quality_is_refused_clearly_when_the_node_or_model_file_is_missing(self):
+        self.upscale=False
+        with self.assertRaisesRegex(ValueError,"업스케일 노드.*업스케일 모델 파일이 없어"):
+            self.env["build_and_queue"](self.request(count=1,resolution="up15"))
+        self.assertEqual(self.sent,[],"조용히 기본 크기로 만들지 않는다")
+        self.assertEqual(self.uploaded,[],"거절할 요청의 사진을 ComfyUI 에 올려 두지 않는다")
+        del self.env["upscale_ready"]
+        with self.assertRaisesRegex(ValueError,"업스케일"):
+            self.env["build_and_queue"](self.request(count=1,resolution="up15"))
+        self.env["build_and_queue"](self.request(count=1,resolution="auto"))
+        self.assertEqual(len(self.sent),1)
+
+    def test_speed_option_survives_the_four_clip_continuation_graph(self):
+        # 이어 만들기는 준비된 그래프의 사본에 연속성 설정만 얹는다: 속도 우선으로 고른 노드와 모델 경로가 그대로 남아야 한다
+        sys.path.insert(0,str(ROOT/"simple_ui"));self.addCleanup(sys.path.remove,str(ROOT/"simple_ui"))
+        from story_workflow import continuation_graph
+        env=self.env;sparse,preview,chunk=env["SPARSE"],env["PREVIEW"],env["CHUNK_FF"]
+        prepared=env["build_and_queue"](self.request(count=1,speed="sparse",resolution="auto"),prepare_only=True)["prompt"]
+        for index,parent in ((0,None),(1,"0"*32)):
+            graph=continuation_graph(prepared,"a"*32,index,parent,"safe test prompt")
+            self.assertEqual(graph[sparse]["class_type"],"BlockSparseAttention")
+            self.assertEqual((graph[sparse]["inputs"]["model"],graph[preview]["inputs"]["model"]),([chunk,0],[sparse,0]))
+        self.nodes.discard("BlockSparseAttention")
+        with self.assertRaisesRegex(ValueError,"BlockSparseAttention 노드가 없어"):
+            env["build_and_queue"](self.request(count=1,speed="sparse"),prepare_only=True)
+
+    def test_speed_option_is_refused_clearly_when_unknown_or_its_node_is_missing(self):
+        with self.assertRaisesRegex(ValueError,"속도 우선"):
+            self.env["build_and_queue"](self.request(count=1,speed="warp"))
+        self.nodes.discard("MiniMaxH3Cache")
+        with self.assertRaisesRegex(ValueError,"MiniMaxH3Cache 노드가 없어"):
+            self.env["build_and_queue"](self.request(count=1,speed="sparse_cache"))
+        self.assertEqual(self.sent,[])
+        self.assertIn(self.env["SPARSE"],self.env["build_and_queue"](self.request(count=1,speed="sparse"),prepare_only=True)["prompt"])
+
+    def test_sampler_that_breaks_without_cfg_is_refused_before_anything_is_uploaded(self):
+        # *_cfg_pp 는 네거티브 예측이 있어야 하는데 H3 는 CFG 없이 돈다 → 몇 분 뒤 깨진 영상이 나온다
+        for name in ("euler_cfg_pp","res_multistep_ancestral_cfg_pp"):
+            with self.assertRaisesRegex(ValueError,"결과 영상이 깨집니다"):
+                self.env["build_and_queue"](self.request(sampler=name,count=1))
+        self.assertEqual((self.uploaded,self.sent),([],[]))
+        self.env["build_and_queue"](self.request(sampler="res_multistep",count=1))
+        self.assertEqual(self.sent[-1][1]["prompt"][self.env["SAMPLER"]]["inputs"]["sampler_name"],"res_multistep")
+
+    def test_folder_reference_photos_are_stored_upright_too(self):
+        image=Image.new('RGB',(32,16),(120,140,160));exif=Image.Exif();exif[274]=8
+        stream=io.BytesIO();image.save(stream,format='JPEG',exif=exif)
+        photo='data:image/jpeg;base64,'+base64.b64encode(stream.getvalue()).decode()
+        self.env['PHOTO_REFERENCES']={}
+        prepared=self.env['prepare_photo_reference']({'image':photo,'group':'synthetic-folder'})
+        record=self.env['PHOTO_REFERENCES'][prepared['id']]['original']
+        self.assertEqual((record['source_width'],record['source_height']),(16,32))
+        with Image.open(io.BytesIO(self.uploaded[-1])) as stored:
+            self.assertEqual(stored.size,(16,32));self.assertNotIn(274,stored.getexif())
+
+    def test_folder_reference_keeps_the_unknown_format_advice(self):
+        # 폴더 일괄·사진별 추가(/api/photo-references)도 HEIC 안내를 그대로 보인다. 깨진 base64 는 예전 문구
+        self.env['PHOTO_REFERENCES']={}
+        heic='data:image/heic;base64,'+base64.b64encode(b'\x00\x00\x00\x18ftypheic'+bytes(64)).decode()
+        with self.assertRaises(ValueError) as caught:self.env['prepare_photo_reference']({'image':heic,'group':'synthetic-folder'})
+        self.assertIn('HEIC',str(caught.exception));self.assertIn('JPEG',str(caught.exception))
+        with self.assertRaises(ValueError) as caught:self.env['prepare_photo_reference']({'image':'data:image/jpeg;base64,@@@','group':'synthetic-folder'})
+        self.assertEqual(str(caught.exception),'사진을 읽지 못했습니다.')
+        self.assertEqual(self.env['PHOTO_REFERENCES'],{})
 
     def test_native_cover_crop_keeps_a_round_subject_round_and_has_no_black_padding(self):
         import importlib.util
@@ -368,6 +614,31 @@ class FeatureTests(unittest.TestCase):
         self.assertTrue(all(item['source_width']==10 for item in timeline['items'][1:]))
         self.assertEqual(self.env['HIST_DB'][0]['images'],values)
         self.assertEqual(outcome['face_crops'],{'cropped':len(self.photos)-1,'original':0})
+
+    def test_history_records_the_area_of_supplementary_photos_for_the_time_estimate(self):
+        # H3 는 참조 사진을 생성 화소 수까지만 줄여 쓴다: 그보다 큰 사진은 한 장이 1, 작은 크롭은 넓이 비율만큼 든다(사진 1은 세지 않는다)
+        sizes=iter([(512,512),(4000,3000)])
+        self.crop_module.crop_reference=lambda raw,model:(b'face-crop',next(sizes))
+        outcome=self.env['build_and_queue'](self.request(images=self.photos[:3],count=1,face_boost=True,resolution='auto',aspect='4:5'))
+        pixels=outcome['width']*outcome['height']
+        self.assertGreater(pixels,512*512)
+        expected=round(512*512/pixels+1,3)
+        self.assertEqual(outcome['jobs'][0]['ref_area'],expected)
+        self.assertEqual(self.env['HIST_DB'][0]['ref_area'],expected)
+        # 얼굴인식강화 없이 올린 작은 원본도 실제 넓이로 센다
+        self.env['HIST_DB'].clear()
+        plain=self.env['build_and_queue'](self.request(images=self.photos[:3],count=1,resolution='auto',aspect='4:5'))
+        self.assertEqual(plain['jobs'][0]['ref_area'],round((17*9+18*10)/pixels,3))
+        # 순차 추가: 작업마다 사진 1이 바뀌고 나머지가 보조 사진이다
+        self.env['HIST_DB'].clear()
+        self.crop_module.crop_reference=lambda raw,model:(b'face-crop',(4000,3000))
+        rotated=self.env['build_and_queue'](self.request(images=self.photos[:3],photo_sequence=True,count=3,face_boost=True,resolution='auto',aspect='4:5'))
+        self.assertEqual([job['ref_area'] for job in rotated['jobs']],[2.0,2.0,2.0])
+        # 참조 방식이 아니면 참조 토큰이 없다
+        self.env['HIST_DB'].clear()
+        frames=self.env['build_and_queue'](self.request(images=self.photos[:2],mode='FL2VA',count=1))
+        self.assertIsNone(frames['jobs'][0]['ref_area'])
+        self.assertIsNone(self.env['HIST_DB'][0]['ref_area'])
 
     def test_face_boost_never_crops_first_last_frames(self):
         self.crop_module.ensure_available=lambda path:(_ for _ in ()).throw(AssertionError('FL2VA frames are not cropped'))
@@ -628,12 +899,61 @@ class FeatureTests(unittest.TestCase):
             self.assertEqual(json.loads(director['builder_state'])['simple_prompt'],director['prompt'])
             self.assertEqual(saved['prompt'],director['prompt']);self.assertEqual(saved['ui']['shots'],request['ui']['shots'])
 
+    def test_settings_variants_reuse_photos_seed_and_mode_and_label_successful_jobs(self):
+        env = self.env
+        shared = self.photos[:2]
+        first = self.request(model="test-model.safetensors", prompt="synthetic one", steps=4)
+        second = self.request(model="other-model.safetensors", prompt="synthetic two", steps=8)
+        missing = self.request(model="missing.safetensors")
+        variants = [{"name":name,"generation":request}
+                    for name,request in (("first",first),("missing",missing),("second",second))]
+        result = env["queue_settings_variants"]({"images":shared,"mode":"REF2VA","seed":"9007199254740993",
+                                                  "variants":variants,"photo_label":"synthetic.png"})
+        self.assertEqual([(job["settings_bundle"], job["seed"]) for job in result["jobs"]],
+                         [("first",9007199254740993),("second",9007199254740993)])
+        self.assertEqual([item["name"] for item in result["failed"]], ["missing"])
+        self.assertEqual(result["seed"], "9007199254740993")
+        self.assertEqual(len(self.uploaded), len(shared))
+        self.assertEqual(result["jobs"][0]["images"], result["jobs"][1]["images"])
+        self.assertEqual([row["ui"]["settings_bundle"] for row in env["HIST_DB"]], ["first","second"])
+        self.assertEqual([row["ui"]["batch_photo"] for row in env["HIST_DB"]], ["synthetic.png"] * 2)
+        self.assertEqual([row["steps"] for row in env["HIST_DB"]], [4,8])
+        self.assertEqual([row["prompt"] for row in env["HIST_DB"]], ["synthetic one","synthetic two"])
+
+    def test_settings_variants_stop_after_an_uncertain_submission(self):
+        env = self.env
+        build = env["build_and_queue"]
+        def fail_second(request, **options):
+            if request["ui"]["settings_bundle"] == "second":
+                raise OSError("synthetic disconnected request")
+            return build(request, **options)
+        env["build_and_queue"] = fail_second
+        variants = [{"name":name,"generation":self.request()} for name in ("first","second","third")]
+        result = env["queue_settings_variants"]({"images":self.photos[:1],"mode":"I2VA","variants":variants})
+        self.assertEqual([job["settings_bundle"] for job in result["jobs"]], ["first"])
+        self.assertEqual((result["uncertain"], result["uncertain_index"], result["skipped"]), ("second",1,["third"]))
+        self.assertEqual(len(self.sent), 1)
+        self.assertEqual(result["seed"], str(result["jobs"][0]["seed"]))
+
     def test_settings_roundtrip_and_invalid_photo_rejected(self):
         data={"version":1,"f":{"summary":"safe","duration":"5"},"model":{"mode":"REF2VA","loras":{}},"images":self.photos,"seed":"123","shots":[[0,"safe"]]}
         self.env["save_settings"](" saved ",data)
         stored=self.env["_load_json"](self.env["SETTINGS"],{})
         self.assertEqual(stored["saved"]["data"],data)
         with self.assertRaises(ValueError): self.env["save_settings"]("bad",dict(data,images=['data:image/png;base64,\" onerror=bad']))
+
+    def test_named_settings_creation_and_updates_respect_the_loaded_revision(self):
+        save = self.env["save_settings"]
+        original = {"f": {"summary": "original"}, "model": {}, "images": self.photos}
+        changed = dict(original, f={"summary": "updated"})
+        first = save("example", original, None)
+        self.assertTrue(save("example", changed, None)["conflict"])
+        updated = save("example", changed, first["saved_at"])
+        self.assertTrue(updated["ok"])
+        self.assertTrue(save("example", original, first["saved_at"])["conflict"])
+        self.env["delete_settings"]("example")
+        self.assertTrue(save("example", original, updated["saved_at"])["conflict"])
+        self.assertEqual(self.env["_load_json"](self.env["SETTINGS"], {}), {})
 
     def test_settings_rename_preserves_data_timestamp_and_other_entries(self):
         data={'f':{'summary':'synthetic'},'model':{'loras':{}},'images':self.photos}
@@ -697,6 +1017,74 @@ class FeatureTests(unittest.TestCase):
     def test_prompt_without_token_never_measures_faces(self):
         self.env["build_and_queue"](self.request(count=1))
         self.assertEqual(self.direction_calls,[]);self.assertIsNone(self.env["HIST_DB"][0]["face_side"])
+
+    def test_seed_that_cannot_be_reproduced_is_rejected_before_any_upload(self):
+        # 0 은 SeedControl 이 스스로 랜덤을 뽑아 이력의 시드와 실제 시드가 달라진다. 범위 밖·숫자 아님도 등록 전에 거절한다.
+        for seed,count in [("0",1),("-3",1),("abc",1),("1.5",1),(str(2**64),1),(str(2**64-1),2)]:
+            with self.subTest(seed=seed,count=count),self.assertRaisesRegex(ValueError,"시드"):
+                self.env["build_and_queue"](self.request(seed=seed,count=count))
+        for count in (21,-1,"many",float("inf"),"1.5"):
+            with self.subTest(count=count),self.assertRaisesRegex(ValueError,"반복 횟수"):
+                self.env["build_and_queue"](self.request(count=count))
+        self.assertEqual((self.uploaded,self.sent,self.env["HIST_DB"]),([],[],[]))
+
+    def test_history_file_failure_after_the_backend_accepted_never_reports_the_job_as_failed(self):
+        # 대기열에는 이미 들어갔다. 실패로 답하면 화면이 다시 넣어 같은 작업이 두 번 생긴다.
+        def broken(*args):raise PermissionError(13,"synthetic lock")
+        self.env["_save_json"]=broken
+        result=self.env["build_and_queue"](self.request(count=2))
+        self.assertEqual(len(self.sent),2);self.assertEqual([job["id"] for job in result["jobs"]],[pid for pid,_ in self.sent])
+        self.assertEqual([entry["id"] for entry in self.env["HIST_DB"]],[pid for pid,_ in self.sent])   # 메모리의 이력에는 남는다
+        entry=json.loads(json.dumps(self.env["HIST_DB"][0]));pid=entry["id"]
+        edited=self.env["build_and_queue"](dict(entry,edit_id=pid,count=1,prompt="edited synthetic prompt"),reference={"entry":entry,"prompt":self.sent[0][1]["prompt"]})
+        self.assertEqual(edited["id"],pid);self.assertEqual(len(self.edited),1)
+        self.assertEqual(self.env["HIST_DB"][0]["prompt"],"edited synthetic prompt")
+
+    def test_seed_limits_and_blank_seed_are_recorded_exactly(self):
+        top=2**64-1
+        result=self.env["build_and_queue"](self.request(seed=f" {top-1} ",count=2))
+        self.assertEqual([job["seed"] for job in result["jobs"]],[top-1,top])
+        self.assertEqual([payload["prompt"][self.env["SEED"]]["inputs"]["seed_value"] for _,payload in self.sent],[top-1,top])
+        for blank in ("",None,0):
+            with self.subTest(blank=blank):
+                seed=self.env["build_and_queue"](self.request(seed=blank,count=1))["seed"]
+                self.assertTrue(1<=seed<=2**53)
+                self.assertEqual(self.sent[-1][1]["prompt"][self.env["SEED"]]["inputs"]["seed_value"],seed)
+                self.assertEqual(self.env["HIST_DB"][-1]["seed"],seed)
+
+
+class UploadNameTests(unittest.TestCase):
+    """실제 upload(): 같은 사진은 같은 이름으로 올린다(가짜 ComfyUI — 같은 이름·같은 내용이면 그대로, 내용이 다르면 '(1)' 을 붙인다)."""
+    def setUp(self):
+        self.files={};self.requests=[]
+        def comfy(path,data=None,headers=None):
+            self.assertEqual(path,"/upload/image")
+            head,_,rest=data.partition(b"\r\n\r\n");name=re.search(rb'filename="([^"]+)"',head).group(1).decode()
+            raw=rest[:rest.rindex(b"\r\n--")];self.requests.append(name)
+            stem,ext=os.path.splitext(name);index=0
+            while name in self.files and self.files[name]!=raw:
+                index+=1;name=f"{stem} ({index}){ext}"
+            self.files[name]=raw
+            return io.BytesIO(json.dumps({"name":name,"subfolder":"","type":"input"}).encode())
+        self.env={"json":json,"uuid":uuid,"comfy":comfy}
+        function=next(n for n in TREE.body if isinstance(n,ast.FunctionDef) and n.name=="upload")
+        exec(compile(ast.Module(body=[function],type_ignores=[]),"upload","exec"),self.env)
+
+    def test_same_photo_keeps_one_name_and_one_file(self):
+        first=self.env["upload"](b"synthetic photo bytes","png")
+        self.assertRegex(first,r"^simpleui_[0-9a-f]{10}\.png$")        # 갤러리·이력이 알아보는 이름 형식 그대로
+        self.assertEqual(self.env["upload"](b"synthetic photo bytes","png"),first)
+        self.assertEqual(list(self.files),[first])
+        other=self.env["upload"](b"another synthetic photo","png")
+        self.assertNotEqual(other,first);self.assertRegex(other,r"^simpleui_[0-9a-f]{10}\.png$")
+
+    def test_a_name_clash_with_a_different_photo_falls_back_to_a_random_name(self):
+        import hashlib
+        raw=b"synthetic photo bytes";clash=f"simpleui_{hashlib.sha256(raw).hexdigest()[:10]}.jpg"
+        self.files[clash]=b"a different photo that happens to share the short name"
+        stored=self.env["upload"](raw,"jpg")
+        self.assertRegex(stored,r"^simpleui_[0-9a-f]{10}\.jpg$");self.assertNotEqual(stored,clash)
+        self.assertEqual(self.files[stored],raw);self.assertEqual(self.files[clash],b"a different photo that happens to share the short name")
 
 
 if __name__=="__main__": unittest.main()

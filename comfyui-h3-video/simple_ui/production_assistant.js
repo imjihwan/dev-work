@@ -6,7 +6,7 @@
 })(function(){
   'use strict';
   function progressText(state,elapsed,prefix=''){
-    const phases={prepare:'앱 정보 준비',model:'Grok 응답 대기',read:'필요한 정보 조회',research:'외부 레퍼런스 검색',resolve:'조작 방법 다시 찾는 중',validate:'변경안 검사'};
+    const phases={prepare:'앱 정보 준비',model:'Grok 응답 대기',read:'필요한 정보 조회',research:'외부 레퍼런스 검색',resolve:'조작 방법 다시 찾는 중',connect_story:'이어붙이기 편집기 자동 연결',story_review:'시나리오를 원래 요청과 대조 중',validate:'변경안 검사'};
     const stages={starting:'Grok 연결 준비',waiting:'Grok 응답 대기',thinking:'추론 중',answer:'답변 작성 중',check:'응답 형식 확인'};
     const phase=state.phase==='model'&&Object.hasOwn(stages,state.cli_stage)?stages[state.cli_stage]:phases[state.phase]||'진행 상태 확인';
     const round=Math.min(5,Math.max(0,Number(state.round)||0)),parts=[prefix,phase,round?round+'차 응답':'',Number.isFinite(elapsed)?'전체 '+Math.max(0,Math.floor(elapsed))+'초':''];
@@ -64,18 +64,58 @@
       if(view&&win.getComputedStyle?.(parent).display==='none')win.document.querySelector('#mobileViews [data-view="'+view+'"]')?.click();
     }
   }
-  function collect(win,refs){
-    const controls=[],nodes=new Map(),documents=[{win,page:'main',scope:win.document.body}];
+  function wantsStory(message){
+    if(/이어\s*(?:붙|만들|생성)|긴\s*영상|(?:클립|구간)\s*병합/.test(message))return true;
+    if(/일반\s*영상|단일\s*영상|영상\s*1편/.test(message))return false;
+    if(/\b(?:[2-9]|1\d|2[0-4])\s*편(?:으)?로|(?:몇|다음|나머지|첫)\s*편|편별\s*(?:길이|프롬프트)|\d+\s*개\s*(?:클립|구간)/.test(message))return true;
+    const duration=message.match(/(?:총|전체)\s*(\d+(?:\.\d+)?)\s*(초|분)/);
+    return !!duration&&Number(duration[1])*(duration[2]==='분'?60:1)>15;
+  }
+  function isWholeStoryBrief(message){
+    return !/(?:검토|제안|추천|설명)만|(?:저장|적용|반영|수정)(?:은|은\s*일단)?\s*(?:하지\s*마|하지\s*말|하지\s*않|없이)|(?:먼저|일단)\s*(?:검토|제안|추천|설명)|(?:어떻게|가능해|가능한가)[?？]?\s*$/.test(message)
+      && !/^\s*\d+\s*(?:번(?:\s*(?:편|클립))?|편|클립)\s*(?:만|의|에서)/.test(message);
+  }
+
+  async function ensureStoryEditor(win){
+    const frame=win.document.getElementById('storyFrame');
+    if(!frame)return;
+    const bridge=await new Promise((resolve,reject)=>{
+      let timer;
+      const finish=(value,error)=>{
+        frame.removeEventListener('load',onLoad);win.clearTimeout(timer);
+        if(error)reject(error);else resolve(value);
+      };
+      const onLoad=()=>{
+        try{
+          const current=frame.contentWindow;
+          const editor=current?.location.origin===win.location.origin?current.H3ProductionBridge:null;
+          if(editor)Promise.resolve(editor.ready).then(
+            ready=>ready===false?finish(null,Error('이어붙이기 편집기를 초기화하지 못했습니다. 잠시 뒤 다시 요청해 주세요.')):finish(editor),
+            ()=>finish(null,Error('이어붙이기 편집기를 초기화하지 못했습니다. 잠시 뒤 다시 요청해 주세요.')));
+        }catch{}
+      };
+      frame.addEventListener('load',onLoad);
+      timer=win.setTimeout(()=>finish(null,Error('이어붙이기 편집기 연결이 지연되고 있습니다. 잠시 뒤 다시 요청해 주세요.')),12000);
+      if(!frame.getAttribute('src'))frame.src='/story';
+      else onLoad();
+    });
+    return bridge;
+  }
+
+  function collect(win,refs,includeHiddenStory=true,onlyPage=null){
+    const controls=[],nodes=new Map(),documents=[{win,page:win.H3ProductionBridge?.page||'main',scope:win.document.body}];
     // Main controls remain addressable when a gallery/story tab is active.
     for(const frame of win.document.querySelectorAll('iframe')){
+      if(frame.id==='storyFrame'&&frame.hidden&&!includeHiddenStory)continue;
       try{if(frame.contentWindow.location.origin===win.location.origin&&frame.contentDocument?.body)documents.push({win:frame.contentWindow,page:frame.id==='storyFrame'?'story':'gallery',scope:frame.contentDocument.body});}catch{}
     }
     const bridges=[],contexts=[];
     for(const doc of documents){
+      if(onlyPage&&doc.page!==onlyPage)continue;
       const actionMode=doc.page==='main'?doc.win.document.getElementById('actionMode')?.value:null;
       if(doc.win.H3ProductionBridge){doc.win.H3ProductionBridge.beforeSnapshot?.();bridges.push({page:doc.page,bridge:doc.win.H3ProductionBridge});contexts.push({page:doc.page,...(doc.win.H3ProductionBridge.context?.()||{}),statuses:[...doc.scope.querySelectorAll('[role=status],.status,#queueFeedback')].filter(node=>!node.closest('#h3ProductionPanel')&&!blocked(node,doc.win)).slice(0,20).map(node=>({id:node.id||'',text:tidy(node.textContent).slice(0,2000)}))});}
       for(const node of doc.scope.querySelectorAll('input,textarea,select,button,a[href]')){
-        if(node.closest('#h3ProductionPanel,#h3ProductionToggle')||node.type==='password'||node.type==='hidden'||['cancel','restartCurrent','histClear'].includes(node.id))continue;
+        if(node.closest('#h3ProductionPanel,#h3ProductionToggle')||node.type==='password'||node.type==='hidden'||node.id?.startsWith('handoff')||['cancel','restartCurrent','histClear','openStoryGrok'].includes(node.id))continue;
         const shot=node.closest('.shot'),inShots=!!node.closest('#shots');
         if(doc.page==='main'&&(actionMode==='single'&&(inShots||node.id==='addShot')||actionMode==='timeline'&&node.id==='actionText'))continue;
         const tag=node.tagName.toLowerCase();
@@ -92,7 +132,9 @@
         const labels=node.labels?[...node.labels].map(label=>tidy(label.textContent)).join(' '):'';
         const fieldLabels={subject:'1. 기본적으로 누가/무엇이 나오나',summary:'2. 내용 한 줄 요약',actionText:'2. 내용·장면별 동작 (통합 입력)',style:'장소·분위기·카메라',keep:'사진에서 그대로 유지할 것',final:'최종 프롬프트'};
         const shotNumber=shot?[...shot.parentElement.children].indexOf(shot)+1:0;
-        const fieldId=node.id||(shotNumber?'shot-'+shotNumber+'-'+(type==='textarea'?'action':type==='number'?'time':'delete'):'');
+        const clipIndex=doc.page==='story'&&shotNumber?/^(?:shots)(\d+)$/.exec(shot.parentElement.id)?.[1]:null;
+        const shotId=(clipIndex==null?'shot-':'story-shot-'+clipIndex+'-')+shotNumber+'-'+(type==='textarea'?'action':type==='number'?'time':'delete');
+        const fieldId=node.id||(shotNumber?shotId:'');
         const shotLabel=shotNumber?'2. 장면 '+shotNumber+' '+(type==='textarea'?'동작':type==='number'?'시작 시각(초)':'삭제'):'';
         const label=(shotLabel||fieldLabels[fieldId]||labels||node.getAttribute('aria-label')||node.title||(type==='button'||type==='link'?tidy(node.textContent):node.id||node.placeholder||type)).slice(0,200);
         const row=node.closest('[data-l],[data-m],[data-id]');
@@ -118,19 +160,36 @@
       if(item.images&&(item.images.length!==now?.length||item.images.some((image,index)=>image!==now[index])))throw Error('요청 후 사진 선택이 바뀌었습니다. 다시 요청해 주세요.');
     }
   }
+  function isPromptInput(record){
+    const entry=record?.entry;
+    return entry?.page==='main'&&entry.type==='textarea'&&
+      (['subject','summary','style','keep','sound','music','actionText','final'].includes(entry.id)||/^shot-\d+-action$/.test(entry.id));
+  }
+  function checkActionEditor(record,snapshot){
+    if(record.entry.page!=='main'||!(/^(actionText|shot-)/.test(record.entry.id)))return;
+    const mode=snapshot.contexts?.find(context=>context.page==='main')?.action_mode;
+    if(mode&&record.win.document.getElementById('actionMode')?.value!==mode)throw Error('동작 입력 방식이 바뀌었습니다. 다시 요청해 주세요.');
+  }
   function preflight(actions,snapshot,guard){
-    if(actions.some(action=>action.kind==='set'||action.kind==='api'&&action.args.includes('$current_')||action.kind==='click'&&['go','priorityGo','sequenceGo','settingsSave','saveProject','bulkEditAll','bulkEdit'].includes(snapshot.nodes.get(action.target)?.entry.id)))checkSources(guard);
+    if(actions.some(action=>action.kind==='set'&&!isPromptInput(snapshot.nodes.get(action.target))||action.kind==='api'&&action.args.includes('$current_')||action.kind==='click'&&['go','priorityGo','sequenceGo','settingsSave','saveProject','autoGenerate','bulkEditAll','bulkEdit'].includes(snapshot.nodes.get(action.target)?.entry.id)))checkSources(guard);
+    if(actions.some(action=>action.kind==='api'&&action.path==='/api/story/save'))checkSources(guard.filter(entry=>entry.page==='story'));
     for(const action of actions){
       if(action.kind==='api')continue;
       const record=snapshot.nodes.get(action.target);
       if(!record||record.node.isConnected===false||record.node.disabled||action.kind==='click'&&blocked(record.node,record.win)&&!canReveal(record.node,record.win))throw Error('조작 대상이 없어졌거나 비활성화됐습니다. 현재 상태로 다시 요청해 주세요.');
-      if(action.kind==='set'&&valueOf(record.node)!==record.entry.value)throw Error('수정할 원문이 바뀌었습니다. 다시 요청해 주세요.');
+      if(action.kind==='set'){
+        checkActionEditor(record,snapshot);
+        if(valueOf(record.node)!==record.entry.value)throw Error('수정할 원문이 바뀌었습니다. 다시 요청해 주세요.');
+      }
     }
   }
-  function setControl(record,action){
+  function setControl(record,action,expected=record.entry.value){
     const {node,win,entry}=record;
     if(node.isConnected===false||node.disabled||node.readOnly)throw Error('입력 대상이 없어졌거나 수정할 수 없는 상태입니다.');
-    const original=valueOf(node),value=replaceOne(original,action.before,action.value);
+    const original=valueOf(node);
+    if(original!==expected)throw Error('수정할 원문이 바뀌었습니다. 다시 요청해 주세요.');
+    const value=replaceOne(original,action.before,action.value);
+    if(original===value)return value;
     if(entry.type==='number'&&value!==''&&!Number.isFinite(Number(value)))throw Error('숫자 입력 형식을 확인해 주세요.');
     if(['checkbox','radio'].includes(entry.type)){
       if(!['true','false'].includes(value))throw Error('체크 상태를 확인해 주세요.');node.checked=value==='true';
@@ -141,6 +200,8 @@
     }
     node.dispatchEvent(new win.Event('input',{bubbles:true}));
     node.dispatchEvent(new win.Event('change',{bubbles:true}));
+    if(isPromptInput(record)&&valueOf(node)!==value)throw Error('입력칸에서 변경된 값을 확인하지 못했습니다.');
+    return valueOf(node);
   }
   function clickControl(record){
     const {node,win}=record;
@@ -155,10 +216,10 @@
     doc.head.appendChild(style);
     const toggle=doc.createElement('button');toggle.id='h3ProductionToggle';toggle.textContent='제작 도우미 · Grok';doc.body.appendChild(toggle);
     const panel=doc.createElement('section');panel.id='h3ProductionPanel';panel.hidden=true;panel.setAttribute('aria-label','Grok 영상 제작 도우미');
-    panel.innerHTML='<header><div class="h3pa-heading"><strong>제작 도우미</strong><span class="h3pa-badge">Grok 4.7</span><select id="h3ProductionEffort" aria-label="응답 방식" title="같은 Grok 4.7의 추론 강도"><option value="low">빠르게</option><option value="medium" selected>균형</option><option value="high">정밀</option><option value="xhigh">최대</option></select></div><div class="h3pa-tools"><button id="h3ProductionNew" title="입력과 작업은 유지하고 새 대화 시작">새 대화</button><button id="h3ProductionExpand" aria-label="대화 전체 화면" aria-pressed="false">넓게</button><button id="h3ProductionClose" aria-label="대화를 접고 작업 화면 보기">접기</button></div></header><div id="h3ProductionLog" role="log" aria-live="polite" aria-label="제작 도우미 대화"><div class="h3pa-welcome" id="h3ProductionWelcome"><strong>영상 작업을<br>대화로 이어가세요</strong><p>프롬프트를 다듬고, 설정과 대기열을 관리하세요. 질문부터 시작해도 됩니다.</p><div class="h3pa-suggestions"><button id="h3ProductionExample1">현재 프롬프트와 설정 설명해줘</button><button id="h3ProductionExample2">대기 항목과 비교하고 싶어</button><button id="h3ProductionExample3">동작과 시간 흐름을 검토해줘</button></div></div><div id="h3ProductionThinking" class="h3pa-thinking" hidden><span id="h3ProductionThinkingText">Grok이 확인하고 있어요</span></div></div><button id="h3ProductionLatest" hidden>최신 대화로 ↓</button><div id="h3ProductionPlanHome" hidden><div id="h3ProductionPlan" class="h3pa-plan" hidden><div class="h3pa-plan-head"><strong>변경안</strong><span id="h3ProductionPlanState" class="h3pa-plan-state">확인 대기</span></div><div id="h3ProductionPlanSteps"></div><div id="h3ProductionPlanActions" class="h3pa-plan-actions"><button id="h3ProductionExecute" hidden>변경안 실행</button></div></div></div><div class="h3pa-composer"><button type="button" id="h3ProductionApplyAll" disabled>현재 프롬프트·설정 전체 대기에 적용</button><div id="h3ProductionBulkStatus" class="h3pa-note" role="status" hidden></div><label for="h3ProductionInput" class="h3pa-note">이어 할 말이나 수정 요청</label><div class="h3pa-compose-box"><textarea id="h3ProductionInput" rows="3" maxlength="8000" placeholder="예: 마지막 동작만 더 천천히 바꿔줘"></textarea><div class="h3pa-send-row"><span class="h3pa-keyhint" id="h3ProductionKeyHint">Enter 전송 · Shift+Enter 줄바꿈</span><div class="h3pa-controls"><button id="h3ProductionCancel" hidden>응답 중지</button><button id="h3ProductionSend">보내기 ↑</button></div></div></div><label class="h3pa-auto"><input type="checkbox" id="h3ProductionAuto">명확하게 요청한 변경은 바로 실행</label><div id="h3ProductionStatus" role="status">입력·최종 프롬프트와 필요한 앱 정보를 참고합니다.</div><div id="h3ProductionStorage" class="h3pa-note">최근 대화·입력은 이 브라우저에 저장됩니다. 새 대화로 지울 수 있습니다.</div></div>';
+    panel.innerHTML='<header><div class="h3pa-heading"><strong>제작 도우미</strong><span class="h3pa-badge">Grok 4.7</span><select id="h3ProductionEffort" aria-label="응답 방식" title="같은 Grok 4.7의 추론 강도"><option value="low">빠르게</option><option value="medium" selected>균형</option><option value="high">정밀</option><option value="xhigh">최대</option></select></div><div class="h3pa-tools"><button id="h3ProductionNew" title="입력과 작업은 유지하고 새 대화 시작">새 대화</button><button id="h3ProductionExpand" aria-label="대화 전체 화면" aria-pressed="false">넓게</button><button id="h3ProductionClose" aria-label="대화를 접고 작업 화면 보기">접기</button></div></header><div id="h3ProductionLog" role="log" aria-live="polite" aria-label="제작 도우미 대화"><div class="h3pa-welcome" id="h3ProductionWelcome"><strong>영상 작업을<br>대화로 이어가세요</strong><p>프롬프트를 다듬고, 설정과 대기열을 관리하세요. 질문부터 시작해도 됩니다.</p><div class="h3pa-suggestions"><button id="h3ProductionExample1">현재 프롬프트와 설정 설명해줘</button><button id="h3ProductionExample2">대기 항목과 비교하고 싶어</button><button id="h3ProductionExample3">동작과 시간 흐름을 검토해줘</button></div></div><div id="h3ProductionThinking" class="h3pa-thinking" hidden><span id="h3ProductionThinkingText">Grok이 확인하고 있어요</span></div></div><button id="h3ProductionLatest" hidden>최신 대화로 ↓</button><div id="h3ProductionPlanHome" hidden><div id="h3ProductionPlan" class="h3pa-plan" hidden><div class="h3pa-plan-head"><strong>변경안</strong><span id="h3ProductionPlanState" class="h3pa-plan-state">확인 대기</span></div><div id="h3ProductionPlanSteps"></div><div id="h3ProductionPlanActions" class="h3pa-plan-actions"><button id="h3ProductionExecute" hidden>변경안 실행</button></div></div></div><div class="h3pa-composer"><button type="button" id="h3ProductionApplyAll" disabled>현재 프롬프트·설정 전체 대기에 적용</button><div id="h3ProductionBulkStatus" class="h3pa-note" role="status" hidden></div><label for="h3ProductionInput" class="h3pa-note">이어 할 말이나 수정 요청</label><div class="h3pa-compose-box"><textarea id="h3ProductionInput" rows="3" maxlength="8000" placeholder="예: 마지막 동작만 더 천천히 바꿔줘"></textarea><div class="h3pa-send-row"><span class="h3pa-keyhint" id="h3ProductionKeyHint">Enter 전송 · Shift+Enter 줄바꿈</span><div class="h3pa-controls"><button id="h3ProductionCancel" hidden>응답 중지</button><button id="h3ProductionSend">보내기 ↑</button></div></div></div><label class="h3pa-auto"><input type="checkbox" id="h3ProductionApplyPrompt" checked>요청한 프롬프트 수정 바로 적용</label><label class="h3pa-auto"><input type="checkbox" id="h3ProductionAuto">그 외 명확한 요청도 바로 실행</label><div id="h3ProductionStatus" role="status">입력·최종 프롬프트와 필요한 앱 정보를 참고합니다.</div><div id="h3ProductionStorage" class="h3pa-note">최근 대화·입력은 이 브라우저에 저장됩니다. 새 대화로 지울 수 있습니다.</div></div>';
     doc.body.appendChild(panel);
     const $=id=>doc.getElementById(id),refs={map:new WeakMap(),next:0};
-    let conversation=[],job=null,pending=null,busy=false,executing=false;
+    let conversation=[],job=null,pending=null,busy=false,executing=false,preparing=false,storyComposer=false;
     const chatKey='h3simple.productionAssistant.chat.v1',draftKey=chatKey+'.draft',rowEntries=new WeakMap();
     let transcript=[],restoring=false;
     let sharedMode=null,sharedRevision=null,sharedSession=null,remoteBusy=false,syncPromise=null,sharedActiveId=null;
@@ -248,6 +309,23 @@
       const heading=doc.createElement('div');heading.className='h3pa-plan-head';heading.textContent=`변경안 · ${state}`;card.appendChild(heading);
       const content=doc.createElement('div');summarySteps(content,steps);card.appendChild(content);row.appendChild(card);
     }
+    function showSavedStory(row,id){
+      if(typeof id!=='string'||!/^[0-9a-f]{32}$/.test(id))return;
+      rowEntries.get(row).story_project=id;
+      const button=doc.createElement('button');button.textContent='저장된 긴 영상 프로젝트 열기';row.appendChild(button);
+      button.onclick=async()=>{
+        button.disabled=true;
+        try{
+          const editor=win.H3ProductionBridge?.page==='story'?win.H3ProductionBridge:await ensureStoryEditor(win);
+          if(!editor?.openProject)throw Error('이어붙이기 편집기를 열지 못했습니다.');
+          if(await editor.openProject(id)){
+            $('storyTab')?.click();
+            openPanel(false);
+          }
+        }catch(error){say(error.message);}
+        finally{button.disabled=false;}
+      };
+    }
     function saveChat(){
       if(restoring)return;
       const draft=$('h3ProductionInput').value.slice(0,8000),inFlight=busy||executing;
@@ -277,6 +355,7 @@
         for(const saved of data.messages.slice(-100)){
           if(!saved||!['user','assistant'].includes(saved.role)||typeof saved.text!=='string')continue;
           const row=log(saved.role,saved.text.slice(0,8000),true,saved.id),entry=rowEntries.get(row);
+          if(saved.role==='assistant')showSavedStory(row,saved.story_project);
           if(saved.role==='assistant'&&Array.isArray(saved.plan?.steps)){
             const steps=saved.plan.steps.slice(0,24).filter(step=>step&&typeof step.label==='string').map(step=>({label:step.label.slice(0,600),changes:(Array.isArray(step.changes)?step.changes:[]).slice(0,24).filter(change=>change&&typeof change.before==='string'&&typeof change.after==='string').map(change=>({before:change.before.slice(0,8000),after:change.after.slice(0,8000)}))}));
             const prior=String(saved.plan.state||'').slice(0,100),state=prior==='확인 대기'?'읽기 전용 · 다시 검토 필요':prior==='실행 중'?'새로고침 전 실행 중 · 상태 확인':prior||'읽기 전용';
@@ -306,6 +385,7 @@
         for(const saved of data.messages.slice(-100)){
           if(!saved||!['user','assistant'].includes(saved.role)||typeof saved.text!=='string')continue;
           const row=log(saved.role,saved.text.slice(0,8000),false,saved.id),entry=rowEntries.get(row);entry.id=String(saved.id||'').slice(0,80);
+          if(saved.role==='assistant')showSavedStory(row,saved.story_project);
           if(saved.role==='assistant'&&Array.isArray(saved.plan?.steps)){
             const steps=saved.plan.steps.slice(0,24).filter(step=>step&&typeof step.label==='string').map(step=>({label:step.label.slice(0,600),changes:(Array.isArray(step.changes)?step.changes:[]).slice(0,24).filter(change=>change&&typeof change.before==='string'&&typeof change.after==='string').map(change=>({before:change.before.slice(0,8000),after:change.after.slice(0,8000)}))}));
             const prior=String(saved.plan.state||'').slice(0,100),state=prior==='확인 대기'?'읽기 전용 · 다시 검토 필요':prior;
@@ -389,7 +469,7 @@
     function resizeComposer(){const input=$('h3ProductionInput');input.style.height='auto';input.style.height=Math.max(64,Math.min(200,Number(input.scrollHeight)||64))+'px';}
     $('h3ProductionInput').addEventListener('input',event=>{resizeComposer();saveChat();event.stopImmediatePropagation?.();});
     $('h3ProductionInput').addEventListener('change',event=>event.stopImmediatePropagation?.());
-    $('h3ProductionAuto').addEventListener('input',event=>event.stopImmediatePropagation?.());
+    for(const id of ['h3ProductionApplyPrompt','h3ProductionAuto'])$(id).addEventListener('input',event=>event.stopImmediatePropagation?.());
     panel.addEventListener('input',event=>event.stopPropagation?.());panel.addEventListener('change',event=>event.stopPropagation?.());
     const coarse=()=>!!win.matchMedia?.('(pointer: coarse)').matches;
     if(coarse())$('h3ProductionKeyHint').textContent='여러 줄 입력 · 보내기 버튼으로 전송';
@@ -404,10 +484,22 @@
       win.dispatchEvent?.(new win.Event('resize'));
     }
     win.visualViewport?.addEventListener('resize',viewport);win.visualViewport?.addEventListener('scroll',viewport);win.addEventListener?.('resize',viewport);
+    $('h3ProductionApplyPrompt').checked=true;
+    try{$('h3ProductionApplyPrompt').checked=win.localStorage.getItem('h3simple.productionAssistant.applyPrompt.v1')!=='false';}catch{}
+    $('h3ProductionApplyPrompt').onchange=event=>{event?.stopImmediatePropagation?.();try{win.localStorage.setItem('h3simple.productionAssistant.applyPrompt.v1',String($('h3ProductionApplyPrompt').checked));}catch{}};
     try{$('h3ProductionAuto').checked=win.localStorage.getItem('h3simple.productionAssistant.auto.v1')==='true';}catch{}
     $('h3ProductionAuto').onchange=event=>{event?.stopImmediatePropagation?.();try{win.localStorage.setItem('h3simple.productionAssistant.auto.v1',String($('h3ProductionAuto').checked));}catch{}};
     toggle.setAttribute('aria-controls','h3ProductionPanel');
     toggle.onclick=()=>{openPanel(true);if(!coarse())$('h3ProductionInput').focus?.({preventScroll:true});};
+    const composer=$('h3ProductionInput'),defaultPlaceholder=composer.placeholder;
+    win.H3ProductionAssistant={
+      openStory(){
+        storyComposer=true;
+        openPanel(true);
+        composer.placeholder='목표 길이와 원하는 흐름을 적어 주세요. 예: 총 30초, 첫 장면부터 마지막 장면까지…';
+        if(!coarse())composer.focus?.({preventScroll:true});
+      }
+    };
     $('h3ProductionClose').onclick=()=>openPanel(false);
     $('h3ProductionExpand').onclick=()=>{full=!full;doc.body.classList?.toggle('h3pa-full',full);$('h3ProductionExpand').textContent=full?'분할 보기':'넓게';$('h3ProductionExpand').setAttribute('aria-pressed',String(full));win.dispatchEvent?.(new win.Event('resize'));scrollChat();};
     let opened=Number(win.innerWidth||0)>=1280;try{const saved=win.localStorage.getItem('h3simple.productionAssistant.open.v1');if(saved==='true'||saved==='false')opened=saved==='true';}catch{}openPanel(opened,false);
@@ -426,7 +518,9 @@
       await sharedInit;if(sharedMode&&!(await syncShared()))return say('공유 대화를 확인한 뒤 다시 실행해 주세요.');
       if(!pending||remoteBusy)return say('다른 기기에서 대화가 갱신됐습니다. 새 변경안을 요청해 주세요.');
       const item=pending;pending=null;executing=true;setPlanState('실행 중');setBusy(true);$('h3ProductionExecute').hidden=true;
-      let completed=0;
+      let completed=0,keptCurrentStory=false;
+      const appliedValues=new Map();
+      const promptOnly=item.plan.actions.every(action=>action.kind==='set'&&isPromptInput(item.snapshot.nodes.get(action.target)));
       try{
         preflight(item.plan.actions,item.snapshot,item.guard);
         for(let index=0;index<item.plan.actions.length;index++){
@@ -437,46 +531,125 @@
             if(action.kind==='api'){
               const bindings={};for(const entry of item.snapshot.bridges){const values=entry.bridge.bindings?.()||{};Object.defineProperties(bindings,Object.getOwnPropertyDescriptors(values));}
               const args=bindArgs(JSON.parse(action.args),bindings);
+              if(index===0&&action.path==='/api/story/save')checkSources(item.guard.filter(entry=>entry.page==='story'));
+              const storyGuard=action.path==='/api/story/save'?sourceGuard({bridges:item.snapshot.bridges.filter(entry=>entry.page==='story')}):[];
               const bulk=action.path==="/api/queue/bulk-edit"||action.path==="/api/production-assistant/patch-queue"&&(args.all_pending||Array.isArray(args.ids));
               if(bulk)win.H3BulkProgress?.prepare();
               const result=await post('/api/production-assistant/execute',{plan_id:item.plan.plan_id,index,args});
               if(!result.ok)throw Error(result.receipt?.message||'실행 결과를 확인하지 못했습니다.');
               if(bulk)win.H3BulkProgress?.complete(result.result||{});
               if(result.result?.failed?.length)throw Error(`일부 항목 ${result.result.failed.length}건은 적용하지 못했습니다. 앱의 대상별 상태를 확인해 주세요.`);
-              for(const entry of item.snapshot.bridges)entry.bridge.afterApi?.(action.path,result.result);
+              try{checkSources(storyGuard);}catch{keptCurrentStory=true;}
+              for(const entry of item.snapshot.bridges)if(!keptCurrentStory||entry.page!=='story')entry.bridge.afterApi?.(action.path,result.result);
             }else{
               const record=item.snapshot.nodes.get(action.target);
               if(!record)throw Error('화면의 대상이 사라졌습니다.');
-              if(action.kind==='set')setControl(record,action);else clickControl(record);
+              if(action.kind==='set'){
+                checkActionEditor(record,item.snapshot);
+                appliedValues.set(action.target,setControl(record,action,appliedValues.get(action.target)??record.entry.value));
+              }else clickControl(record);
               await post('/api/production-assistant/finish',{plan_id:item.plan.plan_id,index,ok:true});
             }
           }catch(error){win.H3BulkProgress?.uncertain();if(action.kind!=='api')try{await post('/api/production-assistant/finish',{plan_id:item.plan.plan_id,index,ok:false});}catch{}throw error;}
           completed++;say(`${completed}/${item.plan.actions.length} 요청 전달`);
         }
         for(const entry of item.snapshot.bridges)entry.bridge.refresh?.();
-        setPlanState('앱에 전달됨');log('assistant',`${completed}개 변경·실행 요청을 앱에 전달했습니다. 생성·재생·파일 선택은 화면의 진행 상태를 확인하세요.`);say('처리했습니다.');
+        if(promptOnly){
+          item.snapshot.bridges.find(entry=>entry.page==='main')?.bridge.flushPromptEdits?.();
+          setPlanState('입력에 반영됨');log('assistant',new Set(appliedValues.keys()).size+'개 입력칸에 변경을 반영했습니다.');say('입력에 반영했습니다.');
+          return;
+        }
+        setPlanState('앱에 전달됨');log('assistant',`${completed}개 변경·실행 요청을 앱에 전달했습니다. 생성·재생·파일 선택은 화면의 진행 상태를 확인하세요.`);say(keptCurrentStory?'서버에 저장했습니다. 저장 중 바꾼 화면 입력은 유지했습니다.':'처리했습니다.');
       }catch(error){setPlanState('중단 · 상태 확인');say(`중단: ${error.message} 이미 전달된 요청은 앱 상태를 확인하세요.`);log('assistant',`실행 결과: ${error.message} 일부 요청이 이미 처리됐을 수 있으므로 자동 재시도하지 않습니다.`);}
       finally{executing=false;setBusy(false);}
     }
     $('h3ProductionExecute').onclick=execute;
     $('h3ProductionSend').onclick=async()=>{
-      const startScrollRevision=scrollRevision;await sharedInit;if(busy||executing)return;if(sharedMode&&!(await syncShared()))return say('공유 대화를 확인한 뒤 다시 요청해 주세요.');if(remoteBusy)return say('현재 응답이 끝난 뒤 이어서 요청해 주세요.');const message=$('h3ProductionInput').value.trim();if(!message)return say('요청을 적어 주세요.');
-      let snapshot,guard;try{snapshot=collect(win,refs);guard=sourceGuard(snapshot);}catch(error){return say(error.message);}
-      const previous=conversation.slice(),auto=$('h3ProductionAuto').checked,effort=$('h3ProductionEffort').value||'medium',began=Date.now();let proposal=null;if(pending){try{preflight(pending.plan.actions,pending.snapshot,pending.guard);proposal={actions:pending.plan.actions};}catch{}}
+      const startScrollRevision=scrollRevision;await sharedInit;if(busy||executing||preparing)return;if(sharedMode&&!(await syncShared()))return say('공유 대화를 확인한 뒤 다시 요청해 주세요.');if(remoteBusy||preparing)return say('현재 응답이 끝난 뒤 이어서 요청해 주세요.');const message=$('h3ProductionInput').value.trim();if(!message)return say('요청을 적어 주세요.');
+      const frame=$('storyFrame');
+      const followup=/^(?:응|ㅇㅇ?|그래|좋아|그렇게(?:\s*(?:해줘|해|적용해줘))?|계속(?:해줘)?|(?:그대로\s*)?(?:반영|적용)(?:해줘|해)?)[.!\s]*$/;
+      const prior=conversation.findLast(turn=>turn.role==='user'&&!followup.test(turn.text));
+      const story=storyComposer||!!frame&&!frame.hidden||win.H3ProductionBridge?.page==='story'||wantsStory(message)||(followup.test(message)&&wantsStory(prior?.text||''));
+      let snapshot,guard;
+      preparing=true;
+      try{
+        if(story&&frame){
+          if(!frame.contentWindow?.H3ProductionBridge)say('이어붙이기 편집기를 연결하고 있습니다…');
+          await ensureStoryEditor(win);
+        }
+        if(win.H3ProductionBridge?.page==='story'&&await win.H3ProductionBridge.ready===false)
+          throw Error('이어붙이기 편집기를 초기화하지 못했습니다. 잠시 뒤 다시 요청해 주세요.');
+        const compose=storyComposer&&isWholeStoryBrief(message);
+        if(compose){
+          const editor=frame?frame.contentWindow?.H3ProductionBridge:win.H3ProductionBridge;
+          say('현재 프로젝트를 저장한 뒤 그록에게 전달합니다.');
+          await editor?.prepareComposition?.();
+        }
+        snapshot=collect(win,refs,story,compose?'story':null);
+        if(story){
+          const context=snapshot.contexts.find(item=>item.page==='story');
+          if(context){
+            context.requested_story=true;
+            if(compose)context.compose_story=true;
+          }
+        }
+        guard=sourceGuard(snapshot);
+      }catch(error){return say(error.message);}
+      finally{preparing=false;}
+      const previous=conversation.slice(),auto=$('h3ProductionAuto').checked,autoPrompt=$('h3ProductionApplyPrompt').checked,effort=$('h3ProductionEffort').value||'medium',began=Date.now();let proposal=null;if(pending){try{preflight(pending.plan.actions,pending.snapshot,pending.guard);proposal={actions:pending.plan.actions};}catch{}}
       archivePlan(true);pending=null;
       const sentRow=log('user',message,startScrollRevision===scrollRevision);$('h3ProductionInput').value='';resizeComposer();setBusy(true);say('현재 화면과 필요한 앱 정보를 확인하고 있습니다…');
       try{
-        const started=await post('/api/production-assistant/start',{message,effort,...(sharedMode?{chat_revision:sharedRevision}:{}),controls:snapshot.controls,contexts:snapshot.contexts,conversation:previous,...(proposal?{proposal}:{})});job=started.id;if(sharedMode&&Number.isInteger(started.chat_revision)){sharedRevision=started.chat_revision;rowEntries.get(sentRow).id=started.chat_user_id;}
+        const storyDefinition=snapshot.bridges.find(entry=>entry.page==='story')?.bridge.storyDefinition?.();
+        let storyTarget=null;
+        if(frame&&!storyDefinition)try{storyTarget=win.localStorage.getItem('h3.story.current');}catch{}
+        const started=await post('/api/production-assistant/start',{message,effort,story_connector:!!frame,...(storyTarget!==null?{story_target:storyTarget}:{}),...(storyDefinition?{story_definition:storyDefinition}:{}),...(sharedMode?{chat_revision:sharedRevision}:{}),controls:snapshot.controls,contexts:snapshot.contexts,conversation:previous,...(proposal?{proposal}:{})});job=started.id;if(sharedMode&&Number.isInteger(started.chat_revision)){sharedRevision=started.chat_revision;rowEntries.get(sentRow).id=started.chat_user_id;}
+        storyComposer=false;composer.placeholder=defaultPlaceholder;
+        let storyAttached=false;
         while(job){
           const response=await win.fetch('/api/production-assistant/status?id='+encodeURIComponent(job),{cache:'no-store'}),state=await response.json();
           if(!response.ok)throw Error(state.error||'도우미 상태를 확인하지 못했습니다.');
           if(!['done','error','cancelled'].includes(state.state)){const status=progressText(state,(Date.now()-began)/1000,effortLabels[effort]);$('h3ProductionThinkingText').textContent=status;say(status);}
+          if(state.phase==='connect_story'&&!storyAttached&&state.state==='generating'){
+            storyAttached=true;
+            const id=job;
+            try{
+              await ensureStoryEditor(win);
+              const connected=collect(win,refs,true,'story');
+              const context=connected.contexts.find(item=>item.page==='story');
+              const bridge=connected.bridges.find(item=>item.page==='story');
+              if(!context||!bridge)throw Error('이어붙이기 편집기를 불러오지 못했어요.');
+              const controls=connected.controls.filter(item=>item.page==='story');
+              const storySnapshot={controls,contexts:[context],bridges:[bridge],
+                nodes:new Map(controls.map(item=>[item.ref,connected.nodes.get(item.ref)]))};
+              const storyGuard=sourceGuard(storySnapshot);
+              const reply=await post('/api/production-assistant/attach-story',{id,controls,contexts:[context],story_definition:bridge.bridge.storyDefinition?.()});
+              if(reply.attached){
+                snapshot={controls:snapshot.controls.filter(item=>item.page!=='story').concat(controls),
+                  contexts:snapshot.contexts.filter(item=>item.page!=='story').concat(context),
+                  bridges:snapshot.bridges.filter(item=>item.page!=='story').concat(bridge),
+                  nodes:new Map([...snapshot.nodes].filter(([,record])=>record.entry.page!=='story').concat([...storySnapshot.nodes]))};
+                guard=guard.filter(item=>item.page!=='story').concat(storyGuard);
+              }
+            }catch{
+              await post('/api/production-assistant/attach-story',{id,unavailable:true});
+            }
+          }
           if(state.state==='done'){
             const plan=state.production,row=log('assistant',plan.reply,true,state.chat_message_id);if(sharedMode&&Number.isInteger(state.chat_revision)){sharedRevision=state.chat_revision;rowEntries.get(row).id=state.chat_message_id;}
             if(plan.actions.length){pending={plan,snapshot,guard};showPlan(plan,row);}
             say(plan.actions.length?'변경안을 확인하거나 실행하세요.':'답변을 받았습니다.');
+            if(state.story_result){
+              showSavedStory(row,state.story_result.id);
+              say('긴 영상 초안을 프로젝트에 저장했습니다.');
+              const editor=guard.find(entry=>entry.page==='story');
+              if(editor)try{checkSources([editor]);editor.bridge.afterApi?.('/api/story/save',state.story_result);}catch{
+                say('서버에 저장했습니다. 화면에서 수정 중인 입력은 유지했습니다.');
+              }
+              saveChat();
+            }
             if(state.chat_error)$('h3ProductionStorage').textContent=state.chat_error;
-            if(auto&&plan.auto_eligible&&plan.actions.length){setBusy(false);await execute();}
+            if(plan.actions.length&&(auto&&plan.auto_eligible||autoPrompt&&plan.auto_prompt)){setBusy(false);await execute();}
             break;
           }
           if(['error','cancelled'].includes(state.state))throw Error(state.error||'도우미 요청이 중단됐습니다.');

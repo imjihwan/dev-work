@@ -1,5 +1,6 @@
 """Text-only prompt drafts using an on-demand, low-priority CPU process."""
 import ctypes
+import http.client
 import json
 import math
 import os
@@ -13,6 +14,7 @@ import urllib.error
 import urllib.request
 import uuid
 from grok_cli import GrokCLI
+from story_workflow import visible_seconds
 
 FIELDS = ("summary", "sound", "music")
 PROTECTED_ENGINES = ("dutchit", "grok")
@@ -58,7 +60,7 @@ If dialogue is requested, preserve its exact words and language inside <d> tags;
 speaker ID only to someone who actually speaks. Never put a speaker ID on a silent actor.
 For partial editing, make only exact requested substring edits; unchanged words,
 whitespace, time values, phase order and all fixed constraints remain byte-for-byte.
-The host may use the same adapter for first/end-frame mode and a four-clip story; obey
+The host may use the same adapter for first/end-frame mode and a variable-length story; obey
 that mode and story_context instead of forcing reference-mode defaults.
 """
 SYSTEM = """You write detailed, executable MiniMax H3 video prompts from a user's idea.
@@ -148,14 +150,29 @@ EDIT_SCHEMA = {"type":"object", "properties":{"edits":{"type":"array", "maxItems
         "before":{"type":"string"},"after":{"type":"string"}},
         "required":["target","index","before","after"],"additionalProperties":False}}},
     "required":["edits"],"additionalProperties":False}
-STORY_SYSTEM = """\nThis is one clip of a four-clip continuous story. Write or minimally edit ONLY the
-clip_index requested (zero-based). Each clip adds about five seconds. The original photo
+STORY_SYSTEM = """\nThis is one clip of a continuous story with 2-24 clips. Write or minimally edit ONLY the
+clip_index requested (zero-based). Use the request's duration for THIS clip, and
+story_context.durations for the other clips; never assume five seconds or four clips.
+Respect the user's chosen pacing, actions, style, camera and sound; make useful creative
+details within the requested scope rather than imposing a fixed narrative formula. The original photo
 defines appearance for all clips. Later clips start from the preceding clip's actual tail;
 never reset to the original pose or repeat completed actions. Use story_context to make
 the current action fit its opening/ending states and the neighboring scenarios. When a
 boundary is blank, plan a plausible handoff without changing another clip's scenario.
 Do not invent a cut, fade, new location, new costume, or camera move beyond fixed constraints. Other clips are context,
 not text to rewrite. Keep actions achievable within this clip's duration.
+story_context.continuity_notes is the shared plan for recurring people, objects and
+spatial relationships. story_context.neighbors contains the adjacent detailed drafts;
+use them to keep hand/contact/object states, motion direction, camera and sound coherent.
+Do not replay an object introduction or action already completed in a previous clip.
+The actual preceding AV tail is authoritative at the seam; planned boundary text does
+not justify teleporting to a different pose. Motion may continue across a seam without
+a pause. Leave achievable time for the handoff; do not add an unnecessary final freeze.
+The request duration is the effective action window after frame alignment. Write local
+visible timestamps only; the host adds any hidden overlap. Keep stable names for the
+same objects and prioritize causal detail over many simultaneous actions. Before
+returning, compare this clip's start/end with its neighbors and fix unintended conflicts
+within this clip. User-requested changes and transformations remain allowed.
 """
 REVIEW_SYSTEM = """영상 프롬프트의 동작과 시간 흐름을 검토한다. JSON만 출력한다.
 문제가 없으면 issues=[]와 status=ok를 반환한다. 억지로 문제를 찾지 않는다.
@@ -563,11 +580,32 @@ def validate_request(body):
     if isinstance(story,dict):
         index=story.get("clip_index")
         scenarios=story.get("scenarios")
-        if type(index) is not int or not 0<=index<4 or not isinstance(scenarios,list) or len(scenarios)!=4 or not all(isinstance(value,str) for value in scenarios):
+        if not isinstance(scenarios,list) or not 2<=len(scenarios)<=24 or type(index) is not int or not 0<=index<len(scenarios) or not all(isinstance(value,str) for value in scenarios):
             raise ValueError("이어 만들기 시나리오 정보를 확인해 주세요.")
-        clean["story_context"]={"clip_index":index,"scenarios":scenarios,
+        durations=story.get("durations",[5]*len(scenarios))
+        if not isinstance(durations,list) or len(durations)!=len(scenarios) or any(isinstance(value,bool) or not isinstance(value,(int,float)) or not math.isfinite(value) or not 1<=value<=15 for value in durations):
+            raise ValueError("각 편의 길이 정보를 확인해 주세요.")
+        clean["story_context"]={"clip_index":index,"scenarios":scenarios,"durations":durations,
             "opening_state":str(story.get("opening_state", "")),"ending_state":str(story.get("ending_state", ""))}
-    if len(json.dumps({key:value for key,value in clean.items() if key != "conversation"},ensure_ascii=False))>16000:
+        notes=story.get("continuity_notes","")
+        if not isinstance(notes,str) or len(notes)>5000: raise ValueError("공통 연결 메모는 5,000자 이내로 입력해 주세요.")
+        neighbors=story.get("neighbors",{})
+        if not isinstance(neighbors,dict): raise ValueError("앞뒤 편의 정보를 확인해 주세요.")
+        adjacent={}
+        for side in ("previous","next"):
+            draft=neighbors.get(side)
+            if draft is None: continue
+            if (side=="previous" and index==0) or (side=="next" and index==len(scenarios)-1): continue
+            if not isinstance(draft,dict) or not isinstance(draft.get("f",{}),dict) or not isinstance(draft.get("shots",[]),list):
+                raise ValueError("앞뒤 편의 프롬프트 형식을 확인해 주세요.")
+            shots=draft.get("shots",[])
+            if len(shots)>100 or any(not isinstance(s,list) or len(s)!=2 or type(s[0]) not in (str,int,float) or not isinstance(s[1],str) for s in shots):
+                raise ValueError("앞뒤 편의 장면 정보를 확인해 주세요.")
+            adjacent[side]={"f":{key:value for key,value in draft.get("f",{}).items() if key in FIELDS and isinstance(value,str)},"shots":json.loads(json.dumps(shots))}
+        clean["story_context"].update(continuity_notes=notes,neighbors=adjacent,requested_duration=duration,
+            visible_duration=visible_seconds(duration,index))
+        clean["duration"]=min(duration,visible_seconds(duration,index))
+    if len(json.dumps({key:value for key,value in clean.items() if key != "conversation"},ensure_ascii=False))>(120000 if "story_context" in clean else 16000):
         raise ValueError("현재 내용이 너무 길어 부분 수정하지 못했습니다. 내용을 줄인 뒤 다시 시도해 주세요.")
     return clean
 
@@ -800,7 +838,8 @@ class PromptHelper:
                     try:
                         with urllib.request.urlopen(base + "/health", timeout=1) as response:
                             ready = response.status == 200
-                    except urllib.error.URLError:
+                    except (OSError, http.client.HTTPException):
+                        # 연결 거부(URLError)뿐 아니라 응답을 기다리다 난 시간 초과·끊김도 '아직 준비 안 됨'이다
                         pass
                     if ready: break
                     time.sleep(.5)
@@ -854,7 +893,7 @@ class PromptHelper:
                     beats={key:{"start":when,"end":draft["shots"][i+1][0] if i+1<len(keys) else request["duration"],
                         "action":text.removeprefix(REFERENCE_APPEARANCE).strip()} for i,(key,(when,text)) in enumerate(zip(keys,draft["shots"]))}
                     try:
-                        response=self._complete(base,DETAIL_SYSTEM,{"idea":request["idea"],"duration":request["duration"],"fixed":request.get("fixed",{}),"beats":beats},detail_schema,1900,.2)
+                        response=self._complete(base,DETAIL_SYSTEM+(STORY_SYSTEM if "story_context" in request else ""),{"idea":request["idea"],"duration":request["duration"],"fixed":request.get("fixed",{}),"beats":beats,**({"story_context":request["story_context"]} if "story_context" in request else {})},detail_schema,1900,.2)
                         expanded=[response.get(key) for key in keys] if isinstance(response,dict) else []
                         if len(expanded)!=len(keys) or not all(isinstance(value,str) and len(value.split())>=24 for value in expanded):
                             raise ValueError("상세 보강 응답을 확인하지 못했습니다.")
@@ -896,7 +935,7 @@ class PromptHelper:
                 if notes:
                     draft["review"]["issues"]=unrequested_issues(notes)+draft["review"]["issues"]
                     if draft["review"]["status"] in ("ok","unavailable"): draft["review"]["status"]="caution"
-            except (OSError,ValueError,KeyError,IndexError,TypeError):
+            except Exception:  # noqa: BLE001 — 검토는 덧붙이는 단계다. 시간 초과(RuntimeError)를 포함해 어떤 실패도 완성된 초안을 버리지 않는다
                 if reason or self.cancel_event.is_set(): raise RuntimeError("검토를 중지했습니다.")
                 draft["review"]={"status":"unavailable","summary":"동작·시간 검토를 완료하지 못했습니다. 현재 내용 검토 버튼으로 다시 요청해 주세요.","issues":unrequested_issues(notes)}
             if reason or self.cancel_event.is_set(): raise RuntimeError("검토를 중지했습니다.")
@@ -906,6 +945,9 @@ class PromptHelper:
         except (OSError, ValueError, KeyError, IndexError, TypeError, RuntimeError) as exc:
             message = reason[0] if reason else str(exc) if isinstance(exc, (ValueError, RuntimeError)) else "프롬프트 도우미가 응답하지 못했습니다. 다시 시도해 주세요."
             final = {"state": "cancelled" if self.cancel_event.is_set() else "error", "error": message}
+        except Exception:  # noqa: BLE001 — 예상 밖 예외에도 작업 상태를 끝낸다. 그대로 두면 '작성 중'으로 남아 다음 요청·번역이 서버를 다시 켤 때까지 막힌다
+            final = {"state": "cancelled" if self.cancel_event.is_set() else "error",
+                     "error": reason[0] if reason else "프롬프트 도우미가 응답하지 못했습니다. 다시 시도해 주세요."}
         finally:
             stop_monitor.set()
             if process and process.poll() is None:

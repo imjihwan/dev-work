@@ -38,7 +38,7 @@ function app(options={}){
   const edit={kind:'set',target:'main:1',before:'7',value:'5',path:'',args:'{}',label:'길이를 5초로 수정'};
   const mounted=P.mount(win);
   const $=id=>doc.getElementById(id);
-  function respond(actions,extra={}){const states=[...(extra.pendingStates||[])];handler=(url,body)=>url.endsWith('/start')?{id:'fake-job'}:url.includes('/status')?(states.length?states.shift():{state:'done',production:{plan_id:'fake-plan',reply:'합성 답변 <img src=x onerror=alert(1)>',intent:'execute',reads:[],actions,auto_eligible:true,...extra}}):url.endsWith('/claim')?{action:actions[body.index]}:{ok:true};}
+  function respond(actions,extra={},savedResult){const {pendingStates=[],storyResult,...plan}=extra,states=[...pendingStates];handler=(url,body)=>url.endsWith('/start')?{id:'fake-job'}:url.includes('/status')?(states.length?states.shift():{state:'done',story_result:storyResult,production:{plan_id:'fake-plan',reply:'합성 답변 <img src=x onerror=alert(1)>',intent:'execute',reads:[],actions,auto_eligible:true,...plan}}):url.endsWith('/attach-story')?{attached:!body.unavailable}:url.endsWith('/claim')?{action:actions[body.index]}:url.endsWith('/execute')?{ok:true,result:savedResult}:{ok:true};}
   return {win,doc,$,duration,final,button,bulkSource,bulkObservers,requests,storage,edit,respond,delays,progressText,mounted,getGenerationReads:()=>generationReads};
 }
 class SharedServer{
@@ -136,6 +136,87 @@ class SharedServer{
   const storyTab=new Node('button',host.doc);storyTab.onclick=()=>{frame.hidden=false;};host.doc.nodes.set('storyTab',storyTab);
   const crossSnapshot=P.collect(host.win,{map:new WeakMap(),next:0}),crossRecord=[...crossSnapshot.nodes.values()].find(record=>record.entry.page==='story'&&record.entry.id==='go');
   assert(crossRecord,'Already-loaded inactive tabs stay addressable');P.clickControl(crossRecord);assert(!frame.hidden);assert.equal(embedded.button.clicks,1);
+  const background=app(),storyEditor=app(),storyFrame=new Node('iframe',background.doc);
+  storyFrame.id='storyFrame';storyFrame.hidden=true;
+  background.doc.nodes.set(storyFrame.id,storyFrame);background.doc.frames.push(storyFrame);
+  let finishStoryLoad,connects=0;
+  storyEditor.win.H3ProductionBridge.context=()=>({mode:'story',active_tab:false,project_id:'synthetic-project',revision:4});
+  storyEditor.win.H3ProductionBridge.ready=new Promise(resolve=>{finishStoryLoad=resolve;});
+  storyFrame.removeEventListener=(name,fn)=>{storyFrame.listeners[name]=(storyFrame.listeners[name]||[]).filter(item=>item!==fn);};
+  Object.defineProperty(storyFrame,'src',{set(value){
+    connects++;storyFrame.setAttribute('src',value);
+    storyFrame.contentWindow=storyEditor.win;storyFrame.contentDocument=storyEditor.doc;
+    storyFrame.dispatchEvent({type:'load'});
+  }});
+  const originalTimeout=background.win.setTimeout;
+  background.win.setTimeout=(fn,delay)=>delay===12000?1:originalTimeout(fn,delay);
+  background.win.clearTimeout=()=>{};
+  background.$('h3ProductionInput').value='긴 영상 시나리오를 총 30초로 구성해줘';
+  const backgroundRequest=background.$('h3ProductionSend').click();
+  await new Promise(setImmediate);
+  assert.equal(connects,1);assert.equal(background.requests.length,0,'Wait for the hidden project to load');
+  finishStoryLoad(true);await backgroundRequest;
+  assert(storyFrame.hidden,'Connecting the story editor must not switch tabs');
+  const storyTarget=background.requests.find(item=>item.url.endsWith('/start')).body.contexts.find(item=>item.page==='story');
+  assert.equal(storyTarget.requested_story,true);assert.equal(storyTarget.project_id,'synthetic-project');
+  background.$('h3ProductionInput').value='그대로 반영해줘';await background.$('h3ProductionSend').click();
+  assert(background.requests.findLast(item=>item.url.endsWith('/start')).body.contexts.some(item=>item.requested_story));
+  background.$('h3ProductionInput').value='일반 영상 길이를 5초로 바꿔줘';await background.$('h3ProductionSend').click();
+  assert(!background.requests.findLast(item=>item.url.endsWith('/start')).body.contexts.some(item=>item.page==='story'));
+  assert.equal(connects,1);
+  let prepared=0;
+  storyEditor.win.H3ProductionBridge.prepareComposition=async()=>{prepared++;};
+  background.$('h3ProductionInput').value='30초. 책상을 지나 블록을 내려놓는다.';
+  background.win.H3ProductionAssistant.openStory();
+  assert.equal(background.$('h3ProductionInput').value,'30초. 책상을 지나 블록을 내려놓는다.');
+  await background.$('h3ProductionSend').click();
+  const dedicated=background.requests.findLast(item=>item.url.endsWith('/start')).body;
+  assert.equal(prepared,1);
+  assert(dedicated.contexts.some(item=>item.compose_story===true));
+  assert(dedicated.controls.every(item=>item.page==='story'));
+  background.win.H3ProductionAssistant.openStory();
+  background.$('h3ProductionInput').value='전체 구성은 검토만 해줘. 저장하지 마.';
+  await background.$('h3ProductionSend').click();
+  assert.equal(prepared,1);
+  assert(!background.requests.findLast(item=>item.url.endsWith('/start')).body.contexts.some(item=>item.compose_story===true));
+  const baseline={common:{model:'fixture-model'},clips:[{scenario:'초안'}]};
+  const storySave={kind:'api',target:'',before:'',value:'',path:'/api/story/save',label:'긴 영상 저장',
+    args:JSON.stringify({id:'synthetic-project',revision:4,definition:'$current_story',composition:{clips:[{scenario:'새 초안'}]}})};
+  const savedStory={id:'synthetic-project',revision:5,definition:{...baseline,clips:[{scenario:'새 초안'}]}};
+  storyEditor.win.H3ProductionBridge.bindings=()=>({current_story:baseline});
+  let editorResult;
+  storyEditor.win.H3ProductionBridge.afterApi=(path,result)=>{editorResult={path,result};};
+  const beforeLateRequest=background.requests.filter(item=>item.url.endsWith('/start')).length;
+  background.respond([storySave],{pendingStates:[{state:'generating',phase:'connect_story',round:1}]},savedStory);
+  background.$('h3ProductionInput').value='아까 얘기한 내용으로 해줘';await background.$('h3ProductionSend').click();
+  const lateStart=background.requests.findLast(item=>item.url.endsWith('/start')).body;
+  assert(lateStart.story_connector&&!lateStart.contexts.some(item=>item.page==='story'));
+  const attached=background.requests.findLast(item=>item.url.endsWith('/attach-story')).body;
+  assert.equal(attached.id,'fake-job');assert.equal(attached.contexts[0].project_id,'synthetic-project');
+  assert(attached.controls.every(item=>item.page==='story'));
+  assert.equal(background.requests.filter(item=>item.url.endsWith('/start')).length,beforeLateRequest+1);
+  assert(!background.requests.some(item=>item.url.endsWith('/execute')));
+  await background.$('h3ProductionExecute').click();
+  const sentSave=background.requests.findLast(item=>item.url.endsWith('/execute')).body;
+  assert.deepEqual(sentSave.args.definition,baseline);
+  assert.equal(sentSave.args.revision,4);
+  assert.deepEqual(editorResult,{path:'/api/story/save',result:savedStory});
+  assert(storyFrame.hidden,'Applying a saved story from chat must not switch tabs');
+  const serverSaved={...savedStory,id:'8'.repeat(32)};
+  storyEditor.win.H3ProductionBridge.storyDefinition=()=>baseline;
+  let openedProject;
+  storyEditor.win.H3ProductionBridge.openProject=async id=>{openedProject=id;return true;};
+  let shownStory=false;
+  const openStoryTab=new Node('button',background.doc);openStoryTab.onclick=()=>{shownStory=true;};background.doc.nodes.set('storyTab',openStoryTab);
+  const executesBefore=background.requests.filter(item=>item.url.endsWith('/execute')).length;
+  background.respond([],{storyResult:serverSaved,pendingStates:[{state:'generating',phase:'connect_story',round:1}]});
+  background.$('h3ProductionInput').value='아까 얘기한 내용으로 해줘';await background.$('h3ProductionSend').click();
+  assert.deepEqual(background.requests.findLast(item=>item.url.endsWith('/attach-story')).body.story_definition,baseline);
+  assert.equal(background.requests.filter(item=>item.url.endsWith('/execute')).length,executesBefore);
+  assert.deepEqual(editorResult,{path:'/api/story/save',result:serverSaved});
+  assert(background.$('h3ProductionExecute').hidden);
+  const savedButton=background.$('h3ProductionLog').children.flatMap(row=>row.children).find(node=>node.textContent==='저장된 긴 영상 프로젝트 열기');
+  await savedButton.click();assert.equal(openedProject,serverSaved.id);assert(shownStory);
   const slider=new Node('input',a.doc);slider.type='range';slider.value='0.5';slider.title='강도';slider.setAttribute('min','0');slider.setAttribute('max','2');slider.setAttribute('step','0.05');slider.closest=selector=>selector.includes('[data-l]')?{getAttribute:key=>key==='data-l'?'SyntheticLoRA.safetensors':null}:null;a.doc.appControls.push(slider);
   const lora=P.collect(a.win,{map:new WeakMap(),next:0}).controls.find(item=>item.item_id==='SyntheticLoRA.safetensors');assert(lora&&lora.type==='number');assert.equal(lora.step,'0.05');assert.equal(lora.max,'2');
 
@@ -231,8 +312,9 @@ class SharedServer{
   assert(!resumedPage.$('h3ProductionThinkingText').textContent.includes('PRIVATE'));
   resumedServer.data.active.cli_stage='answer';await resumedPage.mounted.sync();assert(resumedPage.$('h3ProductionThinkingText').textContent.includes('답변 작성 중'));
   await resumedPage.$('h3ProductionCancel').click();assert.equal(resumedPage.requests.find(item=>item.url.endsWith('/cancel')).body.id,'synthetic-existing-job','Reloaded page cancellation targets only the known helper request');
-  resumedServer.data.active=null;resumedServer.data.messages.push({id:'restored-completion',role:'assistant',text:'새로고침 후 완료된 합성 답변'});resumedServer.data.revision++;await resumedPage.mounted.sync();
+  resumedServer.data.active=null;resumedServer.data.messages.push({id:'restored-completion',role:'assistant',text:'새로고침 후 완료된 합성 답변',story_project:'a'.repeat(32)});resumedServer.data.revision++;await resumedPage.mounted.sync();
   assert(resumedPage.$('h3ProductionThinking').hidden);assert(resumedPage.$('h3ProductionCancel').hidden);assert(!resumedPage.$('h3ProductionSend').disabled);assert(resumedPage.$('h3ProductionStatus').textContent.includes('처리가 끝났'));assert(resumedPage.$('h3ProductionLog').textContent.includes('완료된 합성 답변'));
+  assert(resumedPage.$('h3ProductionLog').textContent.includes('저장된 긴 영상 프로젝트 열기'));
   assert(!P.progressText({phase:'read',cli_stage:'thinking',cli_signals:42},12).includes('추론 중'),'App reads do not show an old model stage');
   assert(!P.progressText({phase:'model',cli_stage:'PRIVATE_THOUGHT',cli_signals:'PRIVATE'},12).includes('PRIVATE'));
   console.log('Production assistant UI passed: live stages, shared progress, resumed request progress/cancel/completion, unread notifications and non-replayed actions.');

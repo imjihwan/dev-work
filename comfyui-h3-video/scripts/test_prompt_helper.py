@@ -16,6 +16,37 @@ SPEC.loader.exec_module(HELPER)
 
 
 class PromptHelperTests(unittest.TestCase):
+    def test_story_neighbors_and_shared_notes_reach_review_without_media(self):
+        draft={'f':{'summary':'A block is held in the left hand.','sound':'Room tone.','style':'Discard this unrelated field.'},
+            'shots':[['0','The left hand holds the blue block.'],['4','The block is above the table.']],
+            'images':['PRIVATE_IMAGE'],'video':'PRIVATE_VIDEO'}
+        story={'clip_index':1,'scenarios':['Lift the block.','Lower it.','Release it.'],'durations':[5,1,5],
+            'continuity_notes':'The same blue block and right-side table.',
+            'neighbors':{'previous':draft,'next':draft,'unrelated':{'secret':'PRIVATE_OTHER'}}}
+        request=HELPER.validate_request({'idea':'Lower the same block.','duration':1,'story_context':story})
+        self.assertAlmostEqual(request['duration'],17/24)
+        self.assertEqual(request['story_context']['requested_duration'],1)
+        self.assertEqual(request['story_context']['neighbors']['previous']['shots'],draft['shots'])
+        self.assertNotIn('PRIVATE',json.dumps(request))
+        self.assertNotIn('style',request['story_context']['neighbors']['previous']['f'])
+        review=HELPER.review_candidate(request,{'f':{'summary':'Lower the block.'},'shots':[[0,'Lower it.']]})
+        self.assertEqual(review['story_context']['continuity_notes'],story['continuity_notes'])
+        self.assertAlmostEqual(review['timeline'][0]['available_seconds'],round(17/24,3))
+        with self.assertRaises(ValueError):HELPER.validate_request({'idea':'Continue.','story_context':{**story,'continuity_notes':[]}})
+        first=HELPER.validate_request({'idea':'Lift.','story_context':{**story,'clip_index':0}})
+        self.assertNotIn('previous',first['story_context']['neighbors'])
+
+    def test_story_context_supports_variable_lengths_and_count(self):
+        story={'clip_index':5,'scenarios':['Synthetic action']*6,'durations':[1,2.5,5,8,10,15]}
+        request=HELPER.validate_request({'idea':'Continue naturally.','duration':15,'story_context':story})
+        self.assertEqual(request['story_context']['durations'],story['durations'])
+        self.assertEqual(request['story_context']['clip_index'],5)
+        for changes in ({'clip_index':6},{'durations':[5]*4},{'durations':[True]*6},{'scenarios':['one']}):
+            with self.subTest(changes=changes),self.assertRaises(ValueError):
+                HELPER.validate_request({'idea':'Continue.','story_context':{**story,**changes}})
+        old=HELPER.validate_request({'idea':'Continue.','story_context':{'clip_index':1,'scenarios':['']*4}})
+        self.assertEqual(old['story_context']['durations'],[5]*4)
+
     def test_dutchit_keeps_existing_contract_and_rejects_unsupported_choices(self):
         fixed={'subject':'  Synthetic identity.\n','style':'Initial continuous zoom, then hold.  ','keep':'Same face and outfit.\n'}
         request=HELPER.validate_request({'idea':'Slide a block.','engine':'dutchit','duration':5,'one_take':True,'anchor':True,'reference_count':3,'fixed':fixed,'images':['PRIVATE'],'history':'PRIVATE'})
@@ -243,6 +274,20 @@ class PromptHelperTests(unittest.TestCase):
         self.assertEqual(job["draft"]["f"]["summary"],generated["summary"])
         self.assertEqual(job["draft"]["review"]["status"],"caution")
         self.assertNotIn("review",job["draft"]["f"])
+
+    def test_story_detail_expansion_keeps_neighbor_context_and_effective_time(self):
+        generated={"summary":"A block slides.","sound":"Quiet room.","music":"N/A","shots":[{"time":0,"text":"The same block keeps sliding."}]}
+        details="The same block continues sliding along the established path without returning to its starting position. It maintains contact with its existing support while moving steadily forward, then slows smoothly as it approaches the next planned position."
+        story={'clip_index':1,'scenarios':['Start sliding.','Keep sliding.'],'durations':[5,1],
+            'continuity_notes':'The same blue block.','neighbors':{'previous':{'f':{'summary':'The block starts sliding.'},'shots':[['0','The block starts sliding.']]}}}
+        job,complete=self.run_fake_model({'idea':'Continue sliding the block.','duration':1,'detail':True,'story_context':story},
+            [generated,{'beat_1':details},{'status':'ok','summary':'연결 검토 완료','issues':[]}])
+        self.assertEqual(job['state'],'done')
+        self.assertEqual(complete.call_count,3)
+        for call in complete.call_args_list:
+            self.assertEqual(call.args[2]['story_context']['continuity_notes'],'The same blue block.')
+            self.assertIn('previous',call.args[2]['story_context']['neighbors'])
+            self.assertAlmostEqual(call.args[2]['duration'],17/24)
 
     def test_new_draft_is_not_expanded_unless_detail_requested(self):
         generated={"summary":"A block slides slowly.","sound":"Quiet room.","music":"N/A","shots":[{"time":0,"text":"The block moves smoothly then settles."}]}

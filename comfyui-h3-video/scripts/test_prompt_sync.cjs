@@ -24,8 +24,9 @@ context=vm.createContext({console,$:get,FIELDS:fields,images:['synthetic-referen
   poll:jobs=>context.currentJobs=jobs,
   fetch:async(url,options)=>{requests.push({url,body:JSON.parse(options.body)});return{ok:true,json:async()=>({jobs:[{id:'synthetic-new',seed:42,width:640,height:384,model:'synthetic-model',steps:4}],width:640,height:384,model:'synthetic-model',steps:4})};}});
 for(const [id,value] of Object.entries({summary:'A synthetic motion.',style:'Fixed camera.',keep:'Keep original appearance.',sound:'Quiet room tone.',music:'N/A',aspect:'auto',resolution:'draft',duration:'5',count:'1',seed:'42'}))get(id).value=value;
+vm.runInContext(source.slice(source.indexOf('function generationSpeedOptions('),source.indexOf('function drawErosAttention(')),context);
 vm.runInContext(source.slice(source.indexOf('function addShot('),source.indexOf('// 3. 모델')),context);
-vm.runInContext(source.slice(source.indexOf('function captureSettings('),source.indexOf('$("settingsSave").onclick')),context);
+vm.runInContext(source.slice(source.indexOf('function captureSettings('),source.indexOf('// ---------- 설정 묶음 ----------')),context);
 vm.runInContext(source.slice(source.indexOf('async function submitJobs('),source.indexOf('$("go").onclick')),context);
 const directFinal=text=>{get('final').value=text;get('final').oninput();assert.equal(context.manualFinal,true);};
 (async()=>{
@@ -48,9 +49,35 @@ const directFinal=text=>{get('final').value=text;get('final').oninput();assert.e
   context.S.oneTake=false;
   assert(context.build().includes('[Shot 2] At 00:02.000'));
   assert(!context.build().includes('one uninterrupted camera take'),'Explicit multi-shot mode must remain available');
+  context.isRef=()=>false;
+  const multiShotFrames=context.build(2);
+  assert(multiShotFrames.includes('Picture 2 (from Shot 2)'));
+  context.S.oneTake=true;
+  const continuousFrames=context.build(2);
+  assert(continuousFrames.includes('<Picture 2> defines the closing frame'));
+  assert(continuousFrames.includes('gradually reach the closing pose and composition within the same shot'));
+  assert(continuousFrames.includes('No cuts, jump cuts, dissolves, fades or viewpoint resets.'));
+  assert(!/\bShot [12]\b/.test(continuousFrames));
+  assert(continuousFrames.includes('At 00:02.000, continue the same synthetic motion.'));
+  assert(continuousFrames.includes(get('style').value));
+  assert(!context.build(1).includes('<Picture 2>'));
+  context.images.push('synthetic-end-frame');
+  directFinal(multiShotFrames.replace(get('style').value,'Keep this camera path written by the user.'));
+  get('oneTake').checked=true;get('oneTake').onchange();
+  assert(!/\bShot [12]\b/.test(get('final').value));
+  assert(get('final').value.includes('Keep this camera path written by the user.'));
+  assert(get('final').value.includes('one uninterrupted camera take'));
+  get('oneTake').checked=false;get('oneTake').onchange();
+  assert(!get('final').value.includes('one uninterrupted camera take'));
+  assert.equal(context.manualFinal,true);
+  context.manualFinal=false;context.images.pop();context.isRef=()=>true;
   context.S.oneTake=true;get('shots').children.pop();
   get('style').value=originalStyle;get('keep').value='Keep original appearance.';
-  context.images.push('another-synthetic-reference');assert(context.build().includes('<Picture 2>'));assert(!context.build(1).includes('<Picture 2>'));context.images.pop();
+  context.images.push('another-synthetic-reference');
+  assert(context.build().includes('<Picture 2>'));
+  assert(context.build().includes('Never insert an alternate reference photo as a frame, cutaway or new composition.'));
+  assert(!context.build(1).includes('<Picture 2>'));
+  context.images.pop();
   directFinal('A preserved custom final prompt.');context.render();assert.equal(get('final').value,'A preserved custom final prompt.');
   const first=get('shots').children[0];first.querySelector('textarea').value='Updated synthetic movement.';first.oninput();
   assert.equal(context.manualFinal,false);assert(get('final').value.includes('Updated synthetic movement.'));assert(!get('final').value.includes('Previous synthetic movement.'));assert(!get('final').value.includes('preserved custom'));

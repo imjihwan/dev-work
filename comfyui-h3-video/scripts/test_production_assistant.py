@@ -7,7 +7,9 @@ import json
 import os
 from pathlib import Path
 import sys
+import tempfile
 import threading
+import time
 import unittest
 import urllib
 import urllib.parse
@@ -19,6 +21,8 @@ SOURCE=Path(os.environ.get('PRODUCTION_TEST_SOURCE',ROOT/'simple_ui'))
 sys.path.insert(0,str(SOURCE))
 import production_assistant as P
 from bulk_progress import BulkProgress
+from production_chat import ProductionChat
+from story import StoryProjects
 
 
 def control(ref='main:1',value='Original synthetic action.',type='textarea',**extra):
@@ -34,6 +38,353 @@ def plan(actions=None,reads=None,intent='execute'):
 
 
 class PlannerTests(unittest.TestCase):
+    def story_review(self,decision="accept",issues=None,question=""):
+        return {"decision":decision,"intent_summary":"블록을 밀어 책상 가장자리에서 멈추는 영상",
+                "issues":issues or [],"question":question}
+
+    def story_request(self,message="총 10초 분량으로 전체 시나리오 작성해줘",active=True):
+        return P.validate_input({"message":message,"controls":[{**control(ref="story:1"),"id":"scenario0","page":"story"}],
+            "contexts":[{"page":"story","mode":"story","active_tab":active,"project_id":"a"*32,"revision":7}]})
+
+    def story_draft(self):
+        clips=[{"scenario":scenario,"duration":duration,"summary":summary,"sound":"Room tone.","music":"N/A",
+            "shots":[{"time":0,"action":action_text}],"timing_reason":reason}
+            for scenario,duration,summary,action_text,reason in (
+                ("블록을 밀기 시작한다.",3,"The block starts sliding.",
+                 "A hand touches the back face of the block and pushes forward. The block starts sliding without lifting off the table.",
+                 "블록을 밀기 시작하는 짧은 동작입니다."),
+                ("긴 책상을 지나 가장자리 부근에서 멈춘다.",7,"The block stops near the edge.",
+                 "The already moving block slides along the tabletop in the same direction. It slows gradually, stays flat, and stops near its edge.",
+                 "책상을 지나 감속하고 멈출 시간을 확보합니다."))]
+        return {"intent":"execute","question":"","continuity_notes":"Use the same blue block.",
+                "boundaries":["The block rests.","The block is moving.","The block stops."],"clips":clips}
+
+    def test_incomplete_scenario_fields_are_repaired_before_one_reviewed_save(self):
+        request=self.story_request()
+        partial=plan(actions=[action(kind="replace",target="scenario0",value="한글 시나리오")])
+        job=self.run_fake([partial,self.story_draft(),self.story_review()],request)
+        self.assertEqual(job["state"],"done")
+        self.assertEqual(self.helper.grok.complete.call_count,3)
+        first_call=self.helper.grok.complete.call_args_list[0]
+        self.assertEqual(first_call.args[2],P.STORY_DRAFT_SCHEMA)
+        self.assertNotIn("actions",first_call.args[2]["properties"])
+        self.assertNotIn("write_catalog",first_call.args[1])
+        self.writer.assert_not_called()
+        saved_plan=job["production"]
+        self.assertIn("이해한 영상 의도",saved_plan["reply"])
+        self.assertIn("10.12",saved_plan["reply"])
+        self.assertIn("1편 3초",saved_plan["reply"])
+        self.assertIn("2편 7초",saved_plan["reply"])
+        self.assertIn("감속하고 멈출 시간",saved_plan["reply"])
+        identity=saved_plan["plan_id"]
+        claimed=self.manager.claim({"plan_id":identity,"index":0})["action"]
+        args=json.loads(claimed["args"])
+        self.assertEqual((args["id"],args["revision"]),("a"*32,7))
+        args["definition"]={"title":"Synthetic","common":{"model":"unchanged","style":"fixed camera","loras":["test"]},
+                            "clips":[{"seed":"123"}]}
+        result=self.manager.execute_api({"plan_id":identity,"index":0,"args":args})
+        self.assertTrue(result["ok"])
+        _,written,_=self.writer.call_args.args
+        self.assertNotIn("composition",written)
+        self.assertEqual(written["definition"]["common"],{"model":"unchanged","style":"fixed camera","loras":["test"],"continuity_notes":"Use the same blue block."})
+        self.assertEqual(written["definition"]["clips"][0]["seed"],"123")
+        self.assertEqual(len(written["definition"]["clips"]),2)
+        self.assertEqual([clip["duration"] for clip in written["definition"]["clips"]],[3,7])
+        self.assertNotIn("timing_reasons",written["definition"])
+
+    def test_incomplete_language_or_duration_is_rejected_without_partial_writes(self):
+        for failure in ("language","draft","duration","reason","summary"):
+            with self.subTest(failure=failure):
+                candidate=self.story_draft()
+                clip=candidate["clips"][0]
+                if failure=="language":clip["shots"][0]["action"]="블록을 민다."
+                elif failure=="draft":clip.pop("shots")
+                elif failure=="duration":clip["duration"]=5
+                elif failure=="summary":clip["shots"][0]["action"]="THE BLOCK STARTS SLIDING!"
+                else:clip.pop("timing_reason")
+                job=self.run_fake([candidate]*2,self.story_request())
+                self.assertEqual(job["state"],"error")
+                self.assertIn("저장하지 않았습니다",job["error"])
+                if failure=="summary":self.assertIn("영문 동작이 요약을 반복",job["error"])
+                self.writer.assert_not_called()
+
+    def test_copy_only_and_individual_clip_requests_keep_the_normal_editor_path(self):
+        self.assertIsNone(P.story_composition_context(self.story_request(active=False)))
+        self.assertIsNone(P.story_composition_context(self.story_request("3번 편만 시나리오 고쳐줘")))
+        self.assertIsNone(P.story_composition_context(self.story_request("한글 시나리오만 채워줘")))
+
+    def test_background_story_context_is_a_valid_composition_target(self):
+        raw=self.story_request(active=False)
+        raw["contexts"][0]["requested_story"]=True
+        request=P.validate_input(raw)
+        job=self.run_fake([self.story_draft(),self.story_review()],request)
+        self.assertEqual(job["state"],"done")
+        self.assertEqual(self.helper.grok.complete.call_args.kwargs["timeout_cap_s"],600)
+        self.assertEqual(json.loads(job["production"]["actions"][0]["args"])["id"],"a"*32)
+
+    def test_story_discovered_after_first_model_reply_attaches_in_same_request(self):
+        late_action=action(kind="api",path="/api/story/save",
+                           args=json.dumps({"definition":"$current_story","composition":{}}))
+        self.helper.grok.complete.side_effect=[plan(actions=[late_action]),self.story_draft(),self.story_review()]
+        self.helper.job=None
+        job=self.manager.start({"message":"아까 얘기한 내용으로 해줘","controls":[],"story_connector":True})
+        deadline=time.monotonic()+2
+        try:
+            while self.helper.job.get("phase")!="connect_story" and time.monotonic()<deadline:
+                time.sleep(.01)
+            self.assertEqual(self.helper.job.get("phase"),"connect_story")
+            snapshot=self.story_request(active=False)
+            self.assertTrue(self.manager.attach_story({"id":job["id"],"controls":snapshot["controls"],"contexts":snapshot["contexts"]})["attached"])
+            while self.helper.job.get("state")=="generating" and time.monotonic()<deadline:
+                time.sleep(.01)
+            final=self.helper.job
+            self.assertEqual(final["state"],"done",final.get("error"))
+            self.assertEqual(final["id"],job["id"])
+            self.assertEqual(json.loads(final["production"]["actions"][0]["args"])["revision"],7)
+            self.assertEqual(self.helper.grok.complete.call_args_list[1].args[2],P.STORY_DRAFT_SCHEMA)
+            self.assertNotIn(job["id"],self.manager.story_connections)
+            self.writer.assert_not_called()
+        finally:
+            self.helper.cancel_event.set()
+
+    def test_story_compose_button_accepts_a_plain_brief_without_command_words(self):
+        raw=self.story_request("30초. 블록을 책상 끝으로 옮긴 뒤 내려놓는다.")
+        raw["contexts"][0]["compose_story"]=True
+        self.assertIsNotNone(P.story_composition_context(P.validate_input(raw)))
+
+    def test_late_story_request_uses_the_saved_target_if_the_browser_disconnects(self):
+        identity="a"*32
+        saved={"id":identity,"revision":3,"definition":{"title":"Synthetic","common":{"style":"Fixed camera."},
+               "boundaries":["","",""],"clips":[{"seed":"11","scenario":"A retained synthetic scene."},{"seed":"22"}]}}
+        self.manager.load_story=MagicMock(return_value=saved)
+        self.writer.return_value=saved
+        late=action(kind="api",target="",path="/api/story/save",
+                    args=json.dumps({"definition":"$current_story","composition":{}}))
+        self.helper.grok.complete.side_effect=[plan(actions=[late]),self.story_draft(),self.story_review()]
+        self.helper.job=None
+        job=self.manager.start({"message":"아까 얘기한 흐름으로 해줘","controls":[],"story_connector":True,"story_target":identity})
+        deadline=time.monotonic()+2
+        try:
+            while self.helper.job.get("phase")!="connect_story" and time.monotonic()<deadline:time.sleep(.01)
+            self.assertEqual(self.helper.job.get("phase"),"connect_story")
+            self.manager.attach_story({"id":job["id"],"unavailable":True})
+            while self.helper.job.get("state")=="generating" and time.monotonic()<deadline:time.sleep(.01)
+            finished=self.helper.job
+            self.assertEqual(finished["state"],"done",finished.get("error"))
+            self.assertEqual(finished["production"]["actions"],[])
+            self.manager.load_story.assert_called_once_with(identity)
+            self.assertEqual(finished["story_result"]["id"],identity)
+            _,written,_=self.writer.call_args.args
+            self.assertEqual((written["id"],written["revision"]),(identity,3))
+            self.assertEqual([clip["seed"] for clip in written["definition"]["clips"]],["11","22"])
+            self.assertEqual(self.helper.grok.complete.call_args_list[1].args[1]["editor_text"]["style"],"Fixed camera.")
+        finally:
+            self.helper.cancel_event.set()
+
+    def test_story_preserves_exact_user_requested_clip_durations(self):
+        request=self.story_request("총 10초, 첫 편 3초, 둘째 편은 7초로 작성해줘.")
+        incorrect=self.story_draft()
+        incorrect["clips"][0]["duration"]=4
+        incorrect["clips"][1]["duration"]=6
+        final=self.run_fake([incorrect,self.story_draft(),self.story_review()],request)
+        self.assertEqual(final["state"],"done",final.get("error"))
+        self.assertEqual(self.helper.grok.complete.call_args_list[0].args[1]["required_requested_seconds_by_clip"],{1:3,2:7})
+        repaired=json.loads(final["production"]["actions"][0]["args"])["composition"]
+        self.assertEqual([item["duration"] for item in repaired["clips"]],[3,7])
+        self.assertEqual(P.requested_clip_durations("1편에서 3초 동안 움직인다. 마지막 편은 2.5초로.",4),{4:2.5})
+
+    def test_story_revision_preserves_manual_input_and_refreshes_the_actual_prompt(self):
+        request=self.story_request("3번 말고 첫 편 동작을 고쳐줘")
+        context=request["contexts"][0]
+        _,composition=P.story_draft_plan(self.story_draft(),context,request["message"])
+        saved={"title":"Synthetic","common":{"style":"Fixed camera.","keep":"Keep the original clothes."},
+               "boundaries":composition["boundaries"],"clips":composition["clips"]}
+        current=json.loads(json.dumps(saved))
+        current["common"]["keep"]="Keep the original clothes and glasses."
+        current["clips"][1]["draft"]["shots"][0][1]="A blue block gently stops near the edge."
+        proposed=json.loads(json.dumps(saved))
+        proposed["clips"][0]["scenario"]="블록을 손으로 들어 올린다."
+        request["story_definition"]=current
+        self.manager.load_story=MagicMock(return_value={"id":context["project_id"],"revision":7,"definition":saved})
+        self.writer.return_value={"id":context["project_id"],"revision":8}
+        change=plan(actions=[action(kind="api",target="",path="/api/story/save",args=json.dumps({
+             "id":context["project_id"],"revision":7,"definition":proposed}))])
+        motion={"clips":[{"index":0,"summary":"A hand lifts the block.","shots":[{"time":0,"action":"The fingers grasp the block and lift it straight up."}]}]}
+        final=self.run_fake([change,motion],request)
+        self.assertEqual(final["state"],"done",final.get("error"))
+        self.assertEqual(final["production"]["actions"],[])
+        self.assertEqual(self.helper.grok.complete.call_args.args[2],P.STORY_MOTION_SCHEMA)
+        _,stored,_=self.writer.call_args.args
+        definition=stored["definition"]
+        self.assertEqual(definition["common"],current["common"])
+        self.assertEqual(definition["clips"][1],current["clips"][1])
+        final_prompt=P.compose_prompt(definition["common"],definition["clips"][0],0,definition["boundaries"])
+        self.assertIn("lift it straight up",final_prompt)
+        self.assertIn("clothes and glasses",final_prompt)
+        self.assertNotIn("starts sliding without lifting",final_prompt)
+
+    def test_independent_manual_and_grok_edits_to_one_field_are_preserved(self):
+        self.assertEqual(P.retain_current_edits("Gray wall. Close camera.","Blue wall. Close camera.",
+                                               "Gray wall. Far camera."),"Blue wall. Far camera.")
+        with self.assertRaisesRegex(ValueError,"같은 문구"):
+            P.retain_current_edits("Gray wall.","Blue wall.","Gold wall.")
+
+    def test_mixed_generic_story_reply_recovers_in_the_same_request(self):
+        request=self.story_request("아까 얘기한 흐름으로 해줘")
+        request["story_definition"]={"title":"Synthetic","common":{"model":"preserved"},
+                                     "boundaries":["","",""],"clips":[{"seed":"11"},{"seed":"22"}]}
+        self.writer.return_value={"id":"a"*32,"revision":8}
+        mixed=plan(actions=[
+            action(kind="api",target="",path="/api/story/save",
+                   args=json.dumps({"definition":"$current_story","composition":{}})),
+            action(target="story:1",before="Original",value="Partial edit"),
+        ])
+        job=self.run_fake([mixed,self.story_draft(),self.story_review()],request)
+        self.assertEqual(job["state"],"done",job.get("error"))
+        self.assertEqual([call.args[2] for call in self.helper.grok.complete.call_args_list],
+                         [P.SCHEMA,P.STORY_DRAFT_SCHEMA,P.STORY_REVIEW_SCHEMA])
+        self.assertNotIn("write_catalog",self.helper.grok.complete.call_args_list[1].args[1])
+        self.assertEqual(job["production"]["actions"],[])
+        self.writer.assert_called_once()
+        _,saved,_=self.writer.call_args.args
+        self.assertEqual((saved["id"],saved["revision"]),("a"*32,7))
+        self.assertEqual([c["seed"] for c in saved["definition"]["clips"]],["11","22"])
+
+    def test_generic_story_review_revisions_use_the_dedicated_composer(self):
+        request=self.story_request("아까 얘기한 흐름으로 해줘")
+        _,composition=P.story_draft_plan(self.story_draft(),request["contexts"][0],request["message"])
+        generic=plan(actions=[action(kind="api",target="",path="/api/story/save",
+                                     args=json.dumps({"definition":"$current_story","composition":composition}))])
+        first_review=self.story_review("revise",["2편의 마지막 상태를 다시 반영"])
+        job=self.run_fake([generic,first_review,self.story_draft(),self.story_review()],request)
+        self.assertEqual(job["state"],"done",job.get("error"))
+        self.assertEqual(self.helper.grok.complete.call_args_list[2].args[2],P.STORY_DRAFT_SCHEMA)
+        self.assertIn("story_review_feedback",self.helper.grok.complete.call_args_list[2].args[1])
+
+    def test_story_composition_saves_on_the_server_and_survives_chat_reload(self):
+        with tempfile.TemporaryDirectory() as directory:
+            projects=StoryProjects(Path(directory)/"projects",Path(directory)/"output",None,None,None,None,None)
+            baseline={"title":"Synthetic project","common":{"model":"synthetic-model","style":"Fixed camera."},
+                      "boundaries":["","",""],"clips":[{"seed":"123","duration":3},{"seed":"456","duration":7}]}
+            original=projects.save({"definition":baseline})
+            raw=self.story_request()
+            raw["contexts"][0].update(project_id=original["id"],revision=original["revision"],compose_story=True)
+            raw["story_definition"]=baseline
+            request=P.validate_input(raw)
+            self.assertNotIn("story_definition",P.model_request(request))
+            self.writer.side_effect=lambda path,args,queue: projects.save(args)
+            path=Path(directory)/"chat.json"
+            self.manager.chat=ProductionChat(path)
+            self.manager.chat.begin(0,"synthetic",request["message"])
+            self.manager.shared_jobs.add("synthetic")
+
+            # The dedicated write command owns the save decision, even if Grok
+            # calls its completed draft a proposal.
+            final=self.run_fake([{**self.story_draft(),"intent":"propose"},self.story_review()],request)
+            self.assertEqual(final["state"],"done",final.get("error"))
+            self.assertEqual(final["production"]["actions"],[])
+            self.assertIn("프로젝트에 저장",final["production"]["reply"])
+            self.writer.assert_called_once()
+            stored=projects.get(original["id"])
+            self.assertEqual(stored["revision"],original["revision"]+1)
+            self.assertEqual(stored["definition"]["common"]["model"],"synthetic-model")
+            self.assertEqual(stored["definition"]["common"]["style"],"Fixed camera.")
+            self.assertEqual([clip["seed"] for clip in stored["definition"]["clips"]],["123","456"])
+            self.assertIn("The block starts sliding",stored["definition"]["clips"][0]["draft"]["f"]["summary"])
+            last_reply=ProductionChat(path).snapshot()["messages"][-1]
+            self.assertEqual(last_reply["story_project"],original["id"])
+            self.assertNotIn("definition",last_reply)
+
+            stale=self.run_fake([self.story_draft(),self.story_review()],request)
+            self.assertEqual(stale["state"],"error")
+            self.assertIn("다른 기기에서 내용이 바뀌었습니다",stale["error"])
+            self.assertEqual(projects.get(original["id"])["revision"],stored["revision"])
+
+    def test_story_review_only_keeps_a_proposal_with_no_save(self):
+        request=self.story_request()
+        request["story_definition"]={"title":"","common":{},"boundaries":["","",""],"clips":[{},{}]}
+        draft={**self.story_draft(),"intent":"propose"}
+        final=self.run_fake([draft,self.story_review()],P.validate_input(request))
+        self.assertEqual(final["state"],"done")
+        self.assertEqual(len(final["production"]["actions"]),1)
+        self.writer.assert_not_called()
+
+    def test_ui_restart_handoff_keeps_the_reviewed_story_claim_without_applying_it(self):
+        with tempfile.TemporaryDirectory() as directory:
+            chat=ProductionChat(Path(directory)/"chat.json")
+            request=self.story_request()
+            chat.begin(0,"synthetic",request["message"])
+            self.manager.chat=chat
+            self.manager.shared_jobs.add("synthetic")
+            result=self.run_fake([self.story_draft(),self.story_review()],request)
+            saved={"plan":result["production"],"message":result["chat_message_id"],
+                   "turn":"synthetic","created":time.time()}
+            restarted=P.ProductionAssistant(self.helper,self.read,lambda:{},self.item,write_api=self.writer,chat=chat)
+            self.assertTrue(restarted.restore_story_proposal(saved))
+            self.writer.assert_not_called()
+            identity=saved["plan"]["plan_id"]
+            self.assertEqual(restarted.claim({"plan_id":identity,"index":0})["action"]["path"],"/api/story/save")
+            self.assertFalse(restarted.restore_story_proposal(saved))
+
+    def test_story_detail_request_checks_complete_english_drafts(self):
+        request=self.story_request("시나리오에 맞춰 프롬프트 디테일을 늘려줘")
+        self.assertIsNotNone(P.story_composition_context(request))
+        partial=plan(actions=[action(kind="replace",target="scenario0",value="수정된 한글 시나리오")])
+        job=self.run_fake([partial,self.story_draft(),self.story_review()],request)
+        self.assertEqual(job["state"],"done")
+        self.assertEqual(job["production"]["actions"][0]["path"],"/api/story/save")
+        self.assertIn("observable execution",self.helper.grok.complete.call_args.args[0])
+
+    def test_story_review_compares_english_actions_and_repairs_semantic_drift(self):
+        req=self.story_request("총 10초 분량으로 시나리오를 써줘. 블록은 책상 가장자리에서 멈춰야 해.")
+        req["conversation"]=[{"role":"user","text":"파란 블록을 밀어줘."}]
+        req["controls"].append({**control(ref="main:4",value="UNRELATED_MAIN_SENTINEL"),"id":"final"})
+        wrong=self.story_draft()
+        wrong["clips"][1]["shots"][0]["action"]="The block falls off the table."
+        job=self.run_fake([wrong,self.story_review("revise",["2편 영어 동작을 가장자리에 멈추도록 수정"]),
+                           self.story_draft(),self.story_review()],req)
+        self.assertEqual(job["state"],"done")
+        self.assertEqual(self.helper.grok.complete.call_count,4)
+        first_review=self.helper.grok.complete.call_args_list[1]
+        self.assertEqual(first_review.args[2],P.STORY_REVIEW_SCHEMA)
+        self.assertIn("가장자리에서 멈춰야",first_review.args[1]["latest_request"])
+        self.assertIn("falls off",json.dumps(first_review.args[1]["draft"]))
+        self.assertIn("파란 블록을 밀어줘.",first_review.args[1]["earlier_user_messages"])
+        self.assertNotIn("UNRELATED_MAIN_SENTINEL",json.dumps(first_review.args[1]))
+        final=json.loads(job["production"]["actions"][0]["args"])["composition"]
+        self.assertIn("stops near its edge",final["clips"][1]["draft"]["shots"][0][1])
+        self.writer.assert_not_called()
+
+    def test_unresolved_story_mismatch_or_true_ambiguity_has_no_executable_plan(self):
+        candidate=self.story_draft()
+        review=self.story_review("revise",["2편의 마지막 행동이 요청과 다릅니다."])
+        for responses,expected in (
+            ([candidate,review,candidate,review],"마지막 행동"),
+            ([candidate,self.story_review("clarify",question="마지막에 블록을 어디에 두면 될까요?")],"어디에 두면")):
+            with self.subTest(expected=expected):
+                job=self.run_fake(responses,self.story_request())
+                self.assertEqual(job["state"],"done")
+                self.assertEqual(job["production"]["actions"],[])
+                self.assertFalse(job["production"]["auto_eligible"])
+                self.assertIn(expected,job["production"]["reply"])
+                self.writer.assert_not_called()
+
+    def test_story_context_and_structured_save_are_available_to_grok(self):
+        context={'page':'story','mode':'story','project_id':'a'*32,'revision':7,'clip_count':6,
+            'durations':[1,2.5,5,8,10,15],'unsaved_files':True}
+        request=P.validate_input({'message':'6편으로 구성해줘','controls':[],'contexts':[context]})
+        self.assertEqual(P.model_request(request)['contexts'][0]['durations'],context['durations'])
+        self.assertEqual(request['contexts'][0]['revision'],7)
+        self.assertTrue(request['contexts'][0]['unsaved_files'])
+        self.assertAlmostEqual(request['contexts'][0]['visible_durations'][-1],357/24)
+        self.assertAlmostEqual(request['contexts'][0]['action_limits'][0],1)
+        spoofed=P.validate_input({'message':'시간 검토','controls':[],'contexts':[{**context,'visible_durations':[99]*6,'action_limits':[99]*6}]})
+        self.assertEqual(spoofed['contexts'][0]['action_limits'],request['contexts'][0]['action_limits'])
+        invalid=P.validate_input({'message':'길이 고쳐줘','controls':[],'contexts':[{**context,'durations':[float('nan')]*6}]})
+        self.assertNotIn('durations',invalid['contexts'][0])
+        save=action(kind='api',target='',path='/api/story/save',args=json.dumps({'id':'a'*32,'revision':7,'definition':'$current_story'}))
+        self.assertEqual(P.validate_plan(plan(actions=[save]),request)['actions'][0]['path'],'/api/story/save')
+
     def setUp(self):
         self.request=P.validate_input({'message':'문구를 바꿔줘','controls':[control()]})
         self.helper=MagicMock();self.helper.lock=threading.Lock();self.helper.cancel_event=threading.Event()
@@ -121,6 +472,37 @@ class PlannerTests(unittest.TestCase):
             self.assertEqual(validated['kind'],'set');self.assertEqual(validated['before'],original)
             self.assertEqual(P.replacement(original,validated['before'],validated['value']),revised)
             self.assertEqual(source['kind'],'replace');original=revised
+
+    def test_clear_all_scene_actions_without_a_model_call(self):
+        controls = [control(), dict(control(ref="main:2"),id="shot-1-action"),
+                    dict(control(ref="main:3"),id="shot-2-action"),
+                    dict(control(ref="main:4"),id="style")]
+        request=P.validate_input({"message":"장면별 동작을 전부 비워줘","controls":controls,
+                                  "contexts":[{"page":"main","active_tab":True,"action_mode":"timeline"}]})
+        result=self.run_fake([],request)["production"]
+        self.helper.grok.complete.assert_not_called()
+        self.assertTrue(result["auto_prompt"])
+        self.assertEqual([(a["target"],a["value"]) for a in result["actions"]],[("main:2",""),("main:3","")])
+
+    def test_clear_follow_up_uses_previous_named_field(self):
+        controls=[control(),dict(control(ref="main:2"),id="actionText"),dict(control(ref="main:3"),id="style")]
+        request=P.validate_input({"message":"아예 초기화해줘","controls":controls,
+                                  "conversation":[{"role":"user","text":"동작을 천천히 바꿔줘"}]})
+        result=self.run_fake([],request)["production"]
+        self.assertEqual([a["target"] for a in result["actions"]],["main:2"])
+        self.helper.grok.complete.assert_not_called()
+
+    def test_direct_edit_repairs_missing_or_noop_action(self):
+        repair=action(kind="replace",before="",value="New synthetic text.")
+        result=self.run_fake([plan([action(before="Original",value="Original")]),plan([repair],intent="propose")])["production"]
+        self.assertTrue(result["auto_prompt"])
+        self.assertEqual(result["actions"][0]["value"],repair["value"])
+        self.assertEqual(self.helper.grok.complete.call_count,2)
+
+    def test_explicit_review_never_auto_applies_prompt_proposals(self):
+        request=P.validate_input({"message":"동작 수정은 하지 마","controls":[control()]})
+        result=self.run_fake([plan([action()],intent="propose")],request)["production"]
+        self.assertFalse(result["auto_prompt"])
 
     def test_failed_exact_edit_replans_as_whole_replacement_without_writes(self):
         job=self.run_fake([plan([action(before='wrong original')]),plan([action(kind='replace',before='',value='New synthetic action.')])])
@@ -298,6 +680,23 @@ class PlannerTests(unittest.TestCase):
             self.manager._run(self.request,'synthetic',self.helper.cancel_event)
         self.assertEqual(self.helper.job['state'],'error');self.assertIn('900',self.helper.job['error']);self.helper.grok.complete.assert_not_called();self.writer.assert_not_called()
 
+    def test_story_chat_uses_one_ten_minute_budget_across_model_calls(self):
+        clock=[0]
+        budgets=[]
+        request=self.story_request("현재 구성 설명해줘")
+        request["effort"]="medium"
+        def answer(*args,**kwargs):
+            budgets.append((kwargs["effort"],kwargs["timeout_s"],kwargs["timeout_cap_s"]))
+            if len(budgets)==1:
+                clock[0]=375
+                return plan(reads=[{"path":"ui_controls","args":"{}"}])
+            return plan(intent="explain")
+        self.helper.grok.complete.side_effect=answer
+        with patch.object(P.time,"monotonic",side_effect=lambda:clock[0]):
+            self.manager._run(request,"synthetic",self.helper.cancel_event)
+        self.assertEqual(budgets,[("medium",600,600),("medium",225,600)])
+        self.assertEqual(self.helper.job["state"],"done")
+
     def test_large_queue_page_does_not_shorten_local_guards_or_target_access(self):
         rows=[{'id':f'synthetic-{n}','state':'queued','position':n,'pct':0} for n in range(1,1001)]
         snapshot={'items':rows,'pending_count':1000,'running_count':0,'other_count':2}
@@ -463,6 +862,32 @@ class NativeBridgeTests(unittest.TestCase):
         self.env['production_write_api']('/api/production-assistant/patch-queue',{'id':'b','edits':[{'before':'slowly','after':'quickly'}]},snapshot)
         graph=self.replace.call_args.args[1];self.assert_mirrors(graph,graph['director']['inputs']['prompt'])
         self.assertEqual(graph['director']['inputs']['external_prompt_overwrite'],graph['director']['inputs']['prompt'])
+
+    def test_face_side_placeholder_never_reaches_the_queued_graph(self):
+        # 도우미가 최종 프롬프트를 통째로 바꿀 때 {{face_side}} 는 등록 때와 같은 규칙으로 방향 낱말이 된다. 이력의 글은 자리표시를 그대로 둔다.
+        self.with_builder();text='summary: The person looks to the {{face_side}} side of the frame.'
+        def apply(pid,graph,expected_graph):
+            self.raw['queue_pending'][0][2]=graph;return {'prompt_verified':True}
+        self.replace.side_effect=apply
+        cases=[({'used':'left','side':'left','offset':-0.3},{},'left'),          # 등록 때 재 둔 방향
+               (None,{},'right'),                                               # 잴 방법이 없으면 등록 때의 기본값
+               (None,{'judge_face_side':lambda raw:{'side':'left','offset':-0.2,'used':'left'},'input_bytes':lambda name:b'synthetic'},'left'),
+               (None,{'judge_face_side':lambda raw:{'side':'left','offset':-0.2,'used':'left'},'input_bytes':MagicMock(side_effect=OSError('offline'))},'right')]
+        for saved,tools,expected in cases:
+            for bulk in (False,True):
+                with self.subTest(saved=saved,tools=sorted(tools),bulk=bulk):
+                    for name in ('judge_face_side','input_bytes'):self.env.pop(name,None)
+                    self.env.update(tools);self.db[0].pop('face_side',None)
+                    if saved:self.db[0]['face_side']=dict(saved)
+                    snapshot=self.env['production_queue_snapshot']()
+                    snapshot['prompt_hashes']={'b':hashlib.sha256(self.raw['queue_pending'][0][2]['director']['inputs']['prompt'].encode()).hexdigest()}
+                    args={'all_pending':True,'prompt':text} if bulk else {'id':'b','prompt':text}
+                    self.env['production_write_api']('/api/production-assistant/patch-queue',args,snapshot)
+                    graph=self.raw['queue_pending'][0][2];resolved=text.replace('{{face_side}}',expected)
+                    self.assert_mirrors(graph,resolved);self.assertNotIn('{{',json.dumps(graph))
+                    self.assertEqual(self.db[0]['prompt'],text);self.assertEqual(self.db[0]['ui']['final'],text)
+                    self.assertEqual(self.db[0]['face_side']['used'],expected)
+        self.assertEqual(self.env['production_face_side']('no placeholder here',None),('no placeholder here',None))
 
     def test_invalid_builder_or_connected_override_never_submits_or_changes_original(self):
         for bad in ({'builder_state':'bad json'},{'builder_state':'[]'},{'timeline_data':'[]'},{'external_prompt_overwrite':['linked',0]}):

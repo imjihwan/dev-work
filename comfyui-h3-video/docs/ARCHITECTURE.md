@@ -10,7 +10,7 @@
 | `index.html` | 일반 영상 폼, 최종 프롬프트, 사진 순차/개별 추가, 이력, 선택 재생, 탭 전환 |
 | `gallery.py`, `gallery.html` | 갤러리 인덱스·상태·원본 썸네일 캐시, 모바일 목록·재생·재생성 |
 | `prompt_helper.py` · `grok_cli.py` | 로컬 CPU 또는 Grok CLI 계정 로그인 호출, 입력 범위 제한, 요청 부분만 수정, 독립적인 동작/시간 검토 |
-| `story.py`, `story_workflow.py`, `story.html` | 프로젝트 상태, 네 단계 생성·확정·병합, 별도 연속 생성 그래프 어댑터 |
+| `story.py`, `story_workflow.py`, `story.html` | 프로젝트 상태, 2~24편의 생성·확정·병합, 별도 연속 생성 그래프 어댑터 |
 | `template_api.json` | 입력 프롬프트와 참조 사진 목록이 비어 있는 기본 API 그래프 |
 | `*.seed.json` | 최초 실행용 공개 초기 설정. PC별 `cards.json`·`presets.json`과 구분 |
 
@@ -22,15 +22,19 @@
 |---|---|
 | `2730` | Director: 모드·프롬프트·참조 타임라인 |
 | `2739` | SeedControl |
-| `2568` | 결과 저장 |
+| `2568` | 결과 저장. `quality` 는 저장 노드 기본값 20(원래 틀은 25 — 피부 잔결이 뭉개져 실측 후 바꿈, [PERFORMANCE](PERFORMANCE.md)) |
+| `2737` | 샘플링 중 미리보기(KJNodes). 간단 화면은 이 미리보기를 표시하지 않으므로 `tiny_vae: none`·`preview_frames: 1` 로 둔다. 원래 값(`taeh3.safetensors`·120)은 스텝마다 영상 전체를 디코드해 스텝당 약 0.7초가 더 든다(결과 영상은 같다). 간단 화면이 등록한 작업의 미리보기는 등록한 쪽(간단 화면 서버)으로만 전달되므로 값을 되돌려도 ComfyUI 화면에는 나타나지 않는다. ComfyUI 화면에서 직접 실행하는 DaSiWa 워크플로는 이 틀과 무관하게 자기 값을 쓴다 |
 | `1512:2586`, `1512:2588` | 모드별 모델 로더 |
 | `1512:2590`, `1512:2598` | 스텝/스케줄러, 샘플러 |
 | `1512:2692` | video/audio shift. 스케줄러 `1512:2590` 은 이 노드 출력 모델로 sigma 를 만든다(승인된 연결 변경, 서버도 매번 강제). shift 앞 모델에 연결하면 영상 스케줄이 H3 기본값 12 로 고정되고 화면 값은 오디오 환산에만 쓰인다 |
 | `2678` | LoRA 슬롯 |
 | `1512:2701`, `1512:2592`, `1512:2584` | Guide, Guider, video VAE |
 | `9001`, `9002` | 승인된 첫 사진 고정 옵션이 켜졌을 때 추가하는 LoadImage와 frame-zero guide |
+| `9003` | 결과가 같은 속도 노드 `MiniMaxChunkFeedForward`(KJNodes, `chunks` 4). `add_speed_nodes()` 가 shift 노드 `1512:2692` 와 미리보기 노드 `2737` 사이에 끼운다(스케줄러는 그대로 shift 노드를 본다). 피드포워드를 토큰 묶음으로 나눠 순간 메모리를 줄이는 것이라 결과 프레임은 같고, 16GB 카드에서 스텝당 약 6.6% 빠르다. ComfyUI 에 이 노드가 없거나 `SIMPLEUI_CHUNK_FF=0` 이면 넣지 않는다 |
+| `9004`, `9005` | **속도 우선을 고른 작업에만** 넣는, 결과가 달라지는 가속 노드. `9004` = ComfyUI 코어 `BlockSparseAttention`(sol-attn, tau 1.3, 스텝 앞 20% 는 그대로), `9005` = DaSiWa `MiniMaxH3Cache`(기본값). 요청의 `speed` 가 `sparse` 면 `9004`, `sparse_cache` 면 둘 다를 `9003` 뒤·미리보기 노드 앞에 차례로 끼운다. 기본(`speed` 없음)에서는 넣지 않는다. 고른 방식의 노드가 없으면 조용히 빼지 않고 등록을 거절한다. `9005` 는 H3 의 계산 함수를 자기 사본으로 바꿔 끼우므로, 함께 쓰면 `9004` 의 `sink_conditioning`(문구·참조·소리 행 보호)이 적용되지 않는다(노드 순서와 무관) |
+| `9006` | **화질 '기본 + 1.5배 업스케일'을 고른 작업에만** 넣는 노드 `DaSiWaH3TiledUpscale`(DaSiWa, 표시 이름 MiniMaxH3 Enhanced Upscale). `add_upscale()` 이 Segment Prepare `1512:2796` 와 Segment Decode `1512:2671` 사이에 끼운다: 기본 크기로 만든 잠재 영상을 학습된 업스케일 모델(`minimax_h3_latent_upscaler_3d_conv_v1_bf16`)로 1.5배 키우고 같은 조건으로 한 스텝(denoise 0.2) 다듬는다. 소리 잠재는 그대로다. 모델 입력은 속도 노드를 거치기 전의 shift 노드 출력, 조건은 Guider 가 쓰는 것과 같은 것(사진 1 첫 장면 고정을 켰으면 그 조건), 시드는 작업 시드. 노드나 모델 파일이 없는 ComfyUI 에서는 조용히 기본 크기로 만들지 않고 등록을 거절한다. 이어 만들기 그래프에는 넣지 않는다(검증하지 않음) |
 
-네 편 이어 만들기는 `story_workflow.py`에서 그래프 복사본에 연속성 설정을 적용한다. 기본 템플릿 파일을 덮어쓰지 않는다. 자세한 연속 생성 원리는 [STORY](STORY.md)를 참고한다.
+긴 영상 이어 만들기는 `story_workflow.py`에서 그래프 복사본에 연속성 설정을 적용한다. 기본 템플릿 파일을 덮어쓰지 않는다. 자세한 연속 생성 원리는 [STORY](STORY.md)를 참고한다.
 
 ## 3. 대기열과 프롬프트
 

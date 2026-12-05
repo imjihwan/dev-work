@@ -8,11 +8,11 @@ const script = html.match(/<script>([\s\S]*)<\/script>/)[1];
 const section = (start, end) => script.slice(script.indexOf(start), script.indexOf(end, script.indexOf(start)));
 const elements = new Map();
 const $ = id => {
-  if (!elements.has(id)) elements.set(id, {value:'', hidden:true, disabled:false, textContent:'', style:{}, children:[], querySelectorAll:()=>[]});
+  if (!elements.has(id)) elements.set(id, {value:'', hidden:true, disabled:false, textContent:'', style:{}, dataset:{}, children:[], querySelectorAll:()=>[], focus(){}, select(){}, showModal(){this.open=true;}, close(){this.open=false;}});
   return elements.get(id);
 };
 const requests = [];
-let reply = {}, pickedName = 'safe settings', lastApplied, replyHandler=null;
+let reply = {}, lastApplied, replyHandler=null;
 const context = vm.createContext({$, console, setTimeout, clearTimeout, Date, JSON, Map, Set, Object, encodeURIComponent,
   FIELDS:['summary','duration','aspect','resolution'], images:['photo1','photo2','photo3','photo4','photo5'],
   S:{mode:'REF2VA',model:'test-model',steps:4,loras:{},anchor:false,protectPerson:true},
@@ -20,7 +20,7 @@ const context = vm.createContext({$, console, setTimeout, clearTimeout, Date, JS
   editingJobId:null,bulkEditingIds:[],bulkAllEditing:false,queueSubmitting:false,currentJobs:[],pollT0:0,pollGen:0,timer:null,
   HIST:{items:[{id:'a',state:'queued'},{id:'b',state:'queued'},{id:'done',state:'done'}],selected:new Set()},
   HSTATE:{queued:'대기',running:'만드는 중',error:'실패',lost:'결과 없음'},vurl:()=>'/api/video?filename=synthetic.mp4',
-  prompt:()=>pickedName,confirm:()=>true,
+  confirm:()=>true, editingLoad:()=>!!context.editingJobId||context.bulkEditingIds.length>0,
   fetch:async (url,options) => {if(url==='/api/health')return {ok:true,json:async()=>({sequence_face_crop:true})};requests.push({url,body:options?.body ? JSON.parse(options.body) : null});return {ok:true,json:async()=>replyHandler ? replyHandler(url) : reply};},
   isRef:()=>true,runCount:()=>20,withFaceReferenceRules:(text,count)=>text+'|n='+count,sendMode:()=> 'REF2VA', drawGoInfo:()=>context.updateSequenceButton(),
   save:()=>{context.savedMobile=true;},drawSpeed:()=>{context.drawnMobile=true;},setStatus:()=>{},curModel:()=>null,histModelName:x=>x,finished:x=>x.state==='done',
@@ -31,6 +31,7 @@ $('summary').value='safe summary';$('duration').value='5';$('aspect').value='aut
 $('final').value='safe prompt';$('seed').value='100';
 $('shots').children=[{querySelector:s=>({value:s==='input'?'0':'safe scene'})}];
 $('bulkFields').querySelectorAll=()=>[{value:'content'},{value:'video'}];
+vm.runInContext(script.slice(script.indexOf('function generationSpeedOptions('),script.indexOf('function drawErosAttention(')),context);
 vm.runInContext(section('function setMobileOutput()', 'FIELDS.forEach('), context);
 vm.runInContext(section('function captureSettings()', '// ---------- 실행'), context);
 vm.runInContext(section('function updateSequenceButton()', '$("cancelEdit").onclick'), context);
@@ -60,33 +61,57 @@ vm.runInContext(section('function storyModelSettings()', 'function selectAppTab(
   $('aspect').value='auto';$('resolution').value='draft';
   const snapshot=JSON.parse(JSON.stringify(context.captureSettings()));
   assert.equal(snapshot.images.length,5);assert.equal(snapshot.seed,'100');assert.equal(snapshot.final,'safe prompt');
-  reply={items:[]};await $('settingsSave').onclick();
-  assert.equal(requests.at(-1).url,'/api/settings/save');assert.deepEqual(requests.at(-1).body.data,snapshot);
-  context.images.length=0;context.S.steps=99;reply={data:snapshot};
-  await $('settingsList').onclick({target:{closest:()=>({dataset:{setting:'safe settings'}})}});
+  const selectBundle=(name,settingAction)=>$('settingsList').onclick({target:{closest:()=>({dataset:{setting:name,settingAction}})}});
+  const submitName=()=> $('settingsNameForm').onsubmit({preventDefault(){}});
+  await $('settingsSave').onclick();
+  assert($('settingsDialog').open);
+  $('settingsName').value='safe settings';
+  reply={name:'safe settings',saved_at:1};
+  await submitName();
+  assert.equal(requests.at(-1).url,'/api/settings/save');
+  assert.deepEqual(requests.at(-1).body.data,snapshot);
+  assert.equal(requests.at(-1).body.expected_saved_at,null);
+  assert.equal($('settingsActive').textContent,'safe settings');
+  assert($('settingsSave').disabled,'A fresh save should leave a clean bundle');
+  $('summary').value='updated summary';context.refreshSettingsBar();
+  assert.equal($('settingsState').textContent,'수정됨');
+  reply={name:'safe settings',saved_at:2};await $('settingsSave').onclick();
+  assert.equal(requests.at(-1).body.expected_saved_at,1);
+  assert.equal(requests.at(-1).body.data.f.summary,'updated summary');
+  $('settingsSaveAs').onclick();
+  $('settingsName').value='copy';
+  reply={name:'copy',saved_at:3};await submitName();
+  assert.equal(requests.at(-1).body.expected_saved_at,null);
+  assert.equal($('settingsActive').textContent,'copy');
+  reply={items:[{name:'safe settings'},{name:'copy'}]};await $('settingsLoad').onclick();
+  $('settingsSearch').value='copy';$('settingsSearch').oninput();
+  assert(!$('settingsList').innerHTML.includes('safe settings'));
+  $('settingsSearch').value='';$('settingsSearch').oninput();
+  context.images.length=0;context.S.steps=99;reply={data:snapshot,saved_at:4};
+  await selectBundle('safe settings');
   assert.equal(context.images.length,5);assert.equal(context.S.steps,4);assert.equal(lastApplied.seed,'100');
+  assert.equal($('settingsState').textContent,'저장됨');
   const beforeManage=JSON.parse(JSON.stringify(context.captureSettings()));
-  pickedName='renamed settings';
-  replyHandler=url=>url==='/api/settings/rename'?{ok:true,name:pickedName}:{items:[{name:pickedName}]};
-  const renameButton={dataset:{setting:'safe settings',settingAction:'rename'},disabled:false};
-  await $('settingsList').onclick({target:{closest:()=>renameButton}});
-  assert.equal(requests.at(-2).url,'/api/settings/rename');
-  assert.deepEqual(requests.at(-2).body,{name:'safe settings',new_name:'renamed settings'});
-  assert.equal(requests.at(-1).url,'/api/settings');assert(!$('settingsList').hidden);assert(!renameButton.disabled);
+  reply={items:[{name:'safe settings'}]};await $('settingsLoad').onclick();
+  await selectBundle('safe settings','rename');
+  $('settingsName').value='renamed settings';
+  reply={ok:true,name:'renamed settings'};await submitName();
+  assert.equal(requests.at(-1).url,'/api/settings/rename');
+  assert.deepEqual(requests.at(-1).body,{name:'safe settings',new_name:'renamed settings'});
+  assert.equal($('settingsActive').textContent,'renamed settings');
   assert($('settingsList').innerHTML.includes('이름 변경'));assert($('settingsList').innerHTML.includes('data-setting-action="delete"'));
   assert.deepEqual(JSON.parse(JSON.stringify(context.captureSettings())),beforeManage,'Managing stored bundles must not load or change the current form');
-  let before=requests.length;pickedName=null;
-  await $('settingsList').onclick({target:{closest:()=>renameButton}});assert.equal(requests.length,before);
-  const deleteButton={dataset:{setting:'renamed settings',settingAction:'delete'},disabled:false};
-  context.confirm=()=>false;before=requests.length;
-  await $('settingsList').onclick({target:{closest:()=>deleteButton}});assert.equal(requests.length,before);assert(!deleteButton.disabled);
+  await selectBundle('renamed settings','rename');
+  const before=requests.length;$('settingsBack').onclick();assert.equal(requests.length,before);
+  context.confirm=()=>false;
+  await selectBundle('renamed settings','delete');assert.equal(requests.length,before);
   context.confirm=()=>true;
-  replyHandler=url=>url==='/api/settings/delete'?{ok:true,name:'renamed settings'}:{items:[]};
-  await $('settingsList').onclick({target:{closest:()=>deleteButton}});
-  assert.equal(requests.at(-2).url,'/api/settings/delete');assert.deepEqual(requests.at(-2).body,{name:'renamed settings'});
-  assert($('settingsList').innerHTML.includes('저장된 설정이 없습니다.'));assert(!$('settingsList').hidden);
+  reply={ok:true,name:'renamed settings'};await selectBundle('renamed settings','delete');
+  assert.equal(requests.at(-1).url,'/api/settings/delete');assert.deepEqual(requests.at(-1).body,{name:'renamed settings'});
+  assert($('settingsList').innerHTML.includes('저장된 설정이 없습니다.'));
+  assert.equal($('settingsActive').textContent,'선택한 묶음 없음');
   assert.deepEqual(JSON.parse(JSON.stringify(context.captureSettings())),beforeManage);
-  replyHandler=null;pickedName='safe settings';
+  $('settingsClose').onclick();
   reply={jobs:Array.from({length:5},(_,i)=>({id:'seq'+i,seed:100+i,width:768,height:768,steps:4,model:'test-model'}))};
   await context.submitJobs(true);
   const seq=requests.at(-1);assert.equal(seq.url,'/api/generate');assert.equal(seq.body.count,5);
@@ -203,6 +228,18 @@ vm.runInContext(section('function storyModelSettings()', 'function selectAppTab(
   assert.deepEqual(context.currentJobs.map(x=>x.id),['keep']);assert(!context.HIST.selected.has('remove'));
   reply={ids:['keep']};await context.deleteHistoryEntries({all:true});
   assert.equal(context.currentJobs.length,0);assert.equal($('cancel').hidden,true);assert.equal($('restartCurrent').hidden,true);
+  // 끝난 기록 정리는 돌고 있는 진행 표시·완료 집계를 다시 시작하지 않는다
+  let polled=0;const realPoll=context.poll;context.poll=jobs=>{polled++;context.currentJobs=jobs;};
+  context.currentJobs=[{id:'run',state:'running'},{id:'old',state:'done'}];reply={ids:['old'],total:1,active:1};
+  await context.deleteHistoryEntries({states:['done','error','lost']});
+  assert.equal(polled,0,'tidy keeps the running poll');assert.equal(context.currentJobs.length,2);
+  // 지운 영상을 가리키던 '결과 보기'는 사라진다
+  vm.runInContext('var latestResultIds=["x","y"]',context);$('showLatest').hidden=false;
+  context.currentJobs=[{id:'x',state:'done'},{id:'y',state:'done'}];reply={ids:['x']};await context.deleteHistoryEntries({ids:['x']});
+  assert.deepEqual(JSON.parse(vm.runInContext('JSON.stringify(latestResultIds)',context)),['y']);assert.equal($('showLatest').hidden,false);
+  reply={ids:['y']};await context.deleteHistoryEntries({ids:['y']});
+  assert.equal($('showLatest').hidden,true,'deleting every result hides the button');
+  context.poll=realPoll;
   const waitingThumb=context.historyThumb({state:'queued',position:2,images:['first-photo.png','second-photo.png']},0);
   assert(waitingThumb.includes('first-photo.png'));assert(!waitingThumb.includes('second-photo.png'));
   assert(waitingThumb.includes('입력 사진 1'));assert(waitingThumb.includes('대기 2번'));assert(waitingThumb.includes('thumbnail=1'));
@@ -215,7 +252,7 @@ vm.runInContext(section('function storyModelSettings()', 'function selectAppTab(
   const copiedSettings=context.storyModelSettings();
   for(const field of ['subject','style','keep','images','prompt','history'])assert(!(field in copiedSettings));
   assert.equal(copiedSettings.model,context.S.model);
-  assert(html.includes('4편 이어 만들기'));assert(html.includes('id="singleApp"'));assert(html.includes('id="storyFrame"'));
+  assert(html.includes('긴 영상 이어붙이기'));assert(html.includes('id="singleApp"'));assert(html.includes('id="storyFrame"'));
   const ids=[...html.matchAll(/\bid="([^"]+)"/g)].map(x=>x[1]);
   assert.equal(new Set(ids).size,ids.length,'HTML IDs must remain unique');
   assert(!html.includes('id="example"'));assert(html.includes('설정 묶음 저장'));
