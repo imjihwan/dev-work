@@ -785,9 +785,12 @@ class PlannerTests(unittest.TestCase):
         handler=next(item for item in source.body if isinstance(item,ast.ClassDef) and item.name=='H')
         post=next(item for item in handler.body if isinstance(item,ast.FunctionDef) and item.name=='do_POST')
         paths={item.value for item in ast.walk(post) if isinstance(item,ast.Constant) and isinstance(item.value,str) and item.value.startswith('/api/')}
-        paths-={'/api/ui-state'};paths={path for path in paths if not path.startswith('/api/production-assistant/')}
+        # Character-swap forms accept original media and are submitted from their own tab.
+        manual = {'/api/character-swap/', '/api/character-swap/video', '/api/character-swap/generate'}
+        paths-={'/api/ui-state', *manual};paths={path for path in paths if not path.startswith('/api/production-assistant/')}
         self.assertTrue(paths<=P.WRITES.keys())
-        for path in ('/api/video','/api/input','/api/gallery/thumbnail','/api/production-assistant/start'):
+        self.assertFalse(manual & P.WRITES.keys())
+        for path in ('/api/video','/api/input','/api/gallery/thumbnail','/api/production-assistant/start', *manual):
             self.assertNotIn(path,P.READS)
 
 

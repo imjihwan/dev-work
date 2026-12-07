@@ -22,6 +22,7 @@ from local_translate import LocalTranslator, TranslationBusy
 from story import StoryProjects
 from story_vision import StoryEndingAnalyzer
 from gallery import VideoGallery
+import character_swap
 
 BULK_PROGRESS = BulkProgress()
 
@@ -88,9 +89,10 @@ PROGRESS = {}          # prompt_id -> {"classes": {node: class}, "pct": float, "
 PLOCK = threading.Lock()
 STAGES = [  # (class_type 판별, 시작%, 끝%, 이름)
     (lambda c: c == "SamplerCustomAdvanced" or c.startswith("KSampler") and c != "KSamplerSelect", 15, 82, "영상 생성"),
+    (lambda c: c.startswith("SAM3_") or c in ("H3RelayRecoverMasks", "H3RelayExpandMask"), 10, 15, "원본 인물 추적"),
     (lambda c: c == "DaSiWaH3TiledUpscale", 82, 88, "업스케일"),
     (lambda c: "Decode" in c, 82, 95, "디코딩"),
-    (lambda c: "VideoCombine" in c or c in ("SaveVideo", "CreateVideo"), 95, 99, "파일 저장"),
+    (lambda c: "VideoCombine" in c or c in ("SaveVideo", "CreateVideo", "H3RelayFinishWindows"), 95, 99, "파일 저장"),
     (lambda c: "Loader" in c, 2, 10, "모델 불러오기"),
 ]
 
@@ -119,6 +121,11 @@ def _on_message(msg):
         if st is None:
             if t!="execution_start":return
             st=PROGRESS.setdefault(pid,{"classes":{},"pct":0.0,"label":"대기"})
+        node = d.get("node")
+        cls = st["classes"].get(d.get("display_node") or node)
+        if cls is None and isinstance(node, str) and "." in node:
+            # Native EndLoop prefixes copied nodes, e.g. end.0.0.0_sample.
+            cls = st["classes"].get(node.rsplit(".", 1)[-1].partition("_")[2])
         if t == "execution_start":
             st["pct"] = 0.0
             stamp=d.get("timestamp")
@@ -127,10 +134,10 @@ def _on_message(msg):
             st.pop("elapsed_only",None)
             _bump(pid, 1, "시작")
         elif t == "executing" and d.get("node"):
-            lo, _, name = stage_of(st["classes"].get(d["node"]))
+            lo, _, name = stage_of(cls)
             _bump(pid, lo, name)
         elif t == "progress" and d.get("max"):
-            lo, hi, name = stage_of(st["classes"].get(d.get("node")))
+            lo, hi, name = stage_of(cls)
             frac = d["value"] / d["max"]
             _bump(pid, lo + (hi - lo) * frac, f"{name} {d['value']}/{d['max']}")
         elif t in ("execution_success",) or (t == "executing" and d.get("node") is None):
@@ -2132,7 +2139,41 @@ def speed_modes_available():
 def video_of(entry):
     for g in (entry.get("outputs", {}).get(SAVE, {}) or {}).get("gifs", []) or []:
         return {"filename": g["filename"], "subfolder": g.get("subfolder", ""), "type": g.get("type", "output")}
-    return None
+    return character_swap.result_video(entry)
+
+
+def character_swap_models(mode="body"):
+    with comfy("/object_info", timeout=20) as response:
+        return character_swap.model_names(json.load(response), mode)
+
+
+def queue_character_swap(body):
+    options = character_swap.settings(body)
+    source = character_swap.video_path(ROOT, body.get("source")).name
+    image = body.get("reference")
+    if not isinstance(image, str) or not image.startswith("data:image/"):
+        raise ValueError("교체할 인물 사진을 선택해 주세요.")
+    try:
+        raw = base64.b64decode(image.split(",", 1)[1], validate=True)
+        raw, extension, _ = upright_photo(raw)
+    except (IndexError, OSError, ValueError):
+        raise ValueError("참조 사진을 읽을 수 없습니다. JPEG, PNG 또는 WebP를 올려 주세요.") from None
+    installed, missing = character_swap_models(options["mode"])
+    if missing:
+        raise ValueError("캐릭터 스왑에 필요한 항목을 찾지 못했습니다: " + ", ".join(missing))
+    graph = character_swap.build(source, upload(raw, extension), options, installed)
+    with QUEUE_EDIT_LOCK:
+        with comfy("/prompt", json.dumps({"prompt": graph, "client_id": CLIENT_ID}).encode(),
+                   {"Content-Type": "application/json"}) as response:
+            result = json.load(response)
+    if result.get("node_errors"):
+        raise ValueError(json.dumps(result["node_errors"], ensure_ascii=False)[:600])
+    pid = result["prompt_id"]
+    with PLOCK:
+        PROGRESS.setdefault(pid, {"pct": 0.0, "label": "대기"})["classes"] = {
+            key: node["class_type"] for key, node in graph.items()
+        }
+    return {"id": pid, "seed": str(options["seed"]), "mode": options["mode"]}
 
 
 def status(pid):
@@ -2801,6 +2842,12 @@ class H(BaseHTTPRequestHandler):
             if u.path in ("/","/story","/gallery"):
                 source=INDEX if u.path=="/" else os.path.join(HERE,"story.html" if u.path=="/story" else "gallery.html")
                 self._page(source, "text/html; charset=utf-8")
+            elif u.path == "/character-swap":
+                self._page(os.path.join(HERE, "character_swap.html"), "text/html; charset=utf-8")
+            elif u.path == "/api/character-swap/ready":
+                mode = character_swap.swap_mode(q.get("mode", "body"))
+                _, missing = character_swap_models(mode)
+                self._json({"ready": not missing, "missing": missing, "default_prompt": character_swap.DEFAULT_PROMPTS[mode]})
             elif u.path == "/bulk-progress.js":
                 self._page(os.path.join(HERE,"bulk-progress.js"), "text/javascript; charset=utf-8")
             elif u.path == "/queue-pause.js":
@@ -2934,8 +2981,23 @@ class H(BaseHTTPRequestHandler):
                 self._json({"error":"영상 서버 재시작 중입니다. 대기열 복구가 끝난 뒤 다시 시도해 주세요."}, 503)
                 return
             n = int(self.headers.get("Content-Length") or 0)
+            if self.path.startswith("/api/character-swap/"):
+                request = urllib.parse.urlparse(self.path)
+                if request.path == "/api/character-swap/video":
+                    self.close_connection = True
+                    query = dict(urllib.parse.parse_qsl(request.query))
+                    self.connection.settimeout(60)
+                    name = character_swap.store_video(ROOT, self.rfile, n, query.get("ext"))
+                    self._json({"source": name})
+                    return
+                if n <= 0 or n > character_swap.FORM_LIMIT:
+                    self.close_connection = True
+                    self._json({"error": "참조 사진은 20MiB 이하로 올려 주세요."}, 413)
+                    return
             body = json.loads(self.rfile.read(n) or b"{}")
-            if self.path == "/api/photo-references":
+            if self.path == "/api/character-swap/generate":
+                self._json(queue_character_swap(body))
+            elif self.path == "/api/photo-references":
                 self._json(prepare_photo_reference(body))
             elif self.path == "/api/photo-references/release":
                 self._json(release_photo_references(body))

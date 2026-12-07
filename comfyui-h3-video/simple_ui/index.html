@@ -23,9 +23,13 @@ body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,"Mal
 .preference-list{position:absolute;right:0;top:calc(100% + 6px);width:max-content;padding:4px 12px;background:var(--card);border:1px solid var(--line);border-radius:10px;box-shadow:0 8px 20px #0002}
 .preference-list label{display:flex;align-items:center;gap:8px;min-height:44px;margin:0;font-size:13px;font-weight:500}
 .preference-list input{margin:0}
-.wrap[hidden],.story-frame[hidden],.gallery-frame[hidden]{display:none}
+.wrap[hidden],.story-frame[hidden],.gallery-frame[hidden],.swap-frame[hidden]{display:none}
 .story-frame{width:100%;height:1100px;border:0;display:block;margin-top:14px}
 .gallery-frame{width:100%;height:calc(100dvh - 120px);min-height:320px;border:0;display:block;margin-top:8px}
+.swap-frame{width:100%;height:calc(100dvh - 90px);min-height:360px;border:0;display:block;margin-top:8px}
+body.character-swap-active{padding-right:0!important}
+body.character-swap-active #h3ProductionPanel,body.character-swap-active #h3ProductionToggle{display:none!important}
+@media(max-width:600px){.swap-frame{height:calc(100dvh - 120px)}}
 body.gallery-viewer-open .gallery-frame{position:fixed;inset:0;z-index:100100;width:100vw;height:100dvh!important;min-height:0;margin:0;background:var(--bg)}
 body.gallery-nav-hidden .app-top{display:none}body.gallery-nav-hidden .gallery-frame{margin-top:0}
 body.gallery-selection-active #h3ProductionToggle{bottom:calc(var(--gallery-selection-height,58px) + 24px + env(safe-area-inset-bottom))}
@@ -351,9 +355,10 @@ a{color:var(--acc)}
 </style>
 </head>
 <body>
-<header class="app-top"><span class="app-brand">H3 스튜디오</span><nav class="app-tabs" role="tablist" aria-label="화면 선택"><button type="button" id="singleTab" role="tab" aria-selected="true" aria-controls="singleApp">개별 영상</button><button type="button" id="storyTab" role="tab" aria-selected="false" aria-controls="storyFrame" tabindex="-1">긴 영상</button><button type="button" id="galleryTab" role="tab" aria-selected="false" aria-controls="galleryFrame" tabindex="-1">갤러리</button></nav>
+<header class="app-top"><span class="app-brand">H3 스튜디오</span><nav class="app-tabs" role="tablist" aria-label="화면 선택"><button type="button" id="singleTab" role="tab" aria-selected="true" aria-controls="singleApp">개별 영상</button><button type="button" id="storyTab" role="tab" aria-selected="false" aria-controls="storyFrame" tabindex="-1">긴 영상</button><button type="button" id="swapTab" role="tab" aria-selected="false" aria-controls="swapFrame" tabindex="-1">캐릭터 스왑</button><button type="button" id="galleryTab" role="tab" aria-selected="false" aria-controls="galleryFrame" tabindex="-1">갤러리</button></nav>
 <details class="app-view-options" id="appPreferences"><summary class="ghost">재생 설정</summary><div class="preference-list"><label class="playback-preference" title="이 브라우저에 저장됩니다. 접속 주소가 다르면 별도로 기억합니다."><input type="checkbox" id="defaultMuteToggle"> 기본 음소거</label><label><input type="checkbox" id="loraOverlayToggle"> LoRA 정보 표시</label></div></details></header>
 <iframe id="storyFrame" class="story-frame" title="긴 영상 이어붙이기" role="tabpanel" aria-labelledby="storyTab" hidden></iframe>
+<iframe id="swapFrame" class="swap-frame" title="캐릭터 스왑" role="tabpanel" aria-labelledby="swapTab" hidden></iframe>
 <iframe id="galleryFrame" class="gallery-frame" title="결과 갤러리" role="tabpanel" aria-labelledby="galleryTab" hidden></iframe>
 <div class="wrap view-make" id="singleApp" role="tabpanel" aria-labelledby="singleTab">
   <div class="page-tools"><h1>개별 영상 만들기</h1></div>
@@ -3657,11 +3662,13 @@ function onGalleryNavigationMessage(event){
   }
   else if(event.data?.type==="gallery-navigation"&&typeof event.data.hidden==="boolean")setGalleryNavHidden(event.data.hidden);
 }
-const APP_TABS=[["single","singleTab"],["story","storyTab"],["gallery","galleryTab"]];
+const APP_TABS=[["single","singleTab"],["story","storyTab"],["swap","swapTab"],["gallery","galleryTab"]];
 function selectAppTab(view){
   setGalleryViewerExpanded(false);
   if(view!=="single"){hideHistoryDetails();closeVideoComparison();}
   $("singleApp").hidden=view!=="single";$("storyFrame").hidden=view!=="story";$("galleryFrame").hidden=view!=="gallery";
+  $("swapFrame").hidden=view!=="swap";
+  document.body.classList.toggle("character-swap-active",view==="swap");
   if(view!=="gallery")document.body.classList.toggle("gallery-selection-active",false);
   setGalleryNavHidden(false);
   syncHistoryPreviews();
@@ -3670,6 +3677,7 @@ function selectAppTab(view){
     $(id).tabIndex=view===name?0:-1;
   }
   if(view==="story"&&!$("storyFrame").getAttribute("src"))$("storyFrame").src="/story";
+  if(view==="swap"&&!$("swapFrame").getAttribute("src"))$("swapFrame").src="/character-swap";
   if(view==="gallery"&&!$("galleryFrame").getAttribute("src"))$("galleryFrame").src="/gallery";
   if(location.origin!=="null")$("galleryFrame").contentWindow?.postMessage({type:"gallery-active",active:view==="gallery"},location.origin);
   sizeGalleryFrame();

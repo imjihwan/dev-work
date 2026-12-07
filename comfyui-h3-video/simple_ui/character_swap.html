@@ -1,0 +1,283 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>캐릭터 스왑 · H3 스튜디오</title>
+<style>
+:root{color-scheme:light;--bg:#f2f4f9;--panel:#fff;--field:#eff3f9;--line:#dbe2ed;--text:#17223a;--muted:#536278;--accent:#2c53c9;--primary:#3056cf;--primary-ink:#fff;--error:#a04221}
+@media(prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#111722;--panel:#1a2333;--field:#243146;--line:#36445a;--text:#f0f4fb;--muted:#a9b8cb;--accent:#a8beff;--primary:#a8beff;--primary-ink:#111722;--error:#ffbe9f}}
+*{box-sizing:border-box}[hidden]{display:none!important}body{margin:0;color:var(--text);background:var(--bg);font:15px/1.55 system-ui,"Malgun Gothic",sans-serif}main{max-width:1148px;margin:auto;padding:18px 16px 28px}h1{font-size:24px;margin:0 0 4px}h2{font-size:16px;margin:0 0 8px}p{margin:0}.muted,small{color:var(--muted)}a{color:var(--accent)}
+form,.panel,.notice{border:1px solid var(--line);background:var(--panel);border-radius:14px;padding:16px;margin-top:14px}fieldset{border:0;padding:0;margin:0;min-width:0}label{display:block;font-weight:650;margin-bottom:4px}.sources,.fields{display:grid;gap:14px;grid-template-columns:repeat(2,minmax(0,1fr))}.fields{grid-template-columns:minmax(165px,1.6fr) repeat(3,minmax(110px,1fr));margin-top:16px}.setting{margin-top:12px}input,select,textarea,button,.download{font:inherit;color:inherit;border:1px solid var(--line);border-radius:8px;padding:8px 10px;background:var(--field);min-height:42px}input,select,textarea{width:100%;min-width:0}textarea{resize:vertical}.actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}.actions button,.download,.notice button{cursor:pointer}.primary{background:var(--primary);color:var(--primary-ink);font-weight:750}.primary:disabled,button:disabled{opacity:.5;cursor:default}.preview,.result{display:block;width:100%;max-height:270px;object-fit:contain;margin-top:8px;background:#101116;border-radius:8px}.result{max-height:580px}.error{color:var(--error)}.notice details{margin-top:6px}.notice ul{padding-left:22px;margin:7px 0}.notice button{margin-top:8px}.status{overflow-wrap:anywhere}.download{text-decoration:none;display:inline-block}progress{width:100%;accent-color:var(--accent);margin-top:8px}
+@media(max-width:700px){.fields{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(max-width:460px){main{padding:10px}.sources{grid-template-columns:1fr}form,.panel,.notice{padding:12px}}
+.mode{max-width:480px;margin-bottom:16px}.mode small{display:block;margin-top:4px}
+</style>
+</head>
+<body>
+<main>
+  <h1>캐릭터 스왑</h1>
+  <p class="muted">원본 영상의 동작과 구도를 따라가면서 지정한 인물을 참조 사진의 인물로 교체합니다.</p>
+  <section class="notice" id="setup" aria-live="polite" hidden>
+    <p id="setupText"></p>
+    <details id="missingDetails" hidden><summary>필요한 모델과 노드</summary><ul id="missing"></ul></details>
+    <button type="button" id="check">다시 확인</button>
+  </section>
+  <form id="swapForm">
+    <fieldset id="settings">
+      <div class="mode">
+        <label for="mode">교체 범위</label>
+        <select id="mode" aria-describedby="modeHelp"><option value="body">전신 스왑</option><option value="head">얼굴 스왑 · 헤어 포함</option></select>
+        <small id="modeHelp">참조 사진의 얼굴, 헤어스타일, 체형을 적용합니다.</small>
+      </div>
+      <div class="sources">
+        <div>
+          <label for="source">원본 영상</label>
+          <input id="source" name="source" type="file" accept=".mp4,.mov,.webm,.mkv" required>
+          <small>MP4, MOV, WebM, MKV · 최대 256MiB</small>
+          <video id="sourcePreview" class="preview" controls muted playsinline preload="metadata" hidden></video>
+        </div>
+        <div>
+          <label for="reference" id="referenceLabel">적용할 인물 사진</label>
+          <input id="reference" name="reference" type="file" accept="image/jpeg,image/png,image/webp" required>
+          <small id="referenceHelp">JPEG, PNG, WebP · 최대 20MiB</small>
+          <img id="referencePreview" class="preview" alt="교체할 인물 미리보기" hidden>
+        </div>
+      </div>
+      <div class="fields">
+        <div><label for="subject">영상에서 교체할 대상</label><input id="subject" value="person" placeholder="예: person in a red shirt" maxlength="160"><small id="subjectHelp">여러 명이면 옷이나 위치를 영어로 적으세요.</small></div>
+        <div><label for="duration">처리 길이(초)</label><input id="duration" type="number" min="0" max="149" step="0.1" value="0"><small>0이면 원본 전체</small></div>
+        <div><label for="resolution">해상도</label><select id="resolution"><option value="480">480급</option><option value="768">768급</option></select></div>
+        <div><label for="seed">시드</label><input id="seed" inputmode="numeric" pattern="[0-9]{1,16}" maxlength="16" placeholder="랜덤"></div>
+      </div>
+      <div class="setting"><label for="prompt">교체 지시</label><textarea id="prompt" rows="3" maxlength="4000" aria-describedby="promptHelp"></textarea><small id="promptHelp">비워 두면 선택한 모드의 기본 지시가 적용됩니다.</small></div>
+    </fieldset>
+    <div class="actions"><button id="generate" class="primary" disabled>캐릭터 스왑 만들기</button><button id="cancel" type="button" hidden>이 작업 중지</button></div>
+  </form>
+  <section class="panel" id="jobPanel" hidden>
+    <h2>작업 상태</h2>
+    <p id="status" class="status" role="status" aria-live="polite"></p>
+    <progress id="progress" max="100" aria-label="생성 진행률" hidden></progress>
+    <video id="result" class="result" controls playsinline preload="metadata" hidden></video>
+    <div class="actions" id="resultLinks" hidden><a id="download" class="download" download>영상 다운로드</a></div>
+  </section>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const STORAGE = 'h3-character-swap-job-v1';
+const MUTE_KEY = 'h3simple.defaultPlaybackMuted.v1';
+const modes = {
+  body: {
+    name:'전신 스왑', subject:'person', prompt:'', placeholder:'예: person in a red shirt',
+    help:'참조 사진의 얼굴, 헤어스타일, 체형을 적용합니다.',
+    photoLabel:'적용할 인물 사진',
+    photo:'체형을 반영하려면 전신이 보이는 사진을 사용하세요.',
+    target:'여러 명이면 옷이나 위치를 영어로 적으세요.'
+  },
+  head: {
+    name:'얼굴 스왑', subject:'head', prompt:'', placeholder:'예: head of the person on the left',
+    help:'얼굴과 헤어스타일을 교체하고 원본의 옷과 몸을 유지합니다.',
+    photoLabel:'적용할 얼굴·헤어 사진',
+    photo:'얼굴과 머리 윤곽이 잘 보이는 사진을 사용하세요.',
+    target:'여러 명이면 교체할 머리의 위치를 영어로 적으세요.'
+  }
+};
+let ready = false, submitting = false, cancelling = false, job = null, timer, missed = 0;
+let mode = 'body', setupRequest = 0;
+
+async function api(path, options) {
+  const response = await fetch(path, options);
+  const result = await response.json();
+  if (!response.ok) throw new Error(result.error || '요청을 처리하지 못했습니다.');
+  return result;
+}
+function json(data) {
+  return {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(data)};
+}
+function updateControls() {
+  const active = Boolean(job && !job.finished);
+  $('settings').disabled = submitting;
+  $('mode').disabled = active;
+  $('generate').disabled = !ready || submitting || active;
+  $('cancel').hidden = !active;
+  $('cancel').disabled = cancelling;
+}
+function selectMode(nextMode) {
+  modes[mode].subject = $('subject').value;
+  modes[mode].prompt = $('prompt').value;
+  mode = nextMode;
+  const selected = modes[mode];
+  $('mode').value = mode;
+  $('modeHelp').textContent = selected.help;
+  $('referenceLabel').textContent = selected.photoLabel;
+  $('referenceHelp').textContent = `${selected.photo} JPEG, PNG, WebP · 최대 20MiB`;
+  $('subject').value = selected.subject;
+  $('subject').placeholder = selected.placeholder;
+  $('subjectHelp').textContent = selected.target;
+  $('prompt').value = selected.prompt;
+  $('prompt').placeholder = '';
+  $('generate').textContent = selected.name + ' 만들기';
+  ready = false;
+  $('setup').hidden = true;
+  updateControls();
+  checkSetup();
+}
+function setStatus(message, error = false) {
+  $('jobPanel').hidden = false;
+  $('status').textContent = message;
+  $('status').classList.toggle('error', error);
+}
+function persist() {
+  try { sessionStorage.setItem(STORAGE, JSON.stringify(job)); } catch {}
+}
+async function checkSetup() {
+  const request = ++setupRequest;
+  $('check').disabled = true;
+  try {
+    const state = await api('/api/character-swap/ready?' + new URLSearchParams({mode}), {cache:'no-store'});
+    if (request !== setupRequest) return;
+    ready = state.ready;
+    $('setup').hidden = ready;
+    $('setupText').textContent = modes[mode].name + '에 필요한 모델 또는 노드가 아직 준비되지 않았습니다.';
+    $('prompt').placeholder = state.default_prompt;
+    $('missingDetails').hidden = !state.missing.length;
+    $('missing').replaceChildren(...state.missing.map(name => {
+      const item = document.createElement('li');
+      item.textContent = name;
+      return item;
+    }));
+  } catch (error) {
+    if (request !== setupRequest) return;
+    ready = false;
+    $('setup').hidden = false;
+    $('missingDetails').hidden = true;
+    $('setupText').textContent = 'ComfyUI 준비 상태를 확인하지 못했습니다. ' + error.message;
+  } finally {
+    if (request === setupRequest) {
+      $('check').disabled = false;
+      updateControls();
+    }
+  }
+}
+function preview(input, target) {
+  const selected = $(input).files[0], element = $(target);
+  if (element.dataset.url) URL.revokeObjectURL(element.dataset.url);
+  if (selected) {
+    element.dataset.url = URL.createObjectURL(selected);
+    element.src = element.dataset.url;
+  } else {
+    element.removeAttribute('src');
+    delete element.dataset.url;
+  }
+  element.hidden = !selected;
+}
+function dataUrl(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = () => reject(new Error('참조 사진을 읽지 못했습니다.'));
+    reader.readAsDataURL(file);
+  });
+}
+function showResult(video) {
+  const url = '/api/video?' + new URLSearchParams(video);
+  $('result').src = url;
+  try { $('result').muted = localStorage.getItem(MUTE_KEY) === '1'; } catch {}
+  $('result').hidden = false;
+  $('download').href = url + '&download=1';
+  $('resultLinks').hidden = false;
+}
+function finish(message, video, error = false) {
+  job = {...job, finished:true, video, message, error};
+  $('progress').hidden = true;
+  setStatus(message, error);
+  if (video) showResult(video);
+  persist();
+  updateControls();
+}
+async function poll() {
+  if (!job || job.finished) return;
+  try {
+    const state = await api('/api/status?id=' + encodeURIComponent(job.id), {cache:'no-store'});
+    if (state.state !== 'unknown') missed = 0;
+    if (state.state === 'done') {
+      finish(state.video ? `완료 · 시드 ${job.seed}` : '완료 기록에서 영상 파일을 찾지 못했습니다.', state.video, !state.video);
+    } else if (state.state === 'error') {
+      finish(state.error || '영상 생성에 실패했습니다.', null, true);
+    } else if (state.state === 'queued') {
+      $('progress').hidden = true;
+      setStatus(state.label || `대기 ${state.position || ''} · 시드 ${job.seed}`);
+    } else if (state.state === 'running') {
+      $('progress').hidden = false;
+      if (state.pct > 0) $('progress').value = state.pct;
+      else $('progress').removeAttribute('value');
+      setStatus(`${state.label || '생성 중'}${state.pct > 0 ? ` · ${state.pct}%` : ''} · 시드 ${job.seed}`);
+    } else if (++missed >= 5) {
+      finish('작업을 찾을 수 없습니다. 완료한 영상은 갤러리에서도 확인할 수 있습니다.', null, true);
+    }
+  } catch (error) {
+    setStatus('연결이 끊겼습니다. 작업 상태를 다시 확인합니다. ' + error.message, true);
+  }
+  if (!job.finished) timer = setTimeout(poll, 2000);
+}
+$('source').onchange = () => preview('source', 'sourcePreview');
+$('sourcePreview').onerror = () => { $('sourcePreview').hidden = true; };
+$('reference').onchange = () => preview('reference', 'referencePreview');
+$('mode').onchange = () => selectMode($('mode').value);
+$('check').onclick = checkSetup;
+$('swapForm').onsubmit = async event => {
+  event.preventDefault();
+  if (!ready || submitting || (job && !job.finished)) return;
+  const source = $('source').files[0], reference = $('reference').files[0];
+  if (!source || !reference) return;
+  const ext = source.name.split('.').pop().toLowerCase();
+  if (!['mp4','mov','webm','mkv'].includes(ext) || source.size > 256 * 1024 ** 2 || reference.size > 20 * 1024 ** 2) {
+    setStatus('지원하는 영상·사진 형식과 파일 크기를 확인해 주세요.', true);
+    return;
+  }
+  const options = Object.fromEntries(['mode','subject','duration','resolution','seed','prompt'].map(id => [id,$(id).value]));
+  submitting = true;
+  updateControls();
+  setStatus('원본 영상을 업로드하는 중입니다.');
+  try {
+    const uploaded = await api('/api/character-swap/video?ext=' + ext, {method:'POST', body:source});
+    setStatus('참조 사진을 준비하고 작업을 등록합니다.');
+    job = await api('/api/character-swap/generate', json({...options, source:uploaded.source, reference:await dataUrl(reference)}));
+    $('result').removeAttribute('src');
+    $('result').hidden = $('resultLinks').hidden = true;
+    missed = 0;
+    persist();
+    clearTimeout(timer);
+    poll();
+  } catch (error) {
+    setStatus(error.message, true);
+  } finally {
+    submitting = false;
+    updateControls();
+  }
+};
+$('cancel').onclick = async () => {
+  if (!job || job.finished || cancelling) return;
+  cancelling = true;
+  updateControls();
+  try {
+    await api('/api/cancel', json({id:job.id}));
+    if (!job.finished) finish('캐릭터 스왑 작업을 중지했습니다.', null);
+  } catch (error) {
+    setStatus(error.message, true);
+  } finally {
+    cancelling = false;
+    updateControls();
+  }
+};
+window.addEventListener('storage', event => {
+  if (event.key === MUTE_KEY) $('result').muted = event.newValue === '1';
+});
+try { job = JSON.parse(sessionStorage.getItem(STORAGE)); } catch {}
+if (job?.finished) {
+  setStatus(job.message, job.error);
+  if (job.video) showResult(job.video);
+} else if (job) poll();
+selectMode(job?.mode === 'head' ? 'head' : 'body');
+</script>
+</body>
+</html>

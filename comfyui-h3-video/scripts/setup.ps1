@@ -74,7 +74,8 @@ $publicUiFiles = @(
     'bulk_progress.py', 'bulk-progress.js', 'queue_bulk.py', 'person_framing.py',
     'cards.seed.json', 'presets.seed.json', 'prompt_helper.py', 'grok_cli.py',
     'production_assistant.py', 'production_assistant.js', 'production_chat.py', 'local_translate.py', 'translation_worker.py',
-    'story.py', 'story_workflow.py', 'story_vision.py', 'story.html', 'gallery.py', 'gallery.html', 'face_references.py'
+    'story.py', 'story_workflow.py', 'story_vision.py', 'story.html', 'gallery.py', 'gallery.html', 'face_references.py',
+    'character_swap.py', 'character_swap.html', 'character_swap_api.json', 'head_swap_api.json', 'character_swap_license.txt'
 )
 foreach ($publicUiFile in $publicUiFiles) {
     Copy-Item -LiteralPath (Join-Path "$Root\simple_ui" $publicUiFile) -Destination $ui -Force

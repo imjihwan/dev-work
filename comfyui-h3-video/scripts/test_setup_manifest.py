@@ -30,7 +30,9 @@ def ui_sources():
     for path in UI.iterdir():
         if not path.is_file() or path.name in STATE_FILES or path.suffix == ".tmp":
             continue
-        if path.suffix in (".py", ".html", ".js", ".bat") or path.name.endswith(".seed.json") or path.name == "template_api.json":
+        if path.suffix in (".py", ".html", ".js", ".bat") or path.name.endswith(".seed.json") or path.name in (
+            "template_api.json", "character_swap_api.json", "head_swap_api.json", "character_swap_license.txt"
+        ):
             names.add(path.name)
     return names
 

@@ -15,12 +15,13 @@ UI_FILES = (
     "server.py", "queue_bulk.py", "index.html", "start.bat", "template_api.json", "bulk_progress.py", "bulk-progress.js", "queue-pause.js",
     "cards.seed.json", "presets.seed.json", "prompt_helper.py", "grok_cli.py", "production_assistant.py", "production_assistant.js", "production_chat.py", "local_translate.py", "translation_worker.py",
     "story.py", "story_workflow.py", "story_vision.py", "story.html", "gallery.py", "gallery.html", "face_references.py", "person_framing.py",
+    "character_swap.py", "character_swap.html", "character_swap_api.json", "head_swap_api.json", "character_swap_license.txt",
 )
 THIRD_PARTY_FILES = ("third_party/dutchit/NOTICE.md", "third_party/dutchit/LICENSE.txt", "third_party/dutchit/Modelfile.ref.txt", "third_party/person-framing/NOTICE.md", "third_party/person-framing/LICENSE.txt")
 DOC_FILES = (
     "MODELS.md", "PROMPT_HELPER.md", "GROK_CLI.md", "PRODUCTION_ASSISTANT.md", "STORY.md", "UI.md",
     "ARCHITECTURE.md", "TESTING.md", "SOURCE_RELEASE.md", "HANDOFF.md", "FACE_REFERENCES.md", "LOCAL_TRANSLATION.md",
-    "PERFORMANCE.md", "TROUBLESHOOTING.md",
+    "PERFORMANCE.md", "TROUBLESHOOTING.md", "CHARACTER_SWAP.md",
 )
 SCRIPT_FILES = (
     "test_get_models.py", "test_state_files.py", "test_server_http.py", "run_tests.py", "dev_sandbox.py", "test_queue_snapshot.py",
@@ -28,6 +29,7 @@ SCRIPT_FILES = (
     "test_setup_manifest.py", "test_auto_settings.cjs", "test_face_direction.py", "test_sigma_shift_wiring.py", "test_ui_state.py", "test_ui_sync.cjs",
     "install_queue_pause.py", "test_queue_pause.py", "test_queue_pause.cjs",
     "setup.ps1", "start_comfyui.bat", "get_models.py", "download-ranges.py",
+    "install_character_swap.py", "test_character_swap.py",
     "install_prompt_helper.py", "install_grok_cli.py", "install_face_detector.py", "install_person_detector.py", "test_person_framing.py", "install_local_translator.py", "test_face_references.py", "prepare_ui_restart.py", "prepare_source_release.py", "restart_backend.py", "test_backend_restart.py",
     "apply_queued_style.py", "add_queued_opening_pose.py", "restore_anchored_reference.py",
     "test_gallery.py", "test_apply_queued_style.py", "test_add_queued_opening_pose.py", "test_bulk_progress.py", "test_bulk_progress.cjs",
