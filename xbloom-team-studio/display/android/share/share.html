@@ -1,0 +1,12 @@
+<section id="links">
+ <strong>xBloom 공유 레시피</strong>
+ <p>공유 링크를 붙여 넣거나 xBloom에서 이 앱으로 공유하세요. 가져오기를 누르면 휴대폰 인터넷으로 xBloom에 링크의 식별자만 보냅니다.</p>
+ <input id="publicLink" type="url" placeholder="https://share-h5.xbloom.com/?id=…" autocomplete="off" aria-label="xBloom 공유 링크">
+ <button type="button" id="fetch">가져오기</button>
+ <div id="details" aria-live="polite"></div>
+ <div id="importForm" hidden>
+  <label>음료 종류<select id="importKind"><option value="">직접 선택</option><option value="hot">HOT</option><option value="ice">ICE</option></select></label>
+  <label id="importGrams" hidden>컵에 넣을 얼음 (g)<input id="importIce" type="number" min="1" max="300" inputmode="numeric"></label>
+  <button type="button" id="draft">새 레시피로 열기</button>
+ </div>
+</section>

@@ -1,0 +1,73 @@
+param(
+ [Parameter(Mandatory=$true)][ValidatePattern('^COM[0-9]+$')][string]$Port,
+ [switch]$Update,
+ [string]$Esptool="$env:LOCALAPPDATA\Arduino15\packages\esp32\tools\esptool_py\5.1.0\esptool.exe"
+)
+$ErrorActionPreference = 'Stop'
+if (!(Test-Path -LiteralPath $Esptool)) { throw 'Specify -Esptool with the full path to esptool v5.' }
+$bin=Join-Path $PSScriptRoot 'firmware\BloomPanel.ino.merged.bin'
+if ((Get-Item -LiteralPath $bin).Length -ne 16777216) { throw 'Expected 16 MB image' }
+$hash=(Get-Content -LiteralPath (Join-Path $PSScriptRoot 'SHA256.txt') -Raw).Trim()
+if ((Get-FileHash -LiteralPath $bin -Algorithm SHA256).Hash -ne $hash) { throw 'Unexpected firmware hash' }
+if ((Read-Host "Verify $Port is a LILYGO T-Display-S3-Long CST3530. Type S3LONG to connect") -cne 'S3LONG') {return}
+$opts=@('--chip','esp32s3','--port',$Port,'--baud','460800')
+$info=& $Esptool @opts flash-id
+$info | Write-Output
+if ($LASTEXITCODE -ne 0 -or ($info -join ' ') -notmatch '16\s*MB') { throw 'Expected ESP32-S3 with 16 MB flash' }
+$backup=Join-Path $PSScriptRoot ("backup-{0}-{1}.bin" -f $Port,(Get-Date -Format yyyyMMdd-HHmmss))
+& $Esptool @opts read-flash 0x0 0x1000000 $backup
+if ($LASTEXITCODE -ne 0 -or (Get-Item -LiteralPath $backup).Length -ne 16777216) { throw 'Backup failed' }
+Write-Output "Keep this private: $backup"
+if ($Update) {
+    $old = [IO.File]::ReadAllBytes($backup)
+    $image = [IO.File]::ReadAllBytes($bin)
+    $sha = [Security.Cryptography.SHA256]::Create()
+    $previous = [BitConverter]::ToString($sha.ComputeHash($old,0x10000,2645280)).Replace('-','')
+    $second = [BitConverter]::ToString($sha.ComputeHash($old,0x10000,4099872)).Replace('-','')
+    $third = [BitConverter]::ToString($sha.ComputeHash($old,0x10000,6058832)).Replace('-','')
+    $thirdOne = [BitConverter]::ToString($sha.ComputeHash($old,0x10000,6059040)).Replace('-','')
+    $thirdTwo = [BitConverter]::ToString($sha.ComputeHash($old,0x10000,6060912)).Replace('-','')
+    $thirdThree = [BitConverter]::ToString($sha.ComputeHash($old,0x10000,6295888)).Replace('-','')
+    $thirdFour = [BitConverter]::ToString($sha.ComputeHash($old,0x10000,6311312)).Replace('-','')
+    $thirdFive = [BitConverter]::ToString($sha.ComputeHash($old,0x10000,6462288)).Replace('-','')
+    $thirdSix = [BitConverter]::ToString($sha.ComputeHash($old,0x10000,6468192)).Replace('-','')
+    $thirdSixOne = [BitConverter]::ToString($sha.ComputeHash($old,0x10000,6468080)).Replace('-','')
+    $thirdSeven = [BitConverter]::ToString($sha.ComputeHash($old,0x10000,6468720)).Replace('-','')
+    $thirdEightOne = [BitConverter]::ToString($sha.ComputeHash($old,0x10000,6468896)).Replace('-','')
+    $sha.Dispose()
+    if ($previous -ne 'C5A29E63B2079F6F4EE6EB1C053B3444B0305E221C8966DC84FD6BF0DFFA6119' -and
+        $second -ne 'C36C6AB1F5626FDB438F027DF9179D1AA5780E98F6FA79187C5100C67ADE9E90' -and
+        $third -ne 'C05C554925009F5290B4AAE1F0DB90F6762A31AB917BD9A017F933CC68CC24B8' -and
+        $thirdOne -ne '4C47CE8C339EB6CF4EAD79B30C13DBCED0DA1B657BA64C5A10F4D11998F56323' -and
+        $thirdTwo -ne '7895DDEF2BDD05C40B2BA8343B1031C54D7EE1BE4BC983534B573D66492DF267' -and
+        $thirdThree -ne 'E39095620984A9ADDEC8D8D850FB1E28FF892D6F39CF52755D922C1678440AC7' -and
+        $thirdFour -ne 'A2D3CF5F5C9D7B9F22F1F8B133E1272F4C012F05D75C206B408F7492E5A56331' -and
+        $thirdFive -ne '99130304368F16F788BBFB5B942F22310C222EC1A38B17C0A11BF2BF7484B1F8' -and
+        $thirdSix -ne '8AB126927E83F688B245AE389770CA98A851029E9325DCDEC340151828643076' -and
+        $thirdSixOne -ne '89CB68ACCE40ABE1AA2EE1E7B2C41647CDCB0B9C4A7F9819A94977C0F4EEFBE7' -and
+        $thirdSeven -ne '4C8A212BBBE2863DD471739B623C0E11FF0A1BA2263123BE40321FEABB72FD35' -and
+        $thirdSeven -ne 'D4EF87A98372EA3B71CAC39E3025BBCC7D11626D78671677D53990BFA46B420D' -and
+        $thirdEightOne -ne '725CEE1B611B50461ED7F9388EDE40197D543A41F9C84E28DBE3B6D2AC60DC2B') {
+        throw 'Update requires a CoffeeDesk S3 Long v1 through v3.8.1 release. No write performed.'
+    }
+    for ($i=0x8000; $i -lt 0x8C00; $i++) {
+        if ($old[$i] -ne $image[$i]) { throw 'Partition table mismatch. No write performed.' }
+    }
+    $app = Join-Path $PSScriptRoot 'firmware\BloomPanel.ino.bin'
+    $bytes = [IO.File]::ReadAllBytes($app)
+    if ($bytes.Length -lt 1000000 -or $bytes.Length -gt 0x640000) { throw 'Invalid application length' }
+    $sha = [Security.Cryptography.SHA256]::Create()
+    $match = [BitConverter]::ToString($sha.ComputeHash($image,0x10000,$bytes.Length)) -eq [BitConverter]::ToString($sha.ComputeHash($bytes))
+
+    $sha.Dispose()
+    if (!$match) { throw 'Application does not match verified full image' }
+    if ((Read-Host 'Update CoffeeDesk application only? Type UPDATE to proceed') -cne 'UPDATE') { return }
+    & $Esptool @opts write-flash 0x10000 $app
+    if ($LASTEXITCODE -ne 0) { throw 'Update failed' }
+    Write-Output 'Updated application. Menu storage left intact.'
+    return
+}
+if ((Read-Host 'Overwrite ALL firmware and saved settings? Type FLASH to proceed') -cne 'FLASH') {return}
+& $Esptool @opts write-flash 0x0 $bin
+if ($LASTEXITCODE -ne 0) { throw 'Flash failed' }
+Write-Output 'Write completed. Press RESET if necessary.'

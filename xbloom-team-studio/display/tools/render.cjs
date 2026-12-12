@@ -1,0 +1,78 @@
+// Run from preview/build. Render the firmware against a host RGB framebuffer.
+const fs=require('fs')
+const base='../../'
+const read=f=>fs.readFileSync(base+f,'utf8')
+const display=read('BloomPanel/display.h'),ui=read('BloomPanel/screens.h').replace('#include "idle.h"',read('BloomPanel/idle.h'))
+const menu=JSON.parse(read('demo.json'))
+const src=`
+#include <math.h>
+#include <stdlib.h>
+#include <stdio.h>
+#include <stdint.h>
+#include <string.h>
+#include "../../BloomPanel/recipe.h"
+#define min(a,b) ((a)<(b)?(a):(b))
+#define max(a,b) ((a)>(b)?(a):(b))
+struct String{
+ char data[256]={};
+ String(const char *p=""){snprintf(data,256,"%s",p);}
+ String(int i){snprintf(data,256,"%d",i);}
+ String operator+(const String &b)const{String s(data);strncat(s.data,b.data,255-strlen(s.data));return s;}
+ const char* c_str()const{return data;}
+ String substring(int i,int j){String s(data+i);s.data[j-i]=0;return s;}
+};
+extern const unsigned char glyph[];
+static uint16_t pixels[115200];
+static const char* frame;
+void flushLCD(){
+ static bool first=true;bool film=!strcmp(frame,"idle.raw");
+ FILE *f=fopen(frame,film&&!first?"ab":"wb");if(film)first=false;
+ for(int y=0;y<180;y++)for(int x=0;x<640;x++){
+   uint16_t v=__builtin_bswap16(pixels[(639-x)*180+y]);
+   fputc((v>>11)*255/31,f);fputc(((v>>5)&63)*255/63,f);fputc((v&31)*255/31,f);
+ }
+ fclose(f);
+}
+static Recipe menu[24]={${menu.map(r=>'{'+JSON.stringify(r.n)+','+[r.m,r.d,r.g,r.r,r.p.length].join(',')+',{'+r.p.map(p=>'{'+p.join(',')+'}').join(',')+'},'+(r.ice||0)+'}').join(',')}};
+static int qty=3,water=96;
+bool storageOK=true;
+String ssid,pass;bool connected=true;
+static uint32_t clockMs=92000;uint32_t millis(){return clockMs;}
+void unlinkBLE(){}
+${display.slice(display.indexOf("static int letter"),display.indexOf('#include "paint.h"'))}
+${read("BloomPanel/paint.h")}
+${ui}
+void snap(Page pg,const char *file){page=pg;frame=file;showScreen();}
+int main(){
+ session=true;neverPaired=false;changed=clockMs-1200;
+ snap(SETTINGS,"settings.rgb");phoneMode=true;phoneReady=true;ssid="NCAX-A123";pass="0427";snap(ADMIN,"phone.rgb");
+ for(int i=0;i<250;i++){changed=clockMs-40*i;snap(WELCOME,"idle.raw");}
+ changed=clockMs-1200; snap(WELCOME,"welcome.rgb"); snap(HOME,"home.rgb");recent=menu[1].key();snap(HOME,"again.rgb");recent=0;
+ session=false;connected=false;firstSearch=false;snap(WELCOME,"lost.rgb");snap(REVIEW,"offline.rgb");firstSearch=true;snap(WELCOME,"search.rgb");connected=true;snap(WELCOME,"pair.rgb");session=true;firstX=320;downAt=clockMs-1600;snap(WELCOME,"hold.rgb");firstX=-1;
+ mixed=false;
+ for(group=0;group<4;group++){
+   int g=group==3?7:1<<group;
+   char file[32];snprintf(file,32,"d%d.rgb",g);snap(DRINK,file);
+   for(int mode=0;mode<2;mode++){
+     iced=mode;itemN=0;
+     for(int k=0;k<qty;k++)if((menu[k].mask&g)&&bool(menu[k].ice)==iced)items[itemN++]=k;
+     for(offsetItem=0;offsetItem<itemN;offsetItem+=2){
+       for(int z=-1;z<2;++z){
+         recent=z<0||offsetItem+z>=itemN?0:menu[items[offsetItem+z]].key();
+         snprintf(file,32,"%c%d%s.rgb",iced?'i':'m',g+offsetItem/2,z<0?"":z==0?"L":"R");snap(MENUS,file);
+         if(group==3&&!mode&&!offsetItem&&z==1){secondsLeft=5;snap(MENUS,"countdown.rgb");secondsLeft=0;}
+       }
+     }
+   }
+ }
+ ${menu.map((r,i)=>`selected=${i};snap(REVIEW,"r${i}.rgb");snap(POURS,"p${i}.rgb");phase=3;snap(LOADING,"c${i}.rgb");snap(ARMED,"a${i}.rgb");snap(BREWING,"b${i}.rgb");`).join('\n')}
+ notice="추출 완료";noticeLine="필터와 커피 찌꺼기를 버리고 드리퍼를 씻어 주세요";activity=millis();selected=0;snap(NOTICE,"end.rgb");
+ selected=0;
+ machine=known="A1:B2:C3:D4:E5:F6";snap(IDENTIFY,"machine.rgb");snap(UNPAIR,"unpair.rgb");
+ neverPaired=true;snap(UNPAIR,"help.rgb");neverPaired=false;
+ phoneMode=false;ssid="NCAX-1234";pass="AB123456";snap(ADMIN,"wifi.rgb");
+ notice="머신 상태 확인";noticeLine="본체를 Pro 모드로 전환하세요";snap(NOTICE,"error.rgb");
+ group=0;itemN=0;offsetItem=0;snap(MENUS,"empty.rgb");itemN=1;items[0]=0;iced=false;snap(MENUS,"single.rgb");return 0;
+
+}`
+fs.writeFileSync('screens.cpp',src)

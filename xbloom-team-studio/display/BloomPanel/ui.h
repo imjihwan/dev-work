@@ -1,0 +1,333 @@
+#pragma once
+#include "desk.h"
+#include "link.h"
+#include "screens.h"
+#include "night.h"
+#include <sys/time.h>
+static bool syncClock(uint32_t epoch){
+ if(!Night::valid(epoch))return false;
+ timeval tv={time_t(epoch),0};return settimeofday(&tv,nullptr)==0;
+}
+#include "phone.h"
+static uint32_t retryDue=0,backoff=1000,opened=0;
+static bool flow(){return page>=LOADING&&page<=STOPPING;}
+static void go(Page p){
+ if(p==WELCOME)pairFromReview=false;page=p;activity=changed=millis();redraw=true;firstX=-1;ignoreUntil=millis()+(p==ARMED||p==IDENTIFY||p==STARTING?230:130);
+ swiping=invalidTap=false;pageMotion=0;
+ secondsLeft=0;if(p!=STOPPING)returning=false;
+}
+static void message(String s,String line="머신 상태를 확인하세요"){
+ notice=s;noticeLine=line;go(NOTICE);
+}
+static void resetRadio(const char* hint){
+ // No pending command survives the session it came from.
+ if(flow())message("신호 끊김","본체에서 작동과 정지를 확인하세요");
+ else if(page==IDENTIFY)go(pairFromReview?REVIEW:WELCOME);
+ session=connected=false;phase=0;stateCode=0;water=-1;
+ dropPeer();xQueueReset(states);overrun=false;machine="";linkHint=hint;
+ retryDue=millis()+backoff;backoff=min(uint32_t(15000),backoff*2);firstSearch=false;redraw=true;
+}
+static void openSession(){
+ // A4 is the only automatic write. It subscribes a new link as an app
+ // session; no recipe, execute, cancel or mode switch is sent on reconnect.
+ Packet f;f.b[10]=185;f.b[14]=1;f.n=18;f.finish(0xa4);
+ if(!sendPacket(f)){resetRadio("통신 재시도 중");return;}
+ session=true;opened=millis();linkHint="";redraw=true;
+}
+static void serviceRadio(){
+ Found r;
+ if(searching){
+   if(!xQueueReceive(results,&r,0))return;
+   searching=false;
+   if(page==ADMIN){dropPeer();return;}
+   if(r.error){resetRadio(r.error);return;}
+   connected=true;machine=r.mac;
+   if(!linked()||(!known.isEmpty()&&known!=machine)){resetRadio("등록 주소 확인 필요");return;}
+   if(!known.isEmpty())openSession();
+   redraw=true;
+   return;
+ }
+ if(page==ADMIN||!storageOK)return;
+ if(connected){
+   if(!linked()||overrun){resetRadio("자동 재연결 중");return;}
+   if(session&&millis()-opened>10000)backoff=1000;
+   return;
+ }
+ if(int32_t(millis()-retryDue)<0)return;
+ Search q={};snprintf(q.mac,sizeof q.mac,"%s",known.c_str());
+ searching=xQueueSend(requests,&q,0)==pdTRUE;
+}
+static void beginLoad(){
+ if(!session||!linked()){
+    if(connected&&known.isEmpty())go(IDENTIFY);
+    else message("자동 연결 중",linkHint.isEmpty()?String("연결 후 레시피를 다시 선택하세요"):linkHint);
+    return;
+ }
+ if(stateCode!=0&&stateCode!=1){
+   if(stateCode==0x41)message("Pro 모드가 필요합니다","본체에서 모드를 변경하세요");
+   else message("머신이 대기 상태가 아닙니다","본체 확인 후 다시 선택하세요");
+   return;
+ }
+ // Request status only after a new local selection. Use the already open A4 session.
+ phase=1;lastTx=millis();water=-1;go(LOADING);
+}
+static void cancelBrew(){
+ if(sendPacket(Packet::control(0x47)))go(STOPPING);
+ else message("중지 확인 불가","즉시 본체에서 정지하세요");
+}
+static void turnPage(int dir){
+ int count=(itemN+1)/2;
+ if(page!=MENUS||count<2)return;
+ offsetItem=2*((offsetItem/2+dir+count)%count);
+ go(MENUS);pageMotion=dir;
+}
+static void recipesFor(bool cold){
+ iced=cold;itemN=offsetItem=0;
+ for(int i=0;i<qty;i++)if((menu[i].mask&(group==3?7:1<<group))&&bool(menu[i].ice)==cold)items[itemN++]=i;
+ go(MENUS);
+}
+static void enterDesk(bool bluetooth){
+ if(!searching){dropPeer();session=connected=false;stateCode=0;}
+ phoneMode=bluetooth;
+ if(bluetooth||openDesk())go(ADMIN);else message("Wi-Fi 시작 실패");
+}
+static void chooseRoast(int chosen){
+ group=chosen;quickPick=false;
+ bool hot=drinkCount(false)>0,cold=drinkCount(true)>0;
+ mixed=hot&&cold;
+ if(mixed)go(DRINK);else recipesFor(cold);
+}
+static void tapPanel(int x,uint32_t held,int y=100){
+ switch(page){
+ case WELCOME:
+   if(!storageOK)message("저장 공간 확인 필요");
+   else if(held>=3000)go(SETTINGS);
+   else if(connected&&known.isEmpty())go(IDENTIFY);
+   else if(!qty)message("첫 레시피를 등록하세요","로고를 3초간 눌러 관리");
+   else go(HOME);
+   break;
+ case SETTINGS:
+   if(y<47){if(x<160)go(WELCOME);break;}
+   if(x<215)enterDesk(true);
+   else if(x<425)enterDesk(false);
+   else go(UNPAIR);
+   break;
+ case UNPAIR:
+   if(x<98)go(SETTINGS);
+   else if(x>=463&&!neverPaired&&held>=3000){
+     if(nv.remove("peer"))ESP.restart();else message("등록 해제 실패");
+   }
+   break;
+ case HOME:{
+   if(y<46){
+     if(x<97)go(WELCOME);
+     else if(x>=250&&held<900){int i=recentIndex();if(i>=0){selected=i;quickPick=true;go(REVIEW);}}
+     break;
+   }
+   chooseRoast(x/160);break;}
+
+ case DRINK:
+   if(y<46){if(x<130)go(HOME);break;}
+   if(held<=900&&(x<315||x>=325))recipesFor(x>=325);
+   break;
+ case MENUS:
+   if(held>900)break;
+   if(y<46){if(x<130)go(mixed?DRINK:HOME);break;}
+   if(!itemN){
+     if(y>=110&&x>=158&&x<482)chooseRoast(3);
+   }else if(itemN>2&&x<68)turnPage(-1);
+   else if(itemN>2&&x>=572)turnPage(1);
+   else{
+     bool two=itemN-offsetItem>=2;
+     if(two&&x>=316&&x<324)break;
+     selected=items[offsetItem+(two&&x>=324)];quickPick=false;go(REVIEW);
+   }break;
+ case REVIEW:
+   if(held>900)break;
+   if(x<83)go(quickPick?HOME:MENUS);
+   else if(x>=453){
+     if(session&&linked())beginLoad();
+     else if(connected&&known.isEmpty()){pairFromReview=true;go(IDENTIFY);}
+   }else go(POURS);
+   break;
+ case POURS:go(REVIEW);break;
+ case IDENTIFY:
+   if(x<96){resetRadio("등록 취소");go(pairFromReview?REVIEW:WELCOME);}
+   else if(x>=470&&linked()&&!machine.isEmpty()){
+     if(nv.putString("peer",machine)!=machine.length()){message("주소 저장 실패");break;}
+     known=machine;neverPaired=false;openSession();if(!session)message("등록 후 재연결 중");else go(pairFromReview?REVIEW:WELCOME);
+   }break;
+ case LOADING:if(x<83){if(phase==5)cancelBrew();else go(REVIEW);}break;
+ case ARMED:
+    if(x<83)cancelBrew();
+    else if(x>=453&&held>=1500&&held<=5500&&stateCode==0x1f&&session&&linked()&&!overrun&&!uxQueueMessagesWaiting(states)){
+       brewAt=millis();water=-1;
+       if(sendPacket(Packet::control(0x42)))go(STARTING);else message("시작 확인 불가");
+    }break;
+ case STARTING:case BREWING:if(x>=507)cancelBrew();break;
+ case NOTICE:if(x>=490)go(WELCOME);break;
+ default:break;
+ }
+}
+static void tickLink(){
+ serviceRadio();
+ if(!connected||!linked())return;
+ uint8_t v;
+ // Consume status even between brews, so idle frames cannot build up.
+ while(xQueueReceive(states,&v,0)==pdTRUE){
+   if(v!=stateCode)Serial.printf("RX state %02X\n",v);
+   stateCode=v;
+   if(!flow())continue;
+   if(page==STOPPING){
+     if(v==1||v==0x41){
+       if(returning)go(WELCOME);
+       else message("머신 대기 중","중지 후 본체를 확인하세요");
+     }
+     continue;
+   }
+   if(page==LOADING){
+     if(v==0x1f&&phase==5){uint32_t last=activity;go(ARMED);activity=last;}
+     else if(v!=1&&v!=0x1d)message("머신 상태 확인",v==0x41?"본체를 Pro 모드로 전환하세요":"본체 확인 후 다시 선택하세요");
+   }else if(v==0x24){
+     if(page==STARTING||page==BREWING){
+       uint64_t key=menu[selected].key();
+       if(key!=recent){recent=key;if(!nv.putULong64("recent",key))Serial.println("recent save failed");}
+       message("추출 완료","필터와 커피 찌꺼기를 버리고 드리퍼를 씻어 주세요");
+     }else message("머신 상태 확인","본체 확인 후 다시 선택하세요");
+   }
+   else if(v==1||v==0x41)message("대기 상태로 복귀");
+   else if(v==0x22||v==0x10||v==0x23||v==0x3b){
+     if(page==ARMED)brewAt=millis();
+     if(page!=BREWING)go(BREWING);
+   }else if(page==ARMED&&v!=0x1f){brewAt=millis();go(STARTING);}
+ }
+ const uint32_t dt=millis()-changed;
+ if(page==LOADING){
+   if(dt>18000){message("전송 확인 실패");return;}
+   if(phase==1&&millis()-opened<500)return;
+   if(phase>=2&&phase<5&&millis()-lastTx<(phase==2?2000u:400u))return;
+   if(phase<5){
+     if(phase==2&&stateCode!=1){if(dt>8500)message("대기 응답 없음","Pro 모드와 본체를 확인하세요");return;}
+     if(!sendPacket(Packet::stage(phase,menu[selected]))){message("전송 실패");return;}
+     lastTx=millis();phase++;redraw=true;
+   }
+ }else if(page==STOPPING&&dt>5000)message("중지 확인 불가","즉시 본체에서 정지하세요");
+ else if((page==BREWING||page==STARTING)&&millis()-painted>500)redraw=true;
+}
+static void dragPanel(int x,int y){
+ lastX=x;lastY=y;
+ if(abs(firstY-y)>45)invalidTap=true;
+ if(abs(firstX-x)>25){
+   if(page==MENUS)swiping=true;
+   else invalidTap=true;
+ }
+}
+static void releasePanel(int origin,uint32_t held){
+ if(invalidTap||held>=6000||(page==REVIEW&&origin>=453&&session&&!sendEnabledAtPress))return;
+ if(swiping){
+   int dx=lastX-origin;
+   if(held<=1200&&abs(dx)>=55&&2*abs(dx)>3*abs(lastY-firstY))turnPage(dx<0?1:-1);
+ }else tapPanel(origin,held,firstY);
+}
+static bool touchReady=false;
+static void expireScreen(uint32_t now){
+ if(page==WELCOME||page==ADMIN||page==STARTING||page==BREWING||page==STOPPING)return;
+ const uint32_t idle=now-activity;
+ if(idle>=10000){
+   if(page==ARMED||(page==LOADING&&phase==5)){
+     returning=true;cancelBrew();
+   }else go(WELCOME);
+   return;
+ }
+ int next=idle<5000?0:10-int(idle/1000);
+ if(next!=secondsLeft){secondsLeft=next;redraw=true;}
+}
+static void beginTouch(int x,int y,uint32_t now){
+ bool dismiss=secondsLeft>0;
+ if(dismiss){secondsLeft=0;redraw=true;}
+ sendEnabledAtPress=session;firstX=x;firstY=y;swiping=false;downAt=now;
+ invalidTap=dismiss||int32_t(now-ignoreUntil)<0;if(page==HOME||page==MENUS||page==DRINK||page==SETTINGS||page==REVIEW)redraw=true;
+}
+static void panelSetup(){
+ Serial.begin(115200);screenInit();touchWrite(0xd0000400);delay(2);touchWrite(0xd0000000);touchWrite(0xd0000c00);touchReady=touchWrite(0xd0000100);
+ storageOK=nv.begin("bloom",false,"menu");
+ if(storageOK){int n=decodeMenu(readMenu());if(n>=0)assignMenu(n);else storageOK=false;}
+ if(storageOK){known=nv.getString("peer","");recent=nv.getULong64("recent",0);}
+ neverPaired=known.isEmpty();
+ initRadio();go(WELCOME);
+}
+// Only the idle logo can sleep. Keep radio and touch polling active.
+static bool asleep=false,awakeByTouch=false;
+static uint32_t wokeAt=0;
+static void updateStandby(){
+ if(page!=WELCOME||uint32_t(millis()-wokeAt)>=10000)awakeByTouch=false;
+ bool off=Night::dark(time(nullptr),page==WELCOME,awakeByTouch||firstX>=0);
+ if(asleep!=off){asleep=off;if(off)digitalWrite(1,LOW);else redraw=true;}
+ if(!asleep&&redraw)showScreen();
+}
+static bool serialStatus(){
+ static bool parsing=false;static unsigned count=0;static uint64_t stamp=0;
+ for(int i=0;i<32&&Serial.available();++i){
+   int c=Serial.read();
+   if(c=='v'){parsing=false;return true;}
+   if(c=='T'){parsing=true;count=0;stamp=0;continue;}
+   if(!parsing)continue;
+   if(c>='0'&&c<='9'&&count<10){stamp=stamp*10+c-'0';++count;continue;}
+   parsing=false;
+   if(c=='\n'&&count==10&&Night::valid(stamp)&&syncClock(uint32_t(stamp)))Serial.println("clock synced");
+ }
+ return false;
+}
+static void panelLoop(){
+ static uint32_t bootDown=0,lastSample=0;
+ if(page==ADMIN){
+   serviceRadio();
+   if(phoneMode){
+     if(!searching&&!phoneReady){
+       if(!Phone::begin()){Serial.println("BLE admin unavailable");delay(300);ESP.restart();}
+       phoneReady=true;redraw=true;
+     }
+     if(phoneReady){
+       Phone::tick();
+       bool online=Phone::attached.load(),saved=Phone::commit.load()==2;
+       if(phoneConnected!=online||phoneSaved!=saved){phoneConnected=online;phoneSaved=saved;redraw=true;}
+     }
+   }else{server.handleClient();if(millis()-lastWeb>600000)ESP.restart();}
+ }else tickLink();
+ if(digitalRead(0)){
+   if(bootDown&&millis()-bootDown>=3000){
+     if(page==ADMIN)ESP.restart();
+     else if((page==HOME||page==WELCOME)&&storageOK){
+       enterDesk(false);
+     }
+   }
+   bootDown=0;
+ }else if(!bootDown)bootDown=millis();
+ int x=sampleTouch();uint32_t now=millis();
+ if(x==-3){if(firstX>=0)redraw=true;invalidTap=true;firstX=-1;}
+ else if(x>=0){
+   activity=lastSample=now;
+   if(firstX<0){beginTouch(x,contactY,now);if(asleep){awakeByTouch=true;wokeAt=now;invalidTap=true;}}
+   dragPanel(x,contactY);
+ }else if(x==-1&&firstX>=0){
+   int origin=firstX;firstX=-1;
+   activity=now;
+   if(!invalidTap&&now-downAt<6000){
+     if(page==ADMIN&&origin>=500&&(!phoneMode||(phoneReady&&Phone::commit.load()!=1)))ESP.restart();
+     else releasePanel(origin,now-downAt);
+   }
+   redraw=true;
+ }else if(firstX>=0&&now-lastSample>6000){firstX=-1;redraw=true;}
+ if((page==ARMED||page==UNPAIR)&&firstX>=453&&millis()-painted>=60)redraw=true;
+ if(page==WELCOME&&millis()-painted>=40)redraw=true;
+ expireScreen(millis());
+ updateStandby();
+ if(serialStatus()){
+   auto stamp=time(nullptr);Serial.printf("kst_hour=%d clock_valid=%d backlight=%d\n",Night::hour(stamp),Night::valid(stamp),!asleep);
+   Serial.printf("CoffeeDesk v3.9 uptime=%lu psram=%lu touch=%d storage=%d recipes=%d page=%d ble=%d frame_ms=%lu\n",
+     (unsigned long)millis(),(unsigned long)ESP.getPsramSize(),touchReady,storageOK,qty,int(page),session,(unsigned long)lastFrameMs);
+   if(qty==3)Serial.printf("menu Default=%d 15g check: %u/%u/%u %u/%u/%u %u/%u/%u\n",
+     (!strcmp(menu[0].name,"Default Light Roast")&&!strcmp(menu[1].name,"Default Medium Roast")&&!strcmp(menu[2].name,"Default Dark Roast")),menu[0].dose,menu[0].grind,menu[0].total(),menu[1].dose,menu[1].grind,menu[1].total(),menu[2].dose,menu[2].grind,menu[2].total());
+ }
+ delay(6);
+}

@@ -1,0 +1,11 @@
+#include <Arduino.h>
+#include <WiFi.h>
+#include <WebServer.h>
+#include <Preferences.h>
+#include <ArduinoJson.h>
+#include <NimBLEDevice.h>
+#include <Wire.h>
+#include <driver/spi_master.h>
+#include "app.h"
+void setup(){panelSetup();}
+void loop(){panelLoop();}
