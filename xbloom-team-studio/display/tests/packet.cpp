@@ -11,6 +11,9 @@ int main(){
  assert(r.valid());
  const char* frames[]={"580101a41f1400000001b900000001000000bdd1","580101561f0c00000001c015","580101a61f180000000100000000000000000f00000050fd","580101a81f14000000010000dc420000b44221a1","580101411f2700000001182d5d0200dd00641e5f5d0200f600001e645b02000000001e3ea04f34"};
  for(int i=0;i<5;i++)expect(Packet::stage(i,r),frames[i]);
+ Recipe decorated=r;decorated.featured=true;strcpy(decorated.taste,"단맛 / 산미");
+ assert(decorated.valid()&&decorated.key()==r.key());
+ for(int i=0;i<5;i++)expect(Packet::stage(i,decorated),frames[i]);
  Recipe light={"Default Light Roast",1,15,63,120,4,{{50,93,30,4,11},{65,95,35,2,10},{65,94,35,2,8},{60,93,35,1,5}}};
  auto shot=Packet::stage(4,light);
  assert(shot.n==47&&shot.b[13]==1&&shot.b[14]==2&&shot.b[15]==245&&shot.b[17]==120);
@@ -19,6 +22,7 @@ int main(){
  for(int i=0;i<5;i++)expect(Packet::stage(i,iced),frames[i]);
  iced.ice=301;assert(!iced.valid());
  expect(Packet::control(0x42),"580101421f0c000000017fcf");
+ expect(Packet::control(0x9b),"5801019b110c000000013643");
  expect(Packet::control(0x47),"580101479e0c00000001553e");
  uint8_t s[]={0x58,2,7,0x57,0x1f,16,0,0,0,0xc1,0x1f,0,0,0,0xce,0x5e};
  assert(statusOK(s,16));s[10]=1;assert(!statusOK(s,16));

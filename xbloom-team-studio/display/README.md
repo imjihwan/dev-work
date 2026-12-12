@@ -1,6 +1,6 @@
 # NC AX CoffeeDesk · LILYGO T-Display-S3-Long
 
-[Team Studio 디스플레이 관리](https://xbloom-team-studio-jh.plucky-clock-3869.chatgpt.site/#display) · [설치 및 사용 안내](사용안내.md) · [메뉴 예시](preview/CoffeeDesk-v38.png)
+[Team Studio 디스플레이 관리](https://xbloom-team-studio-jh.plucky-clock-3869.chatgpt.site/#display) · [설치 및 사용 안내](사용안내.md) · [메뉴 예시](preview/CoffeeDesk-v42.png)
 
 이 디렉터리는 펌웨어, 기본 레시피, Android 관리 앱, 보드 전용 웹 편집기와 렌더링 도구를 포함합니다. Team Studio 웹은 상위 디렉터리에서 실행하세요. 앱과 펌웨어 빌드 결과, 서명 키, 실기기 백업 파일은 Git에 넣지 않습니다.
 
@@ -10,7 +10,7 @@ Windows PowerShell에서 이 디렉터리를 기준으로 실행합니다. Ardui
 
     ./build.ps1
 
-빌드 결과는 firmware에 생성됩니다. SHA256.txt는 v4.0 배포 이미지 기준입니다. 자체 빌드의 해시는 달라질 수 있으므로 빌드 설정과 대상 장치를 직접 확인한 뒤 설치하세요. 기존에 제공한 이미지를 쓰는 경우 해시를 수정하지 마세요. 설치 전에 장치 백업을 보관하세요.
+빌드 결과는 firmware에 생성됩니다. SHA256.txt는 v4.2 배포 이미지 기준입니다. 자체 빌드의 해시는 달라질 수 있으므로 빌드 설정과 대상 장치를 직접 확인한 뒤 설치하세요. 기존에 제공한 이미지를 쓰는 경우 해시를 수정하지 마세요. 설치 전에 장치 백업을 보관하세요.
 
 갤럭시 앱은 JDK 17, Android SDK 35, Build Tools 35.0.0과 Python 3이 필요합니다. JAVA_HOME과 ANDROID_HOME을 설정한 후 실행합니다.
 
@@ -21,4 +21,4 @@ Windows PowerShell에서 이 디렉터리를 기준으로 실행합니다. Ardui
 
 ## 검증
 
-C++17 환경에서 tests/packet.cpp, tests/night.cpp를 각각 실행하세요. 세션 테스트는 node tests/session.cjs로 생성한 C++ 파일을 컴파일해 실행합니다. 기기 없이 브라우저에서 확인하려면 preview/S3-Long.html을 여세요. 모의 추출과 화면 전환 예시이며 실시간 시계와 블루투스는 실물 전용입니다.
+C++17 환경에서 tests/packet.cpp, tests/night.cpp를 각각 실행하세요. 세션 테스트는 node tests/session.cjs로 생성한 C++ 파일을 컴파일해 실행합니다. node tests/menu.cjs로 생성한 C++ 파일은 ArduinoJson 7의 src 경로를 포함해 컴파일합니다. 기본 메뉴와 24개 메뉴, 추천 중복과 맛 설명 길이를 검증합니다. 기기 없이 브라우저에서 확인하려면 preview/S3-Long.html을 여세요. 모의 추출과 화면 전환 예시이며 실시간 시계와 블루투스는 실물 전용입니다.

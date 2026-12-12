@@ -126,13 +126,33 @@ int main(){
  rx(1);assert(page==WELCOME&&session);
  rx(1);arm();tapPanel(22,200);assert(page==STOPPING&&op[nw-1]==0x47);rx(1);
  assert(page==NOTICE&&linked()&&session);
+ menu[0].featured=true;go(HOME);tapPanel(162,60,22);assert(page==REVIEW&&quickPick&&selected==0);
+ menu[0].featured=false;rx(36);selectCoffee();elapse(600);assert(op[nw-1]==0x56);
+ int queried=nw;elapse(8600);assert(page==NOTICE&&nw==queried);
+ rx(1);selectCoffee();elapse(600);elapse(8600);assert(page==NOTICE&&op[nw-1]==0x56);
+ rx(1);selectCoffee();elapse(600);rx(1);elapse(2000);elapse(400);elapse(400);elapse(7000);
+ expireScreen(now);assert(page==LOADING&&!secondsLeft);
+ rx(31);assert(page==ARMED&&activity==now);now+=4999;expireScreen(now);assert(!secondsLeft);
+ now++;expireScreen(now);assert(secondsLeft==5);beginTouch(546,70,now);now+=1600;releasePanel(546,1600);
+ assert(page==STARTING&&op[nw-1]==0x42);
+ rx(16);tapPanel(554,90);assert(page==STOPPING&&op[nw-1]==0x9b);
+ elapse(5001);assert(page==VERIFY);elapse(20000);expireScreen(now);
+ assert(page==VERIFY&&op[nw-1]==0x56);tapPanel(530,50);assert(page==VERIFY);rx(1);assert(page==NOTICE);
+ for(int code=0;code<4;code++){
+   rx(1);arm();tapPanel(550,1700);int started=nw;
+   if(code)rx(code==1?30:code==2?12:15);
+   elapse(8100);expireScreen(now);assert(page==VERIFY);
+   for(int j=started;j<nw;j++)assert(op[j]==0x56);
+   rx(1);assert(page==NOTICE);
+ }
+ puts("PASS: featured, fresh idle only, load timer, hold, active stop, sticky alerts, errors without restart");
  for(int target=0;target<4;target++){
    rx(1);if(!target)go(WELCOME);
    if(target==1)selectCoffee();
    if(target>1)arm();
    if(target==3){tapPanel(480,2000);rx(0x10);assert(page==BREWING);}
    int before=nw;physical=false;tickLink();assert(!connected&&!session);
-   if(target)assert(page==NOTICE);
+   if(target)assert(page==(target==1?NOTICE:VERIFY));
    elapse(20000);assert(searching&&!strcmp(sent.mac,mac));foundPeer(mac);
    assert(connected&&session);rx(1);elapse(25000);
    assert(nw==before+1&&op[nw-1]==0xa4&&!flow());

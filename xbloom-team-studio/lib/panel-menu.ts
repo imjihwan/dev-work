@@ -2,7 +2,7 @@ import {getPours} from './recipe.ts';
 
 export type SourceRecipe = {id:string; name:string; revision:number; state:string; data:any};
 export type Pour = [number,number,number,number,number];
-export type Item = {n:string;m:number;d:number;g:number;r:number;p:Pour[];src:string;ice?:number;c?:number;b?:[number,number];w?:[number,number]};
+export type Item = {n:string;m:number;d:number;g:number;r:number;p:Pour[];src:string;ice?:number;c?:number;b?:[number,number];w?:[number,number];pick?:boolean;taste?:string};
 export const roasts = ['라이트','미디엄','다크'];
 export const patterns=["중앙 · 전 진동","원형","나선","나선 · 후 진동","원형 · 후 진동","중앙","중앙 · 후 진동","원형 · 전 진동","나선 · 전 진동","중앙 · 전후 진동","원형 · 전후 진동","나선 · 전후 진동"];
 export const volume = (v:Item)=>v.p.reduce((sum,p)=>sum+p[0],0);
@@ -10,6 +10,8 @@ const int = (v:number,min:number,max:number)=>Number.isInteger(v)&&v>=min&&v<=ma
 export const validName = (s:string)=>typeof s==='string'&&/^[가-힣 -~]{1,40}$/.test(s)&&s.trim()===s;
 export function recipeIssue(x:Item):string {
  if(!x||!validName(x.n))return '이름은 앞뒤 공백 없이 한글·영문·숫자·기본 기호로 1~40자까지 입력하세요.';
+ if(x.pick!==undefined&&typeof x.pick!=='boolean')return '추천 설정을 확인하세요.';
+ if(x.taste!==undefined&&(typeof x.taste!=='string'||!/^[가-힣 -~]{1,12}$/.test(x.taste)||x.taste.trim()!==x.taste))return '맛 설명은 앞뒤 공백 없이 한글·영문·숫자·기본 기호로 12자까지 입력하세요.';
  if(!int(x.m,1,7))return '배전을 한 가지 이상 선택하세요.';
  if(x.ice!==undefined&&!int(x.ice,0,300))return '얼음은 1~300 g으로 입력하세요.';
  if(x.c!==undefined&&!int(x.c,1,3))return '드리퍼 설정을 확인하세요.';
@@ -40,6 +42,7 @@ export function encodeMenu(items:Item[]){
   if(names.has(x.n))throw Error('중복 이름을 바꿔 주세요. '+x.n);
   names.add(x.n);
  }
+ if(items.filter(x=>x.pick).length>1)throw Error('오늘의 추천은 한 개만 지정할 수 있습니다.');
  const json=JSON.stringify(items);
  if(new TextEncoder().encode(json).length>24576)throw Error('메뉴 저장 용량을 초과했습니다.');
  return json;

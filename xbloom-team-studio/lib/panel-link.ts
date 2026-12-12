@@ -28,6 +28,7 @@ export class PanelLink {
  name='';
  clockSynced=false;
  extended=false;
+ curated=false;
  constructor(private lost:()=>void,private progress:(value:number)=>void=()=>{}){}
  private onLost=()=>{this.close();this.lost()};
  close(){
@@ -73,6 +74,10 @@ export class PanelLink {
    }
    await this.send([86]);
    const version=await this.read();this.extended=version.length===1&&version[0]===52;
+   if(this.extended){
+    await this.send([75]); // K is optional. Keep V unchanged for Galaxy v4.0.
+    const capability=await this.read();this.curated=capability.length===1&&capability[0]===75;
+   }
    return JSON.parse(await this.load()) as Item[];
   }catch(e){this.close();throw e}
  }
@@ -93,6 +98,7 @@ export class PanelLink {
  async save(items:Item[]){
   if(!this.revision||this.closed||this.saving)throw Error('메뉴를 다시 불러오세요.');
   if(!this.extended&&items.some(x=>x.b||x.c||x.w||!x.g||x.p.some(p=>p[3]>4)))throw Error('패널을 v4.0 이상으로 업데이트해 주세요.');
+  if(!this.curated&&items.some(x=>x.pick||x.taste))throw Error('추천과 맛 설명은 패널 v4.2 이상에서 지원합니다.');
   const json=encodeMenu(items);
   if(!items.length)throw Error('레시피를 한 개 이상 남겨 주세요.');
   this.saving=true;

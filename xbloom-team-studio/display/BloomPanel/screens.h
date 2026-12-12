@@ -1,5 +1,5 @@
 #pragma once
-enum Page{WELCOME,HOME,MENUS,IDENTIFY,LOADING,ARMED,STARTING,BREWING,STOPPING,NOTICE,ADMIN,DRINK,SETTINGS,UNPAIR,REVIEW,POURS};
+enum Page{WELCOME,HOME,MENUS,IDENTIFY,LOADING,ARMED,STARTING,BREWING,STOPPING,NOTICE,ADMIN,DRINK,SETTINGS,UNPAIR,REVIEW,POURS,VERIFY};
 static Page page=WELCOME;
 static int group=0,selected=0,offsetItem=0,items[24],itemN=0;
 static uint32_t changed=0,activity=0,painted=0,lastTx=0,brewAt=0;
@@ -19,6 +19,10 @@ static bool returning=false;
 static bool phoneMode=false,phoneReady=false,phoneConnected=false,phoneSaved=false;
 static bool neverPaired=true;
 static bool quickPick=false,pairFromReview=false,sendEnabledAtPress=false;
+static int featuredIndex(){
+ for(int i=0;i<qty;i++)if(menu[i].featured)return i;
+ return -1;
+}
 static int recentIndex(){
  if(recent)for(int i=0;i<qty;i++)if(menu[i].key()==recent)return i;
  return -1;
@@ -128,6 +132,11 @@ struct RecipeTitle {
 
 static void headerHome(){
  baseArt(1);int last=recentIndex();
+ if(featuredIndex()>=0){
+   box(98,0,155,44,bg);
+   tile(104,4,143,37,0x35291e,0x805e39,12);
+   label(166,22,"오늘의 추천",19,gold);arrow(229,22,1,gold);
+ }
  if(last>=0){
    Recipe& a=menu[last];
    tile(254,4,376,37,0x24201b,0x46392c,12);
@@ -170,18 +179,19 @@ static void menuContent(){
      int mid=x+w/2;
      box(mid,65,1,89,lineColor);
      RecipeTitle(a).draw(x+24,73,w/2-43,28);
-     leftText(x+24,134,String(last?"최근   ":"")+a.count+"회 주입",20,last?gold:dim);
+     if(*a.taste)leftText(x+24,134,a.taste,20,mint,w/2-36);
+     else leftText(x+24,134,String(a.featured?"추천   ":last?"최근   ":"")+a.count+"회 주입",20,last?gold:dim);
      leftText(mid+20,76,String("원두 ")+a.dose+" g    물 "+a.total()+" ml",22,cream,w/2-33);
      leftText(mid+20,131,a.ice?String("얼음 ")+int(a.ice)+" g    "+temps(a):grinding(a)+"    "+temps(a),20,a.ice?blue:dim,w/2-33);
      continue;
    }
    int pad=paged?16:20;
    int available=w-2*pad;
-   RecipeTitle title(a);bool badge=last&&textWidth(title.text,22)<available-53;
+   RecipeTitle title(a);bool badge=(last||a.featured)&&textWidth(title.text,22)<available-53;
    title.draw(x+pad,73,available-(badge?53:0),27);
    if(badge){
      tile(x+w-pad-43,60,45,26,0x3c3023,0x614a30,8);
-     label(x+w-pad-21,73,"최근",17,gold);
+     label(x+w-pad-21,73,a.featured?"추천":"최근",17,gold);
    }else if(last)box(x+1,62,4,23,gold,2);
    if(paged){
      leftText(x+44,119,String(a.dose)+" g",22,cream,62);
@@ -193,6 +203,7 @@ static void menuContent(){
      leftText(x+pad+31,119,String(a.dose)+" g",22,cream);
      leftText(x+181,119,String(a.total())+" ml",22,cream);
    }
+   if(*a.taste){leftText(x+pad,151,a.taste,19,mint,available);continue;}
    leftText(x+pad,151,a.ice?String("얼음 ")+int(a.ice)+" g":grinding(a),19,a.ice?blue:dim);
    leftText(x+(paged?108:w/2),151,temps(a),19,dim,w/2-8);
  }
@@ -204,9 +215,15 @@ static void recipeInfo(const Recipe& r){
  leftText(268,75,(r.bypass?String("물 ")+r.total()+" + "+r.bypass+" ml":String("물  ")+r.total()+" ml"),r.bypass?19:25,cream,162);
  leftText(104,106,grinding(r)+"   "+temps(r)+"   "+r.count+"회 주입",20,dim,324);
  if(page==REVIEW){
-   leftText(104,150,r.ice?String("얼음 ")+int(r.ice)+" g":String("1 : ")+((r.total()*10+r.dose-1)/r.dose/10)+"."+((r.total()*10+r.dose-1)/r.dose%10),19,r.ice?blue:dim,136);
+   if(*r.taste&&!r.ice)leftText(104,150,r.taste,18,mint,153);
+   else leftText(104,150,r.ice?String("얼음 ")+int(r.ice)+" g":String("1 : ")+((r.total()*10+r.dose-1)/r.dose/10)+"."+((r.total()*10+r.dose-1)/r.dose%10),19,r.ice?blue:dim,136);
    leftText(267,150,r.bypass?String("가수 ")+r.bypass+" ml":String("단계별 보기"),19,gold);arrow(418,150,1,gold);
- }else label(266,151,r.ice?String("컵에 얼음 ")+int(r.ice)+" g 준비":(!r.grind?String("분쇄한 원두를 드리퍼에 준비"):String("물통 / 필터 / 드리퍼 / 컵 확인")),21,r.ice?blue:gold,328);
+ }else{
+   String prep=r.grind?"필터와 컵 준비":"드리퍼에 분쇄 원두";
+   if(r.ice)prep=prep+" / 컵에 얼음 "+int(r.ice)+" g";
+   if(r.bypass)prep=prep+" / 자동 가수";
+   label(266,151,prep,21,r.ice?blue:gold,328);
+ }
 }
 static void reviewButton(){
  bool ready=session;
@@ -359,6 +376,11 @@ static void showScreen(){
    leftText(332,88,s,24,cream,158);
    leftText(194,146,String("물 ")+(g<0?String("--"):String(g))+" g   /   목표 "+r.total()+" ml",21,dim,295);
    break;}
+ case VERIFY:
+   leftText(24,32,"머신 상태 확인 필요",19,red);
+   leftText(24,82,notice,28,cream,446);
+   leftText(24,135,noticeLine,20,gold,446);
+   side(488,144,session?"다시 확인":"재연결 중");break;
  case NOTICE:
    if(!strcmp(notice.c_str(),"추출 완료")){
      baseArt(7);

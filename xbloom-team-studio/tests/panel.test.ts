@@ -65,3 +65,17 @@ test('older panels can reject clock sync without blocking menu reads',async()=>{
  const p=fakePanel([x]);p.legacy=true;const link=new PanelLink(()=>{});
  assert.deepEqual(await link.open(p.api,'0342'),[x]);assert.equal(link.clockSynced,false);link.close();
 });
+
+test('one pick and optional tasting note round trip over BLE v4.2',async()=>{
+ const menu=[{...x,pick:true,taste:'화사한 산미 / 단맛'}];
+ assert.throws(()=>encodeMenu([...menu,{...menu[0],n:'B'}]));
+ for(const taste of ['가'.repeat(13),'맛🙂','  '])assert.throws(()=>encodeMenu([{...x,taste}]));
+ for(const curated of [false,true]){
+  const p=fakePanel([x]);Object.assign(p,{curated});
+  const link=new PanelLink(()=>{},()=>{});await link.open(p.api,'0342');
+  assert.equal(link.curated,curated);assert.equal(link.extended,true);
+  if(curated){await link.save(menu);assert.deepEqual(p.menu,menu);}
+  else {await assert.rejects(link.save(menu),/4.2/);assert.equal(p.commits,0)}
+  link.close();
+ }
+});

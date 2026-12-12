@@ -19,9 +19,24 @@ static void go(Page p){
 static void message(String s,String line="머신 상태를 확인하세요"){
  notice=s;noticeLine=line;go(NOTICE);
 }
+static uint32_t verifiedAt=0;
+static bool activeState(uint8_t v){
+ return v==0x22||v==0x10||v==0x23||v==0x3b;
+}
+static void verifyMachine(String title,String line="본체에서 작동과 정지를 확인하세요"){
+ notice=title;noticeLine=line;verifiedAt=millis();go(VERIFY);
+}
+static void queryMachine(){
+ if(session&&linked()&&millis()-opened>=500&&millis()-verifiedAt>=800){
+   verifiedAt=millis();sendPacket(Packet::control(0x56));
+ }
+}
 static void resetRadio(const char* hint){
  // No pending command survives the session it came from.
- if(flow())message("신호 끊김","본체에서 작동과 정지를 확인하세요");
+ if(page==STOPPING)verifyMachine("중지 확인 불가","즉시 본체에서 정지하세요");
+ else if(flow()&&(page!=LOADING||phase==5))verifyMachine("신호 끊김");
+ else if(page==LOADING)message("전송 중 연결 끊김");
+ else if(page==VERIFY)redraw=true;
  else if(page==IDENTIFY)go(pairFromReview?REVIEW:WELCOME);
  session=connected=false;phase=0;stateCode=0;water=-1;
  dropPeer();xQueueReset(states);overrun=false;machine="";linkHint=hint;
@@ -63,17 +78,12 @@ static void beginLoad(){
     else message("자동 연결 중",linkHint.isEmpty()?String("연결 후 레시피를 다시 선택하세요"):linkHint);
     return;
  }
- if(stateCode!=0&&stateCode!=1){
-   if(stateCode==0x41)message("Pro 모드가 필요합니다","본체에서 모드를 변경하세요");
-   else message("머신이 대기 상태가 아닙니다","본체 확인 후 다시 선택하세요");
-   return;
- }
- // Request status only after a new local selection. Use the already open A4 session.
- phase=1;lastTx=millis();water=-1;go(LOADING);
+ // Only a new idle response after stage 1 permits transmitting settings.
+  phase=1;lastTx=millis();water=-1;go(LOADING);
 }
 static void cancelBrew(){
- if(sendPacket(Packet::control(0x47)))go(STOPPING);
- else message("중지 확인 불가","즉시 본체에서 정지하세요");
+ if(sendPacket(Packet::control(activeState(stateCode)?0x9b:0x47)))go(STOPPING);
+ else verifyMachine("중지 확인 불가","즉시 본체에서 정지하세요");
 }
 static void turnPage(int dir){
  int count=(itemN+1)/2;
@@ -121,7 +131,7 @@ static void tapPanel(int x,uint32_t held,int y=100){
  case HOME:{
    if(y<46){
      if(x<97)go(WELCOME);
-     else if(x>=250&&held<900){int i=recentIndex();if(i>=0){selected=i;quickPick=true;go(REVIEW);}}
+     else if(x>=100&&held<900){int i=x<250?featuredIndex():recentIndex();if(i>=0){selected=i;quickPick=true;go(REVIEW);}}
      break;
    }
    chooseRoast(x/160);break;}
@@ -162,9 +172,10 @@ static void tapPanel(int x,uint32_t held,int y=100){
     if(x<83)cancelBrew();
     else if(x>=453&&held>=1500&&held<=5500&&stateCode==0x1f&&session&&linked()&&!overrun&&!uxQueueMessagesWaiting(states)){
        brewAt=millis();water=-1;
-       if(sendPacket(Packet::control(0x42)))go(STARTING);else message("시작 확인 불가");
+       if(sendPacket(Packet::control(0x42)))go(STARTING);else verifyMachine("시작 확인 불가");
     }break;
  case STARTING:case BREWING:if(x>=507)cancelBrew();break;
+ case VERIFY:if(x>=488)queryMachine();break;
  case NOTICE:if(x>=490)go(WELCOME);break;
  default:break;
  }
@@ -177,16 +188,30 @@ static void tickLink(){
  while(xQueueReceive(states,&v,0)==pdTRUE){
    if(v!=stateCode)Serial.printf("RX state %02X\n",v);
    stateCode=v;
+   if(page==VERIFY){
+     if(v==1||v==0x24)message("작동 종료 확인","필터와 드리퍼를 확인하세요");
+     else if(v==0x41)message("본체 모드 확인","Pro 모드로 변경 후 다시 선택하세요");
+     else if(activeState(v)){notice="머신 작동 중";noticeLine="중지하려면 본체에서 정지하세요";redraw=true;}
+     continue;
+   }
    if(!flow())continue;
    if(page==STOPPING){
-     if(v==1||v==0x41){
+     if(v==1||v==0x41||v==0x24){
        if(returning)go(WELCOME);
        else message("머신 대기 중","중지 후 본체를 확인하세요");
      }
      continue;
    }
+   if(page==LOADING&&phase==1)continue;
+   if(v==12||v==15){
+     const char* problem=v==12?"물 부족":"원두 확인 필요";
+     const char* hint=v==12?"물통을 채우고 본체를 확인하세요":"원두 투입구와 본체를 확인하세요";
+     if(page==LOADING&&phase<5)message(problem,hint);
+     else verifyMachine(problem,hint);
+     continue;
+   }
    if(page==LOADING){
-     if(v==0x1f&&phase==5){uint32_t last=activity;go(ARMED);activity=last;}
+     if(v==0x1f&&phase==5)go(ARMED);
      else if(v!=1&&v!=0x1d)message("머신 상태 확인",v==0x41?"본체를 Pro 모드로 전환하세요":"본체 확인 후 다시 선택하세요");
    }else if(v==0x24){
      if(page==STARTING||page==BREWING){
@@ -196,22 +221,29 @@ static void tickLink(){
      }else message("머신 상태 확인","본체 확인 후 다시 선택하세요");
    }
    else if(v==1||v==0x41)message("대기 상태로 복귀");
-   else if(v==0x22||v==0x10||v==0x23||v==0x3b){
+   else if(activeState(v)){
      if(page==ARMED)brewAt=millis();
      if(page!=BREWING)go(BREWING);
    }else if(page==ARMED&&v!=0x1f){brewAt=millis();go(STARTING);}
  }
  const uint32_t dt=millis()-changed;
- if(page==LOADING){
-   if(dt>18000){message("전송 확인 실패");return;}
+ if(page==VERIFY){
+    if(millis()-verifiedAt>=4000)queryMachine();
+ }else if(page==LOADING){
+    if(dt>18000){if(phase==5)verifyMachine("전송 결과 미확인");else message("전송 확인 실패");return;}
    if(phase==1&&millis()-opened<500)return;
    if(phase>=2&&phase<5&&millis()-lastTx<(phase==2?2000u:400u))return;
    if(phase<5){
      if(phase==2&&stateCode!=1){if(dt>8500)message("대기 응답 없음","Pro 모드와 본체를 확인하세요");return;}
+     if(phase==1)stateCode=0;
      if(!sendPacket(Packet::stage(phase,menu[selected]))){message("전송 실패");return;}
      lastTx=millis();phase++;redraw=true;
    }
- }else if(page==STOPPING&&dt>5000)message("중지 확인 불가","즉시 본체에서 정지하세요");
+ }else if(page==STOPPING&&dt>5000)verifyMachine("중지 확인 불가","즉시 본체에서 정지하세요");
+ else if(page==STARTING&&dt>=8000){
+   if(stateCode==30)verifyMachine("시작 승인 대기","본체에서 시작 또는 취소를 확인하세요");
+   else verifyMachine("시작 결과 미확인");
+ }
  else if((page==BREWING||page==STARTING)&&millis()-painted>500)redraw=true;
 }
 static void dragPanel(int x,int y){
@@ -231,10 +263,10 @@ static void releasePanel(int origin,uint32_t held){
 }
 static bool touchReady=false;
 static void expireScreen(uint32_t now){
- if(page==WELCOME||page==ADMIN||page==STARTING||page==BREWING||page==STOPPING)return;
+ if(page==WELCOME||page==ADMIN||page==LOADING||page==VERIFY||page==STARTING||page==BREWING||page==STOPPING)return;
  const uint32_t idle=now-activity;
  if(idle>=10000){
-   if(page==ARMED||(page==LOADING&&phase==5)){
+   if(page==ARMED){
      returning=true;cancelBrew();
    }else go(WELCOME);
    return;
@@ -246,7 +278,7 @@ static void beginTouch(int x,int y,uint32_t now){
  bool dismiss=secondsLeft>0;
  if(dismiss){secondsLeft=0;redraw=true;}
  sendEnabledAtPress=session;firstX=x;firstY=y;swiping=false;downAt=now;
- invalidTap=dismiss||int32_t(now-ignoreUntil)<0;if(page==HOME||page==MENUS||page==DRINK||page==SETTINGS||page==REVIEW)redraw=true;
+ invalidTap=(dismiss&&!(page==ARMED&&x>=453))||int32_t(now-ignoreUntil)<0;if(page==HOME||page==MENUS||page==DRINK||page==SETTINGS||page==REVIEW)redraw=true;
 }
 static void panelSetup(){
  Serial.begin(115200);screenInit();touchWrite(0xd0000400);delay(2);touchWrite(0xd0000000);touchWrite(0xd0000c00);touchReady=touchWrite(0xd0000100);
@@ -324,7 +356,7 @@ static void panelLoop(){
  updateStandby();
  if(serialStatus()){
    auto stamp=time(nullptr);Serial.printf("kst_hour=%d clock_valid=%d backlight=%d\n",Night::hour(stamp),Night::valid(stamp),!asleep);
-   Serial.printf("CoffeeDesk v4.0 uptime=%lu psram=%lu touch=%d storage=%d recipes=%d page=%d ble=%d frame_ms=%lu\n",
+   Serial.printf("CoffeeDesk v4.2 uptime=%lu psram=%lu touch=%d storage=%d recipes=%d page=%d ble=%d frame_ms=%lu\n",
      (unsigned long)millis(),(unsigned long)ESP.getPsramSize(),touchReady,storageOK,qty,int(page),session,(unsigned long)lastFrameMs);
    if(qty==3)Serial.printf("menu Default=%d 15g check: %u/%u/%u %u/%u/%u %u/%u/%u\n",
      (!strcmp(menu[0].name,"Default Light Roast")&&!strcmp(menu[1].name,"Default Medium Roast")&&!strcmp(menu[2].name,"Default Dark Roast")),menu[0].dose,menu[0].grind,menu[0].total(),menu[1].dose,menu[1].grind,menu[1].total(),menu[2].dose,menu[2].grind,menu[2].total());

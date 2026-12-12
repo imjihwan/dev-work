@@ -23,6 +23,7 @@ export function fakePanel(menu) {
    }
    if(!auth)throw Error('auth');
    if(op==='V'){reply=utf.encode(state.legacy?'E':'4');return}
+   if(op==='K'){reply=utf.encode(state.curated?'K':'E');return}
    if(op==='T'&&v.length===5){state.epoch=new DataView(v.buffer).getUint32(1,true);reply=utf.encode(state.legacy?'E':'T');return}
    if(op==='R'){reply=new Uint8Array([68,packed.length&255,packed.length>>8,...packed.slice(n,n+Math.min(19,v[3]))]);return}
    if(op==='B'){body=new Uint8Array(n);offset=0;return}

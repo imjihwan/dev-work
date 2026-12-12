@@ -1,6 +1,6 @@
 'use client';
 import {useEffect,useMemo,useRef,useState} from 'react';
-import {ArrowDown,ArrowUp,Bluetooth,Check,ChevronDown,Download,Monitor,Plus,Search,Trash2,X} from 'lucide-react';
+import {ArrowDown,ArrowUp,Bluetooth,Check,ChevronDown,Download,Monitor,Plus,Star,Search,Trash2,X} from 'lucide-react';
 import {encodeMenu,fromLibrary,patterns,recipeIssue,roasts,volume,type SourceRecipe,type Item} from '../lib/panel-menu';
 import {PanelLink,type PanelBluetooth} from '../lib/panel-link';
 
@@ -53,6 +53,7 @@ export default function DisplayManager({recipes,canEdit,active}:Props){
  const choices=candidates.filter(x=>x.source.name.toLowerCase().includes(search.toLowerCase().trim()));
  const items=rows.map(x=>x.item);
  const dirty=JSON.stringify(base)!==JSON.stringify(items);
+ const unsupported=connected&&!link.current?.curated&&items.some(x=>x.pick||x.taste);
  const problems=rows.map(r=>rowIssue(r,rows,recipes));
  const deleted=base.filter(x=>!rows.some(r=>r.original===x.n));
  const pending=rows.filter(x=>x.source);
@@ -85,7 +86,9 @@ export default function DisplayManager({recipes,canEdit,active}:Props){
   try{
    const menu=await session.open(api,code);
    if(link.current!==session)return;
-   setConnected(session.name);setBase(menu);setRows([...rowsFor(menu),...pending]);
+   setConnected(session.name);setBase(menu);
+   const picked=pending.some(r=>r.item.pick);
+   setRows([...rowsFor(menu).map(r=>picked&&r.item.pick?{...r,item:{...r.item,pick:undefined}}:r),...pending]);
    setMessage('기기에 저장된 '+menu.length+'개를 읽었습니다. 변경 후 전송을 눌러 주세요.');
    setPane('menu');
   }catch(e){if(link.current===session){disconnect();setError(friendly(e))}}
@@ -133,7 +136,7 @@ export default function DisplayManager({recipes,canEdit,active}:Props){
   setTimeout(()=>URL.revokeObjectURL(url),1000);
  }
  if(!canEdit)return <section className="panel">디스플레이는 관리자와 편집자만 관리할 수 있습니다.</section>;
- const blocked=locked||!connected||!link.current?.extended||!dirty||!rows.length||rows.length>24||problems.some(Boolean);
+ const blocked=!!unsupported||locked||!connected||!link.current?.extended||!dirty||!rows.length||rows.length>24||problems.some(Boolean);
  return <section ref={root} className="dm" aria-label="패널 메뉴 관리">
   <div className="dm-connect">
    <div className="dm-pair"><span className="dm-icon"><Bluetooth size={23}/></span>
@@ -150,6 +153,7 @@ export default function DisplayManager({recipes,canEdit,active}:Props){
     </form>}
   </div>
   {connected&&!link.current?.extended&&<div className="dm-error">전체 주입 패턴과 가수를 지원하려면 패널을 v4.0으로 업데이트하세요. 원본 백업은 가능합니다.</div>}
+  {unsupported&&<div className="dm-error" role="alert">추천과 맛 설명을 보내려면 디스플레이를 v4.2 이상으로 업데이트하거나 두 설정을 지워 주세요.</div>}
   {error&&<div className="dm-error" role="alert">{error}</div>}
   {(busy||message)&&<div className="dm-info" role="status">{busy?(busy==='전송 중'?(pct===99?'메뉴를 다시 읽어 확인 중…':busy+' '+pct+'%'):busy+'…'):message}</div>}
   <fieldset disabled={locked}>
@@ -176,7 +180,7 @@ export default function DisplayManager({recipes,canEdit,active}:Props){
     </section>
     <section className="dm-box dm-menu">
      <div className="dm-head"><h2><Monitor size={19}/>패널 메뉴</h2><span>{rows.length} / 24</span></div>
-     <p className="dm-note">{connected?'목록 순서대로 표시됩니다. 이름을 눌러 배전과 음료를 수정하세요.':'연결하면 기존 메뉴를 먼저 읽고 선택한 레시피를 뒤에 추가합니다.'}</p>
+     <p className="dm-note">{connected?'이름을 눌러 오늘의 추천과 맛 설명을 설정하세요. 메뉴 순서는 그대로 유지됩니다.':'연결하면 기존 메뉴를 먼저 읽고 선택한 레시피를 뒤에 추가합니다.'}</p>
      <div className="dm-list">
      {!rows.length&&<p className="dm-empty">라이브러리에서 보낼 레시피를 선택하세요.</p>}
      {rows.map((row,i)=>{
@@ -187,7 +191,7 @@ export default function DisplayManager({recipes,canEdit,active}:Props){
        <div className="dm-line">
         <button className="dm-title" aria-expanded={open} onClick={()=>setExpanded(open?'':row.key)}>
          <span className="dm-num">{String(i+1).padStart(2,'0')}</span>
-         <span><strong>{x.n||'이름 입력'}</strong><small>{row.source?'추가 · ':''}{roasts.filter((_,k)=>x.m&(1<<k)).join(' / ')} · {row.kind==='ice'?'ICE '+(x.ice||0)+' g':row.kind?'HOT':'음료 선택'} · {x.d} g · {water(x)}</small></span>
+         <span><strong>{x.pick&&<em className="dm-featured">추천</em>}{x.n||'이름 입력'}</strong><small>{row.source?'추가 · ':''}{roasts.filter((_,k)=>x.m&(1<<k)).join(' / ')} · {row.kind==='ice'?'ICE '+(x.ice||0)+' g':row.kind?'HOT':'음료 선택'} · {x.d} g · {water(x)}{x.taste&&' · '+x.taste}</small></span>
          <ChevronDown size={16}/></button>
         <div className="dm-actions">
          <button disabled={!i} aria-label={x.n+' 위로'} onClick={()=>move(-1)}><ArrowUp size={16}/></button>
@@ -198,7 +202,14 @@ export default function DisplayManager({recipes,canEdit,active}:Props){
        {problems[i]&&<p className="dm-issue">{problems[i]}</p>}
        {open&&<div className="dm-edit">
         <label>패널 표시 이름 · {x.n.length}/40<input value={x.n} maxLength={40} onChange={e=>patch({n:e.target.value})}/></label>
-        <b>추천 배전 · 복수 선택</b>
+        <div className="dm-curate">
+         <button type="button" aria-pressed={!!x.pick} onClick={()=>update(rows.map(r=>r===row?{...r,item:{...x,pick:x.pick?undefined:true}}:r.item.pick?{...r,item:{...r.item,pick:undefined}}:r))}>
+          <Star size={17} fill={x.pick?'currentColor':'none'}/>{x.pick?'오늘의 추천 해제':'오늘의 추천으로 지정'}
+         </button>
+         <p>{x.pick?'배전 화면에서 바로 열 수 있어요.':items.some(i=>i.pick)?'지정하면 기존 추천이 해제됩니다.':'한 개만 지정할 수 있어요. 다음 변경까지 유지됩니다.'}</p>
+         <label>맛 설명 · 선택 ({x.taste?.length||0}/12)<input value={x.taste??''} maxLength={12} placeholder="예) 화사한 산미 / 단맛" onChange={e=>patch({taste:e.target.value.replaceAll('·','/')||undefined})}/></label>
+        </div>
+        <b>배전 · 복수 선택</b>
         <div className="dm-chips">{roasts.map((s,k)=><button key={s} aria-pressed={!!(x.m&(1<<k))} onClick={()=>patch({m:x.m^(1<<k)})}>{s}</button>)}</div>
         <b>음료</b>
         <div className="dm-chips"><button aria-pressed={row.kind==='hot'} onClick={()=>patch({ice:0},'hot')}>HOT</button><button aria-pressed={row.kind==='ice'} onClick={()=>patch({ice:x.ice||0},'ice')}>ICE</button></div>
@@ -222,7 +233,7 @@ export default function DisplayManager({recipes,canEdit,active}:Props){
   <dialog ref={dialog} aria-labelledby="dm-review">
    <h2 id="dm-review">메뉴 {rows.length}개 전송</h2>
    <p>{connected}에 아래 목록을 저장합니다. 동기화된 레시피는 xBloom에서 드리퍼 무게 범위를 확인합니다. 초안은 기본 무게 설정을 사용합니다. xBloom 계정과 머신의 A/B/C는 그대로 유지됩니다.</p>
-   <ol>{rows.map(({key,item:x})=><li key={key}>{x.n} · {cup(x)} · {grinder(x)} · {x.ice?'ICE '+x.ice+' g':'HOT'} · {x.d} g · {water(x)}</li>)}</ol>
+   <ol>{rows.map(({key,item:x})=><li key={key}>{x.pick?'[오늘의 추천] ':''}{x.n}{x.taste&&' · '+x.taste} · {cup(x)} · {grinder(x)} · {x.ice?'ICE '+x.ice+' g':'HOT'} · {x.d} g · {water(x)}</li>)}</ol>
    {deleted.length>0&&<p className="dm-issue">기기에서 삭제 · {deleted.map(x=>x.n).join(', ')}</p>}
    <label><input type="checkbox" checked={checked} onChange={e=>setChecked(e.target.checked)}/>메뉴 변경과 주입 설정을 확인했습니다.</label>
    <div className="dm-bottom"><button onClick={()=>dialog.current?.close()}>돌아가기</button><button className="button primary" disabled={blocked||!checked} onClick={save}>패널에 저장</button></div>

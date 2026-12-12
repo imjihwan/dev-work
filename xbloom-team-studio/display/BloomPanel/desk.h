@@ -15,7 +15,7 @@ static int decodeMenu(const String& raw){
  if(raw.length()>24576)return -1;
  JsonDocument doc;
  if(deserializeJson(doc,raw,DeserializationOption::NestingLimit(5))||!doc.is<JsonArray>()||doc.size()>24)return -1;
- int i=0;
+ int i=0;bool hasPick=false;
  for(JsonVariant x:doc.as<JsonArray>()){
    auto& a=pending[i];a={};
    if(!x.is<JsonObject>()||!x["n"].is<const char*>()||!x["src"].is<const char*>()||!x["p"].is<JsonArray>())return -1;
@@ -24,6 +24,19 @@ static int decodeMenu(const String& raw){
    int letters=0;for(auto p=n;*p;){if(letter(p)<0||++letters>40)return -1;}
    for(int t=0;t<i;t++)if(!strcmp(n,pending[t].name))return -1;
    strcpy(a.name,n);
+   if(!x["pick"].isUnbound()){
+     if(!x["pick"].is<bool>())return -1;
+     a.featured=x["pick"];
+     if(a.featured&&hasPick)return -1;
+     hasPick|=a.featured;
+   }
+   if(!x["taste"].isUnbound()){
+     if(!x["taste"].is<const char*>())return -1;
+     const char* t=x["taste"];int count=0;
+     if(strlen(t)>=sizeof a.taste)return -1;
+     for(auto p=t;*p;)if(letter(p)<0||++count>12)return -1;
+     strcpy(a.taste,t);
+   }
    for(auto field:{"m","d","g","r"})if(!x[field].is<uint8_t>())return -1;
    a.mask=x["m"];a.dose=x["d"];a.grind=x["g"];a.rpm=x["r"];
    if(!x["c"].isUnbound()){

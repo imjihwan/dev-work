@@ -148,3 +148,11 @@
 .shell[data-tab=recipes] .heading-actions>.button{font-size:13px;padding:10px;min-height:42px}
 .shell[data-tab=recipes] .pills button{flex:none}
 }
+
+.dm .dm-featured{font-style:normal;display:inline-block;border-radius:6px;padding:2px 7px;background:#fff0d4;color:#804511;margin-right:6px;font-size:14px}
+.dm .dm-curate{padding:12px;margin:0 0 16px;border-radius:12px;background:#f4f6f0}
+.dm .dm-curate button{display:flex;gap:8px;align-items:center;justify-content:center;min-height:44px;width:100%;font-size:15px;border:1px solid #cbd5c9;border-radius:9px;background:white;color:var(--pine)}
+.dm .dm-curate button[aria-pressed=true]{color:#fff;background:var(--pine)}
+.dm .dm-curate p{font-size:14px;line-height:1.55;color:#4c6256;margin:8px 0 14px}
+.dm .dm-curate label{margin:0}
+.dm .dm-curate input{background:white}

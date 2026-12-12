@@ -8,6 +8,7 @@ struct Recipe {
  uint16_t ice=0; // Cup preparation only. Never added to machine water.
  uint8_t cup=0,bypass=0,bypassTemp=0;
  float cupMax=110.0f,cupMin=90.0f;
+ bool featured=false; char taste[37]={}; // Display only, excluded from key and machine packets.
  int ratio10() const {return dose?(total()*10+dose-1)/dose:0;}
  uint64_t key() const {
    uint64_t h=14695981039346656037ULL;
@@ -47,6 +48,7 @@ struct Packet{
  }
  static Packet control(uint8_t cmd){
    Packet f;if(cmd==0x47||cmd==0x46)f.b[4]=0x9e;
+   else if(cmd==0x9b)f.b[4]=0x11; // Active stop 4507, distinct from prepared cancel 40519.
    f.finish(cmd);return f;
  }
  static Packet stage(int i,const Recipe &r){
