@@ -324,7 +324,7 @@ static void panelLoop(){
  updateStandby();
  if(serialStatus()){
    auto stamp=time(nullptr);Serial.printf("kst_hour=%d clock_valid=%d backlight=%d\n",Night::hour(stamp),Night::valid(stamp),!asleep);
-   Serial.printf("CoffeeDesk v3.9 uptime=%lu psram=%lu touch=%d storage=%d recipes=%d page=%d ble=%d frame_ms=%lu\n",
+   Serial.printf("CoffeeDesk v4.0 uptime=%lu psram=%lu touch=%d storage=%d recipes=%d page=%d ble=%d frame_ms=%lu\n",
      (unsigned long)millis(),(unsigned long)ESP.getPsramSize(),touchReady,storageOK,qty,int(page),session,(unsigned long)lastFrameMs);
    if(qty==3)Serial.printf("menu Default=%d 15g check: %u/%u/%u %u/%u/%u %u/%u/%u\n",
      (!strcmp(menu[0].name,"Default Light Roast")&&!strcmp(menu[1].name,"Default Medium Roast")&&!strcmp(menu[2].name,"Default Dark Roast")),menu[0].dose,menu[0].grind,menu[0].total(),menu[1].dose,menu[1].grind,menu[1].total(),menu[2].dose,menu[2].grind,menu[2].total());

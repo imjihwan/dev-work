@@ -24,6 +24,24 @@ int main(){
  assert(statusOK(s,16));s[10]=1;assert(!statusOK(s,16));
  r.dose=0;assert(!r.valid()&&!Packet::stage(4,r).n);
  r.dose=15;r.p[1].ml=155;assert(r.valid());auto f=Packet::stage(4,r);assert(f.n==43&&f.b[19]==127&&f.b[23]==28);
- r.p[1].ml++;assert(!r.valid());r.p[1].ml=95;r.p[2].temp=96;assert(!r.valid());
+ r.p[1].ml++;assert(r.valid());r.p[1].ml=241;assert(!r.valid());r.p[1].ml=95;r.p[2].temp=96;assert(!r.valid());
+ // Legacy 0 is center with pre-vibration. New 5 is center without it.
+ Recipe v={"paths",7,15,62,100,1,{{150,93,30,5,35}}};
+ int index[3][4]={{5,0,6,9},{1,7,4,10},{2,8,3,11}};
+ for(int path=0;path<3;++path)for(int flags=0;flags<4;++flags){
+  v.p[0].pattern=index[path][flags];auto p=Packet::stage(4,v);
+  assert(p.n==27&&p.b[13]==path&&p.b[14]==flags&&p.b[17]==path&&p.b[18]==flags);
+  assert(p.b[11]==127&&p.b[15]==23);
+ }
+ v.cup=3;v.dose=25;v.count=9;v.grind=0;v.cupMax=200;v.cupMin=80;
+ for(int i=0;i<9;i++)v.p[i]={uint8_t(i<4?128:20),uint8_t(i?20:98),35,11,59};
+ assert(v.valid());auto nine=Packet::stage(4,v);
+ assert(nine.n==103&&nine.b[3]==0x44&&nine.b[10]==88&&nine.b[nine.n-4]==0xfe);
+ v.bypass=80;v.bypassTemp=96;auto by=Packet::stage(2,v);auto cup=Packet::stage(3,v);
+ float ml,temp,maxWt,minWt;
+ memcpy(&ml,by.b+10,4);memcpy(&temp,by.b+14,4);memcpy(&maxWt,cup.b+10,4);memcpy(&minWt,cup.b+14,4);
+ assert(ml==80&&temp==960&&by.b[18]==25&&maxWt==200&&minWt==80);
+ v.bypass=101;assert(!v.valid());v.bypass=0;v.cup=2;assert(!v.valid());
+ v.cup=3;v.p[0].wait=60;assert(!v.valid());v.p[0].wait=0;v.count=10;assert(!v.valid());
  puts("packet tests passed");
 }

@@ -26,13 +26,25 @@ static int decodeMenu(const String& raw){
    strcpy(a.name,n);
    for(auto field:{"m","d","g","r"})if(!x[field].is<uint8_t>())return -1;
    a.mask=x["m"];a.dose=x["d"];a.grind=x["g"];a.rpm=x["r"];
+   if(!x["c"].isUnbound()){
+     if(!x["c"].is<uint8_t>()||x["c"].as<int>()<1||x["c"].as<int>()>3)return -1;
+     a.cup=x["c"];
+   }
+   if(!x["b"].isUnbound()){
+     auto b=x["b"].as<JsonArray>();if(b.size()!=2||!b[0].is<uint8_t>()||!b[1].is<uint8_t>()||!b[0].as<int>())return -1;
+     a.bypass=b[0];a.bypassTemp=b[1];
+   }
+   if(!x["w"].isUnbound()){
+     auto w=x["w"].as<JsonArray>();if(w.size()!=2||!w[0].is<float>()||!w[1].is<float>())return -1;
+     a.cupMax=w[0];a.cupMin=w[1];
+   }
    JsonVariantConst ice=x["ice"];
    if(!ice.isUnbound()){
      if(!ice.is<uint16_t>())return -1;
      a.ice=ice.as<uint16_t>();
    }
    for(JsonVariant p:x["p"].as<JsonArray>()){
-     if(!p.is<JsonArray>()||p.size()!=5||a.count>=6)return -1;
+     if(!p.is<JsonArray>()||p.size()!=5||a.count>=9)return -1;
      for(auto v:p.as<JsonArray>())if(!v.is<uint8_t>())return -1;
      a.p[a.count++]={p[0].as<uint8_t>(),p[1].as<uint8_t>(),p[2].as<uint8_t>(),p[3].as<uint8_t>(),p[4].as<uint8_t>()};
    }

@@ -27,6 +27,7 @@ export class PanelLink {
  private saving=false;
  name='';
  clockSynced=false;
+ extended=false;
  constructor(private lost:()=>void,private progress:(value:number)=>void=()=>{}){}
  private onLost=()=>{this.close();this.lost()};
  close(){
@@ -70,6 +71,8 @@ export class PanelLink {
     const timeAck=await this.read(); // v3.8.1 replies E and still supports the menu.
     this.clockSynced=timeAck.length===1&&timeAck[0]===84;
    }
+   await this.send([86]);
+   const version=await this.read();this.extended=version.length===1&&version[0]===52;
    return JSON.parse(await this.load()) as Item[];
   }catch(e){this.close();throw e}
  }
@@ -89,6 +92,7 @@ export class PanelLink {
  }
  async save(items:Item[]){
   if(!this.revision||this.closed||this.saving)throw Error('메뉴를 다시 불러오세요.');
+  if(!this.extended&&items.some(x=>x.b||x.c||x.w||!x.g||x.p.some(p=>p[3]>4)))throw Error('패널을 v4.0 이상으로 업데이트해 주세요.');
   const json=encodeMenu(items);
   if(!items.length)throw Error('레시피를 한 개 이상 남겨 주세요.');
   this.saving=true;

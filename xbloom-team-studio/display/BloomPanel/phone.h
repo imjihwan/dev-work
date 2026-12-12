@@ -68,6 +68,7 @@ class Channel: public NimBLECharacteristicCallbacks {
    }
    if(!authorized){answer(c,'E');return;}
    seen=millis();
+   if(n==1&&b[0]=='V'){answer(c,'4');return;}
    if(n==5&&b[0]=='T'){
      uint32_t epoch=uint32_t(b[1])|(uint32_t(b[2])<<8)|(uint32_t(b[3])<<16)|(uint32_t(b[4])<<24);
      answer(c,syncClock(epoch)?'T':'E');return;

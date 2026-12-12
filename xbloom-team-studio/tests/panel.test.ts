@@ -11,10 +11,25 @@ test('strict pour mapping, JSON and array forms',()=>{
  assert.deepEqual(x.p,[[100,93,31,4,10],[100,93,31,2,10]]);
  assert.deepEqual(fromLibrary({...recipe,data:{...data,pourList:undefined,pourDataJSONStr:JSON.stringify(data.pourList)}}),x);
  assert.equal(fromLibrary({...recipe,data:{...data,pourList:[{...pour,pattern:2},{...pour,isEnableVibrationAfter:2}]}}).p[0][3],3);
- for(const change of [{dose:22},{isEnableBypassWater:1},{adaptedModel:2},{cupType:4},{pourList:[pour,{...pour,temperature:98}]},{pourList:[pour,{...pour,pattern:1}]},{pourList:[pour,{...pour,isEnableVibrationBefore:1}]}]){
+ for(const change of [{dose:22},{isEnableBypassWater:1},{adaptedModel:2},{cupType:4},{pourList:[pour,{...pour,temperature:97}]},{pourList:[pour,{...pour,pattern:0}]},{pourList:[pour,{...pour,isEnableVibrationBefore:3}]}]){
   assert.throws(()=>fromLibrary({...recipe,data:{...data,...change}}));
  }
  assert.throws(()=>fromLibrary({...recipe,state:'conflict'}));
+});
+test('all paths and agitation pairs remain independent',()=>{
+ for(const [pattern,indices] of [[1,[5,0,6,9]],[2,[2,8,3,11]],[3,[1,7,4,10]]] as const){
+  for(const [flags,index] of indices.entries()){
+   const one={...pour,pattern,isEnableVibrationBefore:flags&1?1:2,isEnableVibrationAfter:flags&2?1:2};
+   assert.equal(fromLibrary({...recipe,data:{...data,pourList:[one]}}).p[0][3],index);
+  }
+ }
+});
+test('Studio brewer limits, grinder off, bypass, RT/BP and nine pours',()=>{
+ const d={...data,cupType:3,dose:22,isSetGrinderSize:2,isEnableBypassWater:1,bypassVolume:100,bypassTemp:96,pourList:Array.from({length:9},(_,i)=>({...pour,volume:i?20:240,temperature:i?98:20,pausing:59}))};
+ const x=fromLibrary({...recipe,data:d});
+ assert.deepEqual([x.c,x.d,x.g,x.b,x.p.length],[3,22,0,[100,96],9]);
+ for(const bad of [{cupType:2},{dose:26},{bypassVolume:101},{bypassTemp:97},{pourList:[...d.pourList,pour]}])assert.throws(()=>fromLibrary({...recipe,data:{...d,...bad}}));
+ assert.throws(()=>encodeMenu([{...x,w:[5,90]}]));
 });
 test('display limits, uniqueness and roast masks',()=>{
  for(const change of [{n:'가'.repeat(41)},{n:'🙂'},{m:0},{ice:301},{g:81},{r:83},{p:[]}]){

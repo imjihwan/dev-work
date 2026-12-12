@@ -11,6 +11,7 @@ final class WireMenu {
  private final SecretKeySpec key;
  private final int chunk;
  private byte[] revision;
+ private boolean extended;
  WireMenu(Channel channel,String code,int mtu)throws Exception{
    ch=channel;chunk=Math.min(180,mtu-6);
    if(!code.matches("[0-9]{4}"))throw new IOException("앱 전용 코드 4자리 필요");
@@ -22,6 +23,7 @@ final class WireMenu {
    sha.update(challenge);byte[] proof=new byte[17];proof[0]='A';
    System.arraycopy(sha.digest(digits),0,proof,1,16);ch.send(proof);
    byte[] status=ch.receive();if(status.length!=1||status[0]!='Y')throw new IOException("앱 전용 코드를 확인하세요");
+   ch.send(new byte[]{'V'});byte[] version=ch.receive();extended=version.length==1&&version[0]=='4';
    long t=System.currentTimeMillis()/1000L;
    if(t>=1704067200L&&t<4102444800L){
      ch.send(new byte[]{'T',(byte)t,(byte)(t>>8),(byte)(t>>16),(byte)(t>>24)});
@@ -51,6 +53,7 @@ final class WireMenu {
    return new String(raw,16,raw.length-16,StandardCharsets.UTF_8);
  }
  String save(String json)throws Exception{
+   if(!extended)throw new IOException("패널을 CoffeeDesk v4.0으로 업데이트하세요.");
    byte[] data=json.getBytes(StandardCharsets.UTF_8);
    if(revision==null||data.length>24576)throw new IOException("목록 확인 필요");
    byte[] plain=Arrays.copyOf(revision,16+data.length);System.arraycopy(data,0,plain,16,data.length);

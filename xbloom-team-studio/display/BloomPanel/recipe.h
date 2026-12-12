@@ -4,8 +4,11 @@
 struct Pour{uint8_t ml,temp,flow,pattern,wait;};
 struct Recipe {
  char name[121]; uint8_t mask,dose,grind,rpm,count;
- Pour p[6];
+ Pour p[9];
  uint16_t ice=0; // Cup preparation only. Never added to machine water.
+ uint8_t cup=0,bypass=0,bypassTemp=0;
+ float cupMax=110.0f,cupMin=90.0f;
+ int ratio10() const {return dose?(total()*10+dose-1)/dose:0;}
  uint64_t key() const {
    uint64_t h=14695981039346656037ULL;
    auto mix=[&](uint8_t v){h=(h^v)*1099511628211ULL;};
@@ -14,16 +17,22 @@ struct Recipe {
    for(int i=0;i<count;i++){
      auto v=p[i];mix(v.ml);mix(v.temp);mix(v.flow);mix(v.pattern);mix(v.wait);
    }
+   if(cup||bypass){mix(cup);mix(bypass);mix(bypassTemp);}
    return h?h:1;
  }
  int total() const {int v=0;for(int i=0;i<count;i++) v+=p[i].ml;return v;}
  bool valid()const{
-   if(!*name||ice>300||mask<1||mask>7||dose<8||dose>18||grind<1||grind>80||
-      rpm<60||rpm>120||rpm%10||count<2||count>6)return false;
+   if(!*name||ice>300||mask<1||mask>7||cup>3||count<1||count>9||grind>80||
+      dose<(cup==1?1:5)||dose>(cup==1?15:cup==2?18:25)||
+      ((grind||rpm)&&(rpm<60||rpm>120||rpm%10)))return false;
+   if(!(cupMin>=0&&cupMax>cupMin&&cupMax<=2000))return false;
+   if(bypass&&(bypass<5||bypass>100||(bypassTemp!=20&&(bypassTemp<40||bypassTemp>96))))return false;
    for(int i=0;i<count;i++){
-     auto a=p[i];if(a.ml<5||a.ml>200||a.temp<40||a.temp>95||a.flow<30||a.flow>35||a.pattern>4||a.wait>120)return false;
+     auto a=p[i];
+     if(!a.ml||a.ml>240||(a.temp!=20&&a.temp!=98&&(a.temp<40||a.temp>95))||
+        a.flow<30||a.flow>35||a.pattern>11||a.wait>(cup?59:120))return false;
    }
-   return total()>=dose*6&&total()<=dose*20&&total()<=300;
+   return total()>=dose*5&&total()<=dose*25;
  }
 };
 inline uint16_t checksum(const uint8_t *p,int n){
@@ -32,7 +41,7 @@ inline uint16_t checksum(const uint8_t *p,int n){
  return c;
 }
 struct Packet{
- uint8_t b[96]={0x58,1,1,0,0x1f,0,0,0,0,1};int n=10;
+ uint8_t b[128]={0x58,1,1,0,0x1f,0,0,0,0,1};int n=10;
  void finish(uint8_t cmd){
    b[3]=cmd;b[5]=n+2;uint16_t c=checksum(b,n);b[n++]=c;b[n++]=c>>8;
  }
@@ -42,12 +51,16 @@ struct Packet{
  }
  static Packet stage(int i,const Recipe &r){
    Packet f;
+   // Persisted indices 0..4 retain their v3 wire meaning. Pattern and agitation are separate bytes.
+   static constexpr uint8_t path[]={0,1,2,2,1,0,0,1,2,0,1,2};
+   static constexpr uint8_t vibration[]={1,0,0,2,2,0,2,1,1,3,3,3};
+   static_assert(sizeof(f.b)>=15+9*12,"all pours with lead segments");
    if(!r.valid()) {f.n=0;return f;}
    switch(i){
     case 0:f.b[10]=185;f.b[14]=1;f.n=18;f.finish(0xa4);break;
     case 1:f.finish(0x56);break;
-    case 2:f.b[18]=r.dose;f.n=22;f.finish(0xa6);break;
-    case 3:f.b[12]=0xdc;f.b[13]=0x42;f.b[16]=0xb4;f.b[17]=0x42;f.n=18;f.finish(0xa8);break;
+    case 2:{float vol=r.bypass,t=r.bypass?r.bypassTemp*10:0;memcpy(f.b+10,&vol,4);memcpy(f.b+14,&t,4);}f.b[18]=r.dose;f.n=22;f.finish(0xa6);break;
+    case 3:memcpy(f.b+10,&r.cupMax,4);memcpy(f.b+14,&r.cupMin,4);f.n=18;f.finish(0xa8);break;
     case 4:{
      f.n=11;
      for(int k=0;k<r.count;k++){
@@ -55,14 +68,14 @@ struct Packet{
        do {
          int v=left>127?127:left;left-=v;
          f.b[f.n++]=v;f.b[f.n++]=p.temp;
-         f.b[f.n++]=p.pattern==4?1:(p.pattern==3?2:p.pattern);
-         f.b[f.n++]=p.pattern==0?1:(p.pattern>=3?2:0);
+         f.b[f.n++]=path[p.pattern];
+         f.b[f.n++]=vibration[p.pattern];
        }while(left);
        f.b[f.n++]=-p.wait;f.b[f.n++]=0;f.b[f.n++]=k?0:r.rpm;f.b[f.n++]=p.flow;
      }
-     f.b[10]=f.n-11;f.b[f.n++]=r.grind;
-     f.b[f.n++]=(r.total()*10+r.dose-1)/r.dose;
-     f.finish(0x41);break;
+     f.b[10]=f.n-11;f.b[f.n++]=r.grind?r.grind:0xfe;
+     f.b[f.n++]=r.ratio10();
+     f.finish(r.grind?0x41:0x44);break;
     }
     default:f.n=0;
    }

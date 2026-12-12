@@ -64,9 +64,13 @@ static void progress(int x,int y,int width,int elapsed,int duration,uint32_t tra
  box(x,y,width,5,track,2);int n=width*min(elapsed,duration)/duration;
  if(n>0)box(x,y,n,5,col,2);
 }
+static String grinding(const Recipe& a){return a.grind?String("분쇄 ")+a.grind:String("외부 분쇄");}
+static String temperature(int t){return t==20?String("RT"):t==98?String("BP"):String(t)+"도";}
 static String temps(const Recipe& r){
- int lo=96,hi=0;
+ int lo=100,hi=0;
  for(int i=0;i<r.count;i++){lo=min(lo,int(r.p[i].temp));hi=max(hi,int(r.p[i].temp));}
+ if(lo==hi)return temperature(lo);
+ if(lo==20||hi==98)return temperature(lo)+"-"+temperature(hi);
  String span(lo);if(lo!=hi)span=span+"-"+hi;
  return span+"도";
 }
@@ -168,7 +172,7 @@ static void menuContent(){
      RecipeTitle(a).draw(x+24,73,w/2-43,28);
      leftText(x+24,134,String(last?"최근   ":"")+a.count+"회 주입",20,last?gold:dim);
      leftText(mid+20,76,String("원두 ")+a.dose+" g    물 "+a.total()+" ml",22,cream,w/2-33);
-     leftText(mid+20,131,a.ice?String("얼음 ")+int(a.ice)+" g    "+temps(a):String("분쇄 ")+a.grind+"    "+temps(a),20,a.ice?blue:dim,w/2-33);
+     leftText(mid+20,131,a.ice?String("얼음 ")+int(a.ice)+" g    "+temps(a):grinding(a)+"    "+temps(a),20,a.ice?blue:dim,w/2-33);
      continue;
    }
    int pad=paged?16:20;
@@ -189,7 +193,7 @@ static void menuContent(){
      leftText(x+pad+31,119,String(a.dose)+" g",22,cream);
      leftText(x+181,119,String(a.total())+" ml",22,cream);
    }
-   leftText(x+pad,151,a.ice?String("얼음 ")+int(a.ice)+" g":String("분쇄 ")+a.grind,19,a.ice?blue:dim);
+   leftText(x+pad,151,a.ice?String("얼음 ")+int(a.ice)+" g":grinding(a),19,a.ice?blue:dim);
    leftText(x+(paged?108:w/2),151,temps(a),19,dim,w/2-8);
  }
 }
@@ -197,12 +201,12 @@ static void recipeInfo(const Recipe& r){
  leftText(103,29,r.ice?"ICE":"HOT",20,r.ice?blue:gold);
  RecipeTitle(r).draw(157,28,271,26);
  leftText(103,75,String("원두  ")+r.dose+" g",25,cream,146);
- leftText(268,75,String("물  ")+r.total()+" ml",25,cream,162);
- leftText(104,106,String("분쇄 ")+r.grind+"     "+temps(r)+"     "+r.count+"회 주입",20,dim,324);
+ leftText(268,75,(r.bypass?String("물 ")+r.total()+" + "+r.bypass+" ml":String("물  ")+r.total()+" ml"),r.bypass?19:25,cream,162);
+ leftText(104,106,grinding(r)+"   "+temps(r)+"   "+r.count+"회 주입",20,dim,324);
  if(page==REVIEW){
    leftText(104,150,r.ice?String("얼음 ")+int(r.ice)+" g":String("1 : ")+((r.total()*10+r.dose-1)/r.dose/10)+"."+((r.total()*10+r.dose-1)/r.dose%10),19,r.ice?blue:dim,136);
-   leftText(267,150,"단계별 보기",19,gold);arrow(418,150,1,gold);
- }else label(266,151,r.ice?String("컵에 얼음 ")+int(r.ice)+" g 준비":String("물통 / 필터 / 드리퍼 / 컵 확인"),21,r.ice?blue:gold,328);
+   leftText(267,150,r.bypass?String("가수 ")+r.bypass+" ml":String("단계별 보기"),19,gold);arrow(418,150,1,gold);
+ }else label(266,151,r.ice?String("컵에 얼음 ")+int(r.ice)+" g 준비":(!r.grind?String("분쇄한 원두를 드리퍼에 준비"):String("물통 / 필터 / 드리퍼 / 컵 확인")),21,r.ice?blue:gold,328);
 }
 static void reviewButton(){
  bool ready=session;
@@ -220,7 +224,7 @@ static void reviewButton(){
 }
 static void pourDetails(const Recipe& r){
  nav("뒤로");RecipeTitle(r).draw(116,23,406,21,true,true);
- label(574,13,String("분쇄 ")+r.grind,16,dim,98);label(574,33,String(r.rpm)+" RPM",16,dim,98);
+ label(574,13,grinding(r),16,dim,98);label(574,33,r.bypass?String("가수 ")+temperature(r.bypassTemp==96?98:r.bypassTemp):r.grind?String(r.rpm)+" RPM":String("OFF"),16,dim,98);
  rule(12,45,616);
  const char *rows[]={"주입 순서","물 ml","온도","대기 초"};
  int w=523/r.count;
@@ -230,7 +234,7 @@ static void pourDetails(const Recipe& r){
    box(x,57,1,108,lineColor);
    label(x+w/2,64,String(j+1)+"회",18,gold);
    label(x+w/2,96,String(a.ml),23,cream);
-   label(x+w/2,128,String(a.temp)+"도",19,cream);
+   label(x+w/2,128,temperature(a.temp),19,cream);
    label(x+w/2,160,String(a.wait),19,dim);
  }
 }

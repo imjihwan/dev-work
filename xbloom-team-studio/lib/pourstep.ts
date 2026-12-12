@@ -59,7 +59,7 @@ export function parsePourstep(html:string,link:string){
  const ratio=Number.isFinite(r.ratio)&&Math.trunc(r.ratio*r.dose)===total?r.ratio:total/r.dose;
  const grinder=!manual&&r.grinderOn===true;
  if(grinder&&(!Number.isFinite(r.grindSize)||!Number.isFinite(r.grindRpm)))throw Error('그라인더 설정을 확인할 수 없습니다.');
- if(!grinder)warnings.add('그라인더가 꺼져 있습니다. 패널에 보내려면 내장 분쇄도와 RPM을 직접 지정하세요.');
+ if(!grinder)warnings.add('외부 분쇄로 가져옵니다. 내장 그라인더를 사용하려면 분쇄도와 RPM을 직접 지정하세요.');
  const pod=!manual&&ld?.tool?.some?.((v:any)=>typeof v?.name==='string'&&/\(xPod\)/i.test(v.name));
  const cupType=pod?1:3;
  warnings.add('드리퍼는 '+(pod?'xPod':'다른 드리퍼')+'로 제안합니다. 실제 도구와 가수 여부, 얼음량을 확인하세요.');
