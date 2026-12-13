@@ -79,3 +79,12 @@ test('one pick and optional tasting note round trip over BLE v4.2',async()=>{
   link.close();
  }
 });
+
+test('preserve earlier synced Studio OTHER pours without changing draft limits',()=>{
+ const legacy={...data,cupType:3,pourList:[{...pour,temperature:96,flowRate:4}]};
+ const item=fromLibrary({...recipe,data:legacy});
+ assert.deepEqual(JSON.parse(encodeMenu([item]))[0].p,[[100,96,40,4,10]]);
+ assert.throws(()=>fromLibrary({...recipe,state:'draft',data:legacy}));
+ assert.throws(()=>fromLibrary({...recipe,data:{...legacy,cupType:2}}));
+ for(const [temperature,flowRate] of [[96,3.5],[95,4],[96,4.1],[97,4]])assert.throws(()=>fromLibrary({...recipe,data:{...legacy,pourList:[{...pour,temperature,flowRate}]}}));
+});

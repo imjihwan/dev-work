@@ -47,5 +47,11 @@ int main(){
  assert(ml==80&&temp==960&&by.b[18]==25&&maxWt==200&&minWt==80);
  v.bypass=101;assert(!v.valid());v.bypass=0;v.cup=2;assert(!v.valid());
  v.cup=3;v.p[0].wait=60;assert(!v.valid());v.p[0].wait=0;v.count=10;assert(!v.valid());
+ Recipe earlier={"legacy",4,15,53,60,3,{{40,96,40,3,50},{80,96,40,2,40},{40,96,40,2,40}}};
+ assert(!earlier.valid());earlier.cup=3;assert(earlier.valid());
+ auto old=Packet::stage(4,earlier);
+ assert(old.n==39&&old.b[12]==96&&old.b[14]==2&&old.b[18]==40&&old.b[36]==107);
+ earlier.p[0].temp=95;assert(!earlier.valid());earlier.p[0].temp=96;
+ earlier.p[0].flow=35;assert(!earlier.valid());
  puts("packet tests passed");
 }

@@ -26,8 +26,10 @@ export function recipeIssue(x:Item):string {
   const label=(i+1)+'회차 ';
   if(!Array.isArray(p)||p.length!==5)return label+'주입 정보가 누락됐습니다.';
   if(!int(p[0],1,240))return label+'주입량은 1~240 ml입니다.';
-  if(!int(p[1],40,95)&&![20,98].includes(p[1]))return label+'온도는 RT, 40~95°C 또는 BP입니다.';
-  if(!int(p[2],30,35))return label+'유량은 3.0~3.5 ml/s입니다.';
+  // Earlier Studio OTHER recipes store this pair together. Keep the raw units.
+  const legacy=x.c===3&&p[1]===96&&p[2]===40;
+  if(!legacy&&!int(p[1],40,95)&&![20,98].includes(p[1]))return label+'온도는 RT, 40~95°C 또는 BP입니다.';
+  if(!legacy&&!int(p[2],30,35))return label+'유량은 3.0~3.5 ml/s입니다.';
   if(!int(p[3],0,11))return label+'주입 패턴을 확인하세요.';
   if(!int(p[4],0,x.c?59:120))return label+'대기 시간은 0~'+(x.c?59:120)+'초입니다.';
  }
@@ -66,6 +68,7 @@ export function fromLibrary(source:SourceRecipe):Item {
   return [a.volume,a.temperature,typeof a.flowRate==='number'?a.flowRate*10:NaN,pattern,a.pausing];
  });
  if(d.isSetGrinderSize===1&&(!int(d.grinderSize,1,80)||!int(d.rpm,60,120)))throw Error('분쇄도와 회전수를 확인하세요.');
+ if(source.state!=='synced'&&p.some(a=>a[1]===96&&a[2]===40))throw Error('이전 버전의 온도와 유량은 동기화된 원본만 지원합니다.');
  const item:Item={n:source.name,d:d.dose,c:d.cupType,m:7,g:d.isSetGrinderSize===1?d.grinderSize:0,r:d.rpm??0,p,src:typeof d.pourstep?.url==='string'&&/^https:\/\/pourstep\.com\/r\/[\w-]+$/.test(d.pourstep.url)?d.pourstep.url:''};
  if(d.isEnableBypassWater===1)item.b=[d.bypassVolume,d.bypassTemp];
  const issue=recipeIssue({...item,n:'Test'});if(issue)throw Error(issue);

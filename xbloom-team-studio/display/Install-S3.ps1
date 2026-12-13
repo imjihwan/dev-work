@@ -35,6 +35,7 @@ if ($Update) {
     $thirdSeven = [BitConverter]::ToString($sha.ComputeHash($old,0x10000,6468720)).Replace('-','')
     $thirdNine = [BitConverter]::ToString($sha.ComputeHash($old,0x10000,6469744)).Replace('-','')
     $thirdEightOne = [BitConverter]::ToString($sha.ComputeHash($old,0x10000,6468896)).Replace('-','')
+    $fourSix = [BitConverter]::ToString($sha.ComputeHash($old,0x10000,6361104)).Replace('-','')
     $fourFiveFour = [BitConverter]::ToString($sha.ComputeHash($old,0x10000,6335616)).Replace('-','')
     $fourFiveThree = [BitConverter]::ToString($sha.ComputeHash($old,0x10000,6332224)).Replace('-','')
     $fourFiveTwo = [BitConverter]::ToString($sha.ComputeHash($old,0x10000,6332448)).Replace('-','')
@@ -59,6 +60,7 @@ if ($Update) {
         $thirdSeven -ne '4C8A212BBBE2863DD471739B623C0E11FF0A1BA2263123BE40321FEABB72FD35' -and
         $thirdSeven -ne 'D4EF87A98372EA3B71CAC39E3025BBCC7D11626D78671677D53990BFA46B420D' -and
         $thirdEightOne -ne '725CEE1B611B50461ED7F9388EDE40197D543A41F9C84E28DBE3B6D2AC60DC2B' -and
+        $fourSix -ne 'E1B234546331A6239ABCB5FF63C1855F3F1E34D622D87EAF02A12B7ADFDB47A8' -and
         $fourFiveFour -ne '4F5114053961E0FC3D9FD6BBF4EF6CA33965DA30E2DC00749A441C68AF8CC77F' -and
         $fourFiveThree -ne 'AB55EE7912C989707E6E142AF8D1034BDCEC6661E8D0AAF08FCA1947681809D9' -and
         $fourFiveTwo -ne '071344F16E51D38A52FE194F3E4059A5A5A9D51B3872268C0B02F899A90E7765' -and

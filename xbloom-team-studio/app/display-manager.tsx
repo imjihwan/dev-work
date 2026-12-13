@@ -10,6 +10,26 @@ const temperature=(t:number,bypass=false)=>t===20?'RT':t===(bypass?96:98)?'BP':t
 const grinder=(x:Item)=>x.g?'분쇄 '+x.g+' · '+x.r+' RPM':'외부 분쇄';
 const water=(x:Item)=>volume(x)+' ml'+(x.b?' + 가수 '+x.b[0]+' ml ('+temperature(x.b[1],true)+')':'');
 const cup=(x:Item)=>['기존 설정','xPod','Omni','기타 드리퍼'][x.c??0];
+async function panelSettings(source:SourceRecipe){
+ const response=await fetch('/api/state',{method:'POST',headers:{'Content-Type':'application/json'},signal:AbortSignal.timeout(18000),
+   body:JSON.stringify({action:'panelCup',id:source.id,revision:source.revision})});
+ const data=await response.json() as {w?:[number,number];recipeCode?:string;error?:string};
+ if(!response.ok||!data.w||!data.recipeCode)throw Error(source.name+' · '+(data.error||'드리퍼 설정 조회 실패'));
+ return {w:data.w,recipeCode:data.recipeCode};
+}
+function CheckSettings({source}:{source:SourceRecipe}){
+ const [result,setResult]=useState<Awaited<ReturnType<typeof panelSettings>>>();
+ const [loading,setLoading]=useState(false),[error,setError]=useState('');
+ async function check(){
+  setLoading(true);setError('');setResult(undefined);
+  try{setResult(await panelSettings(source))}catch(e){setError(friendly(e))}finally{setLoading(false)}
+ }
+ return <div><button type="button" disabled={loading} onClick={check}>{loading?'확인 중…':'xBloom 기기 설정 조회'}</button>
+  {error&&<p role="alert">{error}</p>}
+  {result&&<div role="status"><p>드리퍼 범위 {result.w[1]}~{result.w[0]} g · 추출하지 않고 설정만 조회했습니다.</p>
+   <details><summary>기기용 레시피 코드</summary><code style={{overflowWrap:'anywhere'}}>{result.recipeCode}</code></details></div>}
+ </div>
+}
 function browser(){
  if(typeof navigator==='undefined'||!window.isSecureContext||!window.crypto?.subtle)return;
  const policy=(document as any).permissionsPolicy??(document as any).featurePolicy;
@@ -111,10 +131,7 @@ export default function DisplayManager({recipes,canEdit,active}:Props){
    for(const [j,row] of synced.entries()){
     if(link.current!==session)return;
     setBusy('드리퍼 설정 확인 중 '+(j+1)+' / '+synced.length);
-    const response=await fetch('/api/state',{method:'POST',headers:{'Content-Type':'application/json'},signal:AbortSignal.timeout(18000),
-     body:JSON.stringify({action:'panelCup',id:row.source!.id,revision:row.source!.revision})});
-    const data=await response.json() as {w?:[number,number];error?:string};
-    if(!response.ok||!data.w)throw Error(row.item.n+' · '+(data.error||'드리퍼 설정 조회 실패'));
+    const data=await panelSettings(row.source!);
     items[rows.indexOf(row)]={...row.item,w:data.w};
    }
    if(link.current!==session)return;
@@ -141,7 +158,7 @@ export default function DisplayManager({recipes,canEdit,active}:Props){
   <div className="dm-connect">
    <div className="dm-pair"><span className="dm-icon"><Bluetooth size={23}/></span>
     <div><strong>{connected||'NC AX 커피 디스플레이'}</strong>
-     <p>{connected?'연결됨 · 머신 연결 일시 중지':'로고를 3초 누른 뒤 ‘휴대폰’을 선택하세요.'}</p></div></div>
+     <p>{connected?'연결됨 · 머신 연결 일시 중지':'로고를 3초 누른 뒤 ‘레시피 관리’를 선택하세요.'}</p></div></div>
    {connected&&<span className="dm-support">{link.current?.clockSynced?'한국 시각 동기화 완료 · 18시~06시 대기 화면 꺼짐':'시각 동기화 미지원 · 메뉴 관리 가능'}</span>}
    {connected?<div className="dm-tools">
     <button onClick={backup} disabled={locked}><Download size={16}/>원본 백업</button>
@@ -214,6 +231,8 @@ export default function DisplayManager({recipes,canEdit,active}:Props){
         <b>음료</b>
         <div className="dm-chips"><button aria-pressed={row.kind==='hot'} onClick={()=>patch({ice:0},'hot')}>HOT</button><button aria-pressed={row.kind==='ice'} onClick={()=>patch({ice:x.ice||0},'ice')}>ICE</button></div>
         {row.kind==='ice'&&<label>컵에 넣을 얼음 (g) · 주입량 제외<input type="number" inputMode="numeric" min={1} max={300} value={x.ice||''} onChange={e=>patch({ice:Number(e.target.value)})}/></label>}
+        {x.p.some(p=>p[1]===96&&p[2]===40)&&<p>이전 버전의 원본 설정 · 패널 v4.6.1 이상 필요</p>}
+        {row.source?.state==='synced'&&checkRevision(row,recipes)&&<CheckSettings key={row.source.id+'-'+row.source.revision} source={row.source}/>}
         <details><summary>{cup(x)} · {grinder(x)} · 주입 설정</summary>
          {x.p.map(([ml,t,f,p,w],j)=><p key={j}>{j+1}회 · {ml} ml · {temperature(t)} · {(f/10).toFixed(1)} ml/s · {patterns[p]} · 대기 {w}초</p>)}
         </details>

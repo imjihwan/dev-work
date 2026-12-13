@@ -30,8 +30,11 @@ struct Recipe {
    if(bypass&&(bypass<5||bypass>100||(bypassTemp!=20&&(bypassTemp<40||bypassTemp>96))))return false;
    for(int i=0;i<count;i++){
      auto a=p[i];
-     if(!a.ml||a.ml>240||(a.temp!=20&&a.temp!=98&&(a.temp<40||a.temp>95))||
-        a.flow<30||a.flow>35||a.pattern>11||a.wait>(cup?59:120))return false;
+     // Earlier Studio OTHER recipes can contain the paired 96 / 4.0 preset.
+     const bool legacy=cup==3&&a.temp==96&&a.flow==40;
+     if(!a.ml||a.ml>240||a.pattern>11||a.wait>(cup?59:120))return false;
+     if(!legacy&&((a.temp!=20&&a.temp!=98&&(a.temp<40||a.temp>95))||
+        a.flow<30||a.flow>35))return false;
    }
    return total()>=dose*5&&total()<=dose*25;
  }
