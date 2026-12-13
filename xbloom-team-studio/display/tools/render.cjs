@@ -49,6 +49,17 @@ int main(){
  for(int i=0;i<250;i++){changed=clockMs-40*i;snap(WELCOME,"idle.raw");}
  changed=clockMs-1200; snap(WELCOME,"welcome.rgb"); snap(HOME,"home.rgb");recent=menu[1].key();snap(HOME,"again.rgb");recent=0;
  session=false;connected=false;firstSearch=false;snap(WELCOME,"lost.rgb");snap(REVIEW,"offline.rgb");firstSearch=true;snap(WELCOME,"search.rgb");connected=true;snap(WELCOME,"pair.rgb");session=true;firstX=320;downAt=clockMs-1600;snap(WELCOME,"hold.rgb");firstX=-1;
+ selected=0;items[0]=0;itemN=1;group=0;iced=false;
+ snap(MENUS,"one.rgb");snap(REVIEW,"ready.rgb");
+ prepSeconds=74;snap(REVIEW,"timed.rgb");prepSeconds=5;secondsLeft=5;snap(REVIEW,"extend.rgb");
+ snap(POURS,"detail-return.rgb");prepSeconds=180;secondsLeft=0;
+ Recipe orig0=menu[0],orig1=menu[1];
+ strcpy(menu[0].name,"정인성 4664 V2");menu[0].dose=18;menu[0].ice=60;menu[0].grind=53;menu[0].rpm=60;
+ menu[0].p[0].ml=40;menu[0].p[1].ml=60;menu[0].p[2].ml=60;menu[0].p[3].ml=40;
+ strcpy(menu[0].taste,"화사한 산미 / 단맛");menu[0].featured=true;
+ strcpy(menu[1].name,"가나다라마바사아자차카타파하가나다라마바사아자차카타파하가나다라마바사아자차카타");menu[1].ice=300;
+ items[1]=1;itemN=24;iced=true;recent=menu[1].key();snap(MENUS,"many.rgb");
+ menu[0]=orig0;menu[1]=orig1;iced=false;
  menu[0].featured=true;strcpy(menu[0].taste,"화사한 산미 / 단맛");recent=menu[1].key();
  snap(HOME,"featured.rgb");items[0]=0;items[1]=1;itemN=2;snap(MENUS,"taste.rgb");
  Recipe saved=menu[0];menu[0].ice=100;menu[0].grind=0;menu[0].bypass=60;menu[0].bypassTemp=90;snap(ARMED,"prep.rgb");snap(REVIEW,"iced-review.rgb");snap(POURS,"iced-pours.rgb");
