@@ -1,5 +1,5 @@
 #pragma once
-enum Page{WELCOME,HOME,MENUS,IDENTIFY,LOADING,ARMED,STARTING,BREWING,STOPPING,NOTICE,ADMIN,DRINK,SETTINGS,UNPAIR,REVIEW,POURS,VERIFY};
+enum Page{WELCOME,HOME,MENUS,IDENTIFY,LOADING,ARMED,STARTING,BREWING,STOPPING,NOTICE,ADMIN,DRINK,SETTINGS,UNPAIR,REVIEW,POURS,VERIFY,MACHINE_BUSY,CLEAN};
 static Page page=WELCOME;
 static int group=0,selected=0,offsetItem=0,items[24],itemN=0;
 static uint32_t changed=0,activity=0,painted=0,lastTx=0,brewAt=0;
@@ -17,6 +17,21 @@ static bool swiping=false;
 static bool iced=false,mixed=false;
 static uint64_t recent=0;
 static int secondsLeft=0;
+static bool occupied=false,checkingSignal=false,cleanContact=false;
+static constexpr uint32_t cleanMs=30000;
+static int startTop=8;
+static bool startInside(int x,int y){
+ if(x<454||x>=631||y<startTop||y>=172)return false;
+ int dx=max(0,18-min(x-454,630-x)),dy=max(0,18-min(y-startTop,171-y));
+ return dx*dx+dy*dy<=18*18;
+}
+static bool completed(){return page==NOTICE&&!strcmp(notice.c_str(),"추출 완료");}
+static int pourNumber(const Recipe& r,int g){
+ if(g<=0||!r.count)return 0;
+ int sum=0;
+ for(int j=0;j<r.count;j++){sum+=r.p[j].ml;if(g<=sum)return j+1;}
+ return r.count;
+}
 static int ringShown=-1,ringTarget=-1,ringFrom=-1;
 static uint32_t ringAt=0;
 // Only animate the arc between two reported readings. Never extrapolate water.
@@ -306,9 +321,12 @@ static void menuContent(){
    int pad=paged?15:18,available=w-pad*2;
    RecipeTitle(a).draw(x+pad,75,available-20,23);
    arrow(x+w-pad-6,75,1,gold);
-   amounts(a,x+pad,111);rule(x+pad,132,available);
-   String note=extra.length()?extra:*a.taste?String(a.taste):grinding(a)+"   "+temps(a);
-   leftText(x+pad,152,note,18,a.ice?blue:a.bypass?dim:*a.taste?mint:dim,available-(flagged?44:0));
+   bool both=*a.taste&&extra.length();
+   amounts(a,x+pad,both?104:111);
+   if(both)leftText(x+pad,128,extra,16,a.ice?blue:dim,available);
+   else rule(x+pad,132,available);
+   String note=*a.taste?String(a.taste):extra.length()?extra:grinding(a)+"   "+temps(a);
+   leftText(x+pad,152,note,18,*a.taste?mint:a.ice?blue:dim,available-(flagged?44:0));
    if(flagged)label(x+w-pad-17,152,a.featured?"추천":"최근",17,gold,36,SemiFace);
  }
 }
@@ -475,7 +493,7 @@ static void highlightPress(){
  int x=firstX,y=firstY,left=-1,right=0;
  if(page==HOME&&y>=46){left=x/160*160;right=left+160;}
  if(page==DRINK&&y>=46){left=x<320?8:325;right=left+306;}
- if(page==SETTINGS&&y>=47){left=x<215?10:x<425?220:430;right=left+200;}
+ if(page==SETTINGS&&y>=47){left=x/160*160+6;right=left+148;}
  if(page==REVIEW&&x>=83&&x<453&&y>=128)box(118,171,299,2,gold);
  if(left>=0){
    for(int u=left+5;u<right-5;u++)for(int v=51;v<=170;v++)blend(u,v,rgb(0xffecd0),19);
@@ -522,6 +540,99 @@ static void slideFrame(){
  redraw=true;
 }
 #include "idle.h"
+static void finishMark(){
+ // Trace once over the baked icon, without blocking touch or the status loop.
+ uint32_t age=painted-changed;
+ box(179,15,33,34,bg);
+ int sweep=min(100,int(min(age,uint32_t(360))*100/360));
+ arcIcon(195,32,12,2,0x294437);
+ if(sweep)arcIcon(195,32,12,2,mint,sweep);
+ if(age>240){
+   int a=min(120,int(age-240));
+   stroke(189,32,189+5*a/120,32+5*a/120,mint,1.35f);
+ }
+ if(age>360){
+   int b=min(240,int(age-360));
+   stroke(194,37,194+8*b/240,37-10*b/240,mint,1.35f);
+ }
+ if(age>380&&age<820){
+   float t=(age-380)/440.f;
+   halo(195,32,16,rgb(mint),int(42*sinf(3.14159f*t)));
+ }
+}
+static void showSettings(){
+ box(0,0,640,180,bg);
+ nav("닫기");leftText(114,23,"관리 설정",21,cream);
+ leftText(229,23,String("레시피  ")+qty+" / 24",17,dim,133);
+ if(!secondsLeft)statusBadge();
+ for(int i=0;i<4;i++){
+   int x=i*160+80;
+   uint32_t color=i==0?blue:i==1?gold:i==2?mint:dim;
+   tile(x-74,49,148,123,card,0x3b4145,16);
+   if(i==0){
+     box(x-9,64,19,29,color,4);box(x-7,66,15,25,card,2);box(x-3,87,7,2,color);
+   }else if(i==1){
+     for(int r=7;r<22;r+=6)for(int u=-r;u<=r;u++){
+       if(abs(u)*4>r*3)continue;
+       int v=int(sqrtf(float(r*r-u*u))+.5f);box(x+u,88-v,1,2,color);
+     }
+     box(x-2,86,5,5,color,2);
+   }else if(i==2){
+     box(x-16,68,32,22,color,4);box(x-14,70,28,18,card,2);
+     box(x+3,64,16,14,card);stroke(x+11,62,x+11,76,color);stroke(x+5,69,x+17,69,color);
+     stroke(x-9,95,x+9,95,color);
+   }else cupMark(x,78);
+   label(x,114,i==0?"레시피 관리":i==1?"직접 편집":i==2?"화면 청소":"머신",21,cream,137,SemiFace);
+   label(x,146,i==0?"블루투스":i==1?"패널 Wi-Fi":i==2?"30초 잠금":neverPaired?"등록 안내":"변경 / 해제",17,color,136);
+ }
+}
+static void showCleaning(){
+ uint32_t elapsed=min(cleanMs,painted-changed);
+ int remaining=(cleanMs-elapsed+999)/1000;
+ arcIcon(93,90,61,6,0x233634);
+ if(remaining)arcIcon(93,90,61,6,mint,int((cleanMs-elapsed+299)/300));
+ label(93,88,String(remaining)+"초",32,cream,110);
+ leftText(186,43,"화면 청소",21,mint);
+ leftText(186,90,remaining?"터치가 잠겨 있어요":"화면에서 손을 떼세요",30,cream,438);
+ leftText(186,138,remaining?"화면을 닦아 주세요. 잠금은 자동으로 풀려요":"손을 떼면 대기 화면으로 돌아갑니다",19,dim,436);
+}
+static void liveBrew(const Recipe &r){
+ baseArt(4);
+ bool stop=page==STOPPING;
+ int g=water;
+ if(stop){box(507,0,133,180,bg);label(571,90,"확인 중",20,dim);}
+ bool starting=page==STARTING;
+ bool grinding=stateCode==0x22&&r.grind;
+ int portion=pourNumber(r,g);
+ bool measured=page==BREWING&&portion&&!checkingSignal&&stateCode!=0x22;
+ String step=stop?"중지 확인 중":starting?"시작 확인 중":checkingSignal?"응답 확인 중":
+    stateCode==0x22?(grinding?"분쇄 단계":"추출 준비 중"):"추출 중";
+ if(!stop&&stateCode==0x1e)step="본체 확인 필요";
+ else if(measured){
+   if(g>=r.total())step="마무리 중";
+   else if(portion==1&&r.count>1&&r.p[0].wait)step="뜸 들이기";
+   else step=String("주입 ")+portion+" / "+r.count;
+ }
+ dial(checkingSignal||g<0?-1:min(100,(g*100)/r.total()));
+ RecipeTitle(r).draw(193,34,294,25);
+ unsigned long elapsed=(millis()-brewAt)/1000;
+ char time[24];snprintf(time,sizeof time,"%02lu:%02lu",elapsed/60,elapsed%60);
+ leftText(233,88,time,28,gold,90);
+ leftText(332,88,step,23,checkingSignal?gold:cream,158);
+ if(checkingSignal){leftText(194,146,"머신 본체를 확인하세요",20,gold,295);return;}
+ if(measured){
+   // Each segment represents one programmed pour. Do not interpolate missing readings.
+   int gap=4,span=294-gap*(r.count-1),prior=0;
+   for(int j=0;j<r.count;j++){
+     int left=194+span*j/r.count+gap*j,w=span*(j+1)/r.count-span*j/r.count;
+     progress(left,115,w,max(0,g-prior),int(r.p[j].ml),0x353a40,r.ice?blue:gold);
+     prior+=r.p[j].ml;
+   }
+ }
+ String line=String("물 ")+(g<0?String("--"):String(g))+" g   /   목표 "+r.total()+" ml";
+ if(measured&&g<r.total())line=String("물 ")+g+" g / "+r.total()+" ml    단계 추정";
+ leftText(194,146,line,20,dim,295);
+}
 static uint32_t lastFrameMs=0;
 static void showScreen(){
  Recipe& r=menu[selected];redraw=false;painted=millis();
@@ -545,40 +656,29 @@ static void showScreen(){
  case MENUS:menuContent();break;
  case POURS:pourDetails(r);break;
  case REVIEW:case LOADING:case ARMED:preparation(r);break;
- case STARTING:case BREWING:case STOPPING:{
-   baseArt(4);
-   const char* s=page==STOPPING?"중지 확인 중":page==STARTING?"시작 확인 중":"추출 중";
-   if(page==STOPPING){box(507,0,133,180,bg);label(571,90,"확인 중",20,dim);}
-   else if(stateCode==0x1e)s="본체 확인 필요";
-   else if(stateCode==0x22)s="분쇄 준비 중";
-   else if(stateCode==0x0f)s="원두 확인 필요";
-   else if(stateCode==0x0c)s="물 확인 필요";
-   int g=water;dial(g<0?-1:min(100,(g*100)/r.total()));
-   RecipeTitle(r).draw(193,34,294,25);
-   unsigned long elapsed=(millis()-brewAt)/1000;
-   char time[24];snprintf(time,sizeof time,"%02lu:%02lu",elapsed/60,elapsed%60);
-   leftText(233,88,time,28,gold,90);
-   leftText(332,88,s,24,cream,158);
-   leftText(194,146,String("물 ")+(g<0?String("--"):String(g))+" g   /   목표 "+r.total()+" ml",21,dim,295);
-   break;}
+ case STARTING:case BREWING:case STOPPING:liveBrew(r);break;
+ case MACHINE_BUSY:
+   side(8,91,"처음");
+   cupMark(150,40);leftText(177,40,"공용 머신",19,gold);
+   leftText(139,89,session?"머신 사용 중":"머신 상태 확인 중",30,cream,475);
+   leftText(139,136,session?"사용이 끝나면 대기 화면으로 돌아갑니다":"연결이 복구될 때까지 기다려 주세요",20,dim,480);
+   break;
+ case CLEAN:showCleaning();break;
  case VERIFY:
    leftText(24,32,"머신 상태 확인 필요",19,red);
    leftText(24,82,notice,28,cream,446);
    leftText(24,135,noticeLine,20,gold,446);
    side(488,144,session?"다시 확인":"재연결 중");break;
  case NOTICE:
-   if(!strcmp(notice.c_str(),"추출 완료")){
+   if(completed()){
      baseArt(5);
      if(r.ice)crop(2,188,0,168,180,7,0);
+     finishMark();
    }else{
      leftText(28,78,notice,28,cream,442);leftText(28,128,noticeLine,21,dim,445);side(498,133,"처음으로");
    }
    break;
- case SETTINGS:
-   baseArt(3);
-   box(22,100,176,61,0x17242e,8);label(110,116,"레시피 관리",23,cream);label(110,146,"휴대폰 블루투스",18,blue);
-   box(232,100,176,61,0x2a231e,8);label(320,116,"직접 편집",23,cream);label(320,146,"패널 Wi-Fi",18,gold);
-   label(530,149,neverPaired?"등록 안내":"변경 / 해제",18,mint);statusBadge();break;
+ case SETTINGS:showSettings();break;
  case IDENTIFY:
    side(6,87,"취소");label(282,58,"머신 등록",24,cream);
    label(282,101,machine,26,gold,342);label(282,143,"우리 머신의 주소를 확인하세요",20,dim,345);

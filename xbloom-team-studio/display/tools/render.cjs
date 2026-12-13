@@ -158,6 +158,11 @@ int main(){
  neverPaired=true;snap(UNPAIR,"help.rgb");neverPaired=false;
  phoneMode=false;ssid="NCAX-1234";pass="AB123456";snap(ADMIN,"wifi.rgb");
  notice="머신 상태 확인";noticeLine="본체를 Pro 모드로 전환하세요";snap(NOTICE,"error.rgb");
+ session=true;firstX=-1;stateCode=0x22;water=-1;brewAt=clockMs-34000;
+ snap(BREWING,"grind46.rgb");stateCode=0x10;water=24;snap(BREWING,"bloom46.rgb");
+ water=105;ringShown=-1;snap(BREWING,"pour46.rgb");checkingSignal=true;snap(BREWING,"quiet46.rgb");checkingSignal=false;
+ snap(MACHINE_BUSY,"busy46.rgb");changed=clockMs-7300;snap(CLEAN,"clean46.rgb");
+ notice="추출 완료";changed=clockMs-220;snap(NOTICE,"mark46.rgb");changed=clockMs-1150;snap(NOTICE,"end.rgb");
  group=0;itemN=0;offsetItem=0;snap(MENUS,"empty.rgb");itemN=1;items[0]=0;iced=false;snap(MENUS,"single.rgb");return 0;
 
 }`

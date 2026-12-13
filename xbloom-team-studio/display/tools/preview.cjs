@@ -1,8 +1,8 @@
 // Run from preview/build after executing the native screens renderer.
 const fs=require('fs'),{PNG}=require('pngjs'),out='../',{chromium}=require('playwright'),path=require('path'),{pathToFileURL}=require('url');
 let frames={};
-for(let file of fs.readdirSync('.').filter(f=>/^(press[012]-[0-9]+|recent[012]|home|settings|phone|again|iceend|wifi|help|machine|offline|welcome|lost|end|countdown|[dmabcirp]\d[LR]?)\.rgb$/.test(f))){
- if(!/^(press[012]-[0-9]+|recent[012]|home|again|settings|phone|welcome|lost|wifi|help|end|countdown|m[12478][LR]?|[abcrp][012])\.rgb$/.test(file))continue; const rgb=fs.readFileSync(file),im=new PNG({width:640,height:180});for(let i=0;i<640*180;i++){im.data.set(rgb.subarray(i*3,i*3+3),4*i);im.data[i*4+3]=255}
+for(let file of fs.readdirSync('.').filter(f=>/^(press[012]-[0-9]+|recent[012]|home|settings|clean46|phone|again|iceend|wifi|help|machine|offline|welcome|lost|end|countdown|[dmabcirp]\d[LR]?)\.rgb$/.test(f))){
+ if(!/^(press[012]-[0-9]+|recent[012]|home|again|settings|clean46|phone|welcome|lost|wifi|help|end|countdown|m[12478][LR]?|[abcrp][012])\.rgb$/.test(file))continue; const rgb=fs.readFileSync(file),im=new PNG({width:640,height:180});for(let i=0;i<640*180;i++){im.data.set(rgb.subarray(i*3,i*3+3),4*i);im.data[i*4+3]=255}
  const png=PNG.sync.write(im),key=file.slice(0,-4);frames[key]='data:image/png;base64,'+png.toString('base64');fs.writeFileSync(out+key+'.png',png)
 }
 const css=`*{box-sizing:border-box}body{margin:0;font-family:"Malgun Gothic",sans-serif;background:#f5f0e8;color:#32241a}main{margin:auto;width:min(100%,720px);padding:25px 24px}header,footer{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}h1{font-size:23px;letter-spacing:-.8px;margin:0}small{font-size:13px;color:#825735;font-weight:bold}h2{font-size:17px;margin:23px 0 8px}h2 b{color:#a06836;font-size:15px;margin-right:12px}.panel{padding:12px 16px;background:#100d0a;border-radius:17px;box-shadow:inset 0 0 0 2px #2a211a,0 2px 3px #14201920}img{display:block;width:100%}section{position:relative;touch-action:none;user-select:none}section button{position:absolute;top:0;height:100%;opacity:0;cursor:pointer}section button:focus-visible{opacity:1;background:#fff1;outline:2px solid #ffc77e}footer{margin-top:18px}footer button{background:#55351f;color:white;border:0;border-radius:9px;padding:10px 16px;font:inherit;cursor:pointer}p{font-size:14px;line-height:1.6} @media(max-width:500px){main{padding:16px 8px}.panel{padding:7px;border-radius:11px}}`;
@@ -110,11 +110,24 @@ function go(k){
  }s.append(b)};
  const i=+k.slice(1);s.onpointerdown=s.onpointerup=s.onpointermove=null;s.onclick=null;
 
- if(k==='welcome'){tip('시작하기','짧게 누르면 메뉴, 3초간 누른 후 놓으면 관리 설정이 열립니다. 등록 완료 상태의 예시입니다.');btn(0,640,'화면 터치','home');let t=0;
- const start=s.querySelector('button');start.onpointerdown=()=>t=performance.now();start.onclick=()=>go(t&&performance.now()-t>=3000?'settings':'home');start.oncontextmenu=e=>e.preventDefault()}
- else if(k==='settings'){tip('관리 설정','휴대폰을 선택하면 패널의 연결 코드 예시를 볼 수 있습니다.');btn(0,160,'닫기','welcome',false,0,46);btn(0,215,'휴대폰','phone',false,46,134);btn(215,210,'직접 연결','wifi',false,46,134);btn(425,215,'머신','help',false,46,134)}
- else if(k==='wifi'){tip('패널 Wi-Fi','관리 화면 예시입니다.');btn(500,140,'종료','welcome')}
- else if(k==='help'){tip('머신 등록 방법','미등록 상태의 안내 예시입니다.');btn(0,98,'뒤로','settings')}
+ if(k==='welcome'){tip('시작하기','짧게 누르면 메뉴가 열립니다. 가운데 로고를 3초간 누른 뒤 떼면 관리 설정이 열립니다. 등록 완료 상태의 예시입니다.');btn(0,640,'화면 터치','home');let t=0;
+ const start=s.querySelector('button');
+ const onLogo=e=>{const r=s.getBoundingClientRect(),x=640*(e.clientX-r.left)/r.width,y=180*(e.clientY-r.top)/r.height;return x>=224&&x<416&&y>=26&&y<114};
+ let logo=false,cancelled=false;
+ start.onpointerdown=e=>{t=performance.now();logo=onLogo(e);cancelled=false};
+ start.onpointermove=e=>{if(t&&logo&&!onLogo(e))cancelled=true};
+ start.onpointercancel=()=>{cancelled=true;t=0};
+ start.onclick=e=>{const ms=t?performance.now()-t:0;t=0;if(!e.detail||(!cancelled&&ms<(logo?500:3000)))go('home');else if(!cancelled&&logo&&ms>=3000&&onLogo(e))go('settings')};start.oncontextmenu=e=>e.preventDefault()}
+ else if(k==='settings'){tip('관리 설정','레시피 관리에서 연결 코드를 볼 수 있습니다. 화면 청소를 선택하면 30초간 터치가 잠깁니다.');btn(0,96,'닫기','welcome',false,0,46);btn(0,160,'레시피 관리','phone',false,46,134);btn(160,160,'직접 편집','wifi',false,46,134);btn(320,160,'화면 청소','clean46',false,46,134);btn(480,160,'머신','help',false,46,134)}
+ else if(k==='clean46'){
+  tip('화면 청소','잠금이 풀리면 자동으로 대기 화면으로 돌아갑니다.');
+  const cv=document.createElement('canvas');cv.width=640;cv.height=180;cv.style.cssText='position:absolute;inset:0;width:100%;height:100%;touch-action:none';s.append(cv);
+  const g=cv.getContext('2d'),until=Date.now()+30000;
+  const paint=()=>{const ms=Math.max(0,until-Date.now());g.fillStyle='#090d11';g.fillRect(12,12,160,156);
+    for(const [n,color] of [[1,'#203530'],[ms/30000,'#9de4cc']]){g.strokeStyle=color;g.lineWidth=6;g.beginPath();g.arc(93,90,61,-Math.PI/2,2*Math.PI*n-Math.PI/2);g.stroke()}
+    g.fillStyle='#fff9f2';g.font='bold 28px sans-serif';g.textAlign='center';g.fillText(Math.ceil(ms/1000)+'초',93,99)};
+  paint();idleTimer=setInterval(paint,100);timer=setTimeout(()=>go('welcome'),30000)
+ }
  else if(k==='phone'){tip('휴대폰 관리','표시된 코드는 예시입니다. 실제 패널의 코드를 사용하세요.');btn(500,140,'종료','welcome')}
  else if(k==='lost'){tip('재연결 중','연결 복구 예시입니다. 이전 추출은 다시 시작되지 않습니다.');timer=setTimeout(()=>go('welcome'),2200)}
  else if(k==='home'){quick=false;btn(0,97,'홈','welcome',false,0,46);if(recent>=0){btn(263,377,'최근 레시피','r'+recent,false,0,46);s.lastChild.onclick=()=>{quick=true;go('r'+recent)}}tip('배전 선택','원두 봉투에 표시된 볶은 정도를 고르거나 전체 메뉴를 보세요.');['라이트','미디엄','다크','전체'].forEach((x,j)=>btn(j*160,160,x,['m1','m2','m4','m7'][j],false,46,134))}
@@ -152,5 +165,5 @@ fs.writeFileSync(out+'S3-Long.html',demo);
 for(let n of ['화면 터치','전체'])await page.getByRole('button',{name:n,exact:true}).click();
 let r=await page.locator('#screen').boundingBox();await page.mouse.move(r.x+475,r.y+85);await page.mouse.down();await page.mouse.move(r.x+185,r.y+90,{steps:10});await page.mouse.up();await page.getByRole('button',{name:'Default Dark Roast'}).waitFor();await page.waitForTimeout(220);await page.getByRole('button',{name:'이전'}).click();await page.getByRole('button',{name:'Default Light Roast'}).waitFor();console.log('swipe and previous passed');
 await page.evaluate(()=>{recent=1;go('home')});await page.getByRole('button',{name:'최근 레시피'}).click();await page.getByRole('button',{name:'단계별 보기'}).click();await page.getByRole('button',{name:'뒤로'}).click();await page.getByRole('button',{name:'뒤로'}).click();await page.getByRole('button',{name:'최근 레시피'}).waitFor();console.log('quick access and details passed'); await page.evaluate(()=>{recent=-1;go('welcome')});
-await page.clock.install();await page.evaluate(()=>go('m7'));
+await page.clock.install();await page.evaluate(()=>go('settings'));await page.getByRole('button',{name:'화면 청소',exact:true}).click();await page.locator('#screen canvas').click();await page.clock.fastForward(29900);await page.locator('#screen canvas').waitFor();await page.clock.fastForward(200);await page.getByRole('button',{name:'화면 터치'}).waitFor();console.log('PASS: cleaning lock preview');await page.evaluate(()=>go('m7'));
 await page.getByRole('button',{name:'다음'}).click();await page.getByRole('button',{name:'Default Dark Roast'}).click();await page.getByRole('button',{name:'준비 완료'}).waitFor();await page.evaluate(()=>go('end'));await page.clock.fastForward(5100);await page.locator('canvas[data-timer="5"]').waitFor();await page.locator('#screen').click({position:{x:201,y:91}});await page.clock.fastForward(8550);await page.getByRole('button',{name:'처음',exact:true}).waitFor();await page.clock.fastForward(1700);await page.getByRole('button',{name:'화면 터치'}).waitFor();console.log('cleanup timer passed');}finally{await b.close()}})()

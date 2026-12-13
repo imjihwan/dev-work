@@ -13,6 +13,7 @@ static NimBLERemoteCharacteristic* tx=nullptr;
 static const NimBLEUUID svc("0000e0ff-3c17-d293-8e48-14fe2e4da212");
 static QueueHandle_t states,requests,results;
 static std::atomic<int> water{-1};
+static std::atomic<uint32_t> meterSeq{0};
 static std::atomic<bool> overrun{false};
 static uint8_t scratch[256];static int used=0;
 static void eventBLE(NimBLERemoteCharacteristic*,uint8_t* bytes,size_t n,bool){
@@ -28,7 +29,7 @@ static void eventBLE(NimBLERemoteCharacteristic*,uint8_t* bytes,size_t n,bool){
    if(scratch[3]==0x57){
      if(xQueueSend(states,scratch+10,0)!=pdTRUE)overrun=true;
    }else if(scratch[3]==0x4b&&size==16){
-     float v;memcpy(&v,scratch+10,4);if(v>=0&&v<=1000000)water=(int)(v/1000);
+     float v;memcpy(&v,scratch+10,4);if(v>=0&&v<=1000000){water=(int)(v/1000);++meterSeq;}
    }
  }
 }

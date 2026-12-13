@@ -4,10 +4,12 @@ const fs=require('fs'),read=f=>fs.readFileSync('BloomPanel/'+f,'utf8');
 const ui=read('ui.h'),screens=read('screens.h'),recipe=read('recipe.h');
 console.log(`
 #include <stdio.h>
+#include <initializer_list>
 #include <stdint.h>
 #include <string.h>
 #include <assert.h>
 #include <stdlib.h>
+#define max(a,b) ((a)>(b)?(a):(b))
 #define min(a,b) ((a)<(b)?(a):(b))
 struct String {
  char b[160]={};
@@ -24,7 +26,7 @@ struct Search {char mac[18];};
 struct Found {char mac[18]; const char *error;};
 Search sent={}; Found found={};
 int states=1,results=2,requests=3,pdTRUE=1;
-int nowState=-1,water=0;
+int nowState=-1,water=0;uint32_t meterSeq=0;
 bool done=false,connected=false,searching=false,physical=false,overrun=false,storageOK=true;
 bool linked(){return connected&&physical&&!searching;}
 void dropPeer(){physical=false;}
@@ -77,6 +79,51 @@ int main(){
  tickLink();foundPeer(mac);assert(connected&&!session&&nw==0);
  tapPanel(300,80);assert(page==IDENTIFY);tapPanel(520,80);
  assert(page==WELCOME&&session&&op[0]==0xa4&&nw==1);
+ // Shared-machine interaction checks. Only this native harness can send to the mock.
+ touchAt(320,132,550,650);assert(page==HOME&&nw==1);
+ go(WELCOME);touchAt(320,63,550,3000);touchAt(385,108,300);assert(page==CLEAN);
+ uint32_t lockAt=changed;
+ for(int dt=0;dt<30000;dt+=500){now=lockAt+dt;cleanTouch(450,now);expireScreen(now);assert(page==CLEAN&&nw==1);}
+ now=lockAt+30000;cleanTouch(222,now);expireScreen(now);assert(page==CLEAN);
+ cleanTouch(-1,++now);expireScreen(now);assert(page==WELCOME);
+ touchAt(320,132,110);assert(page==WELCOME);
+ go(CLEAN);now+=29900;cleanTouch(-3,now);now+=2600;expireScreen(now);assert(page==WELCOME);
+ now=0xffffff00u;go(CLEAN);now+=30000;expireScreen(now);assert(page==WELCOME);
+ now=100000;go(WELCOME);
+ puts("PASS: slow touch, cleaning lock, release, missing touch-up and wraparound");
+ for(int state: {0x10,0x1d,0x1e,0x1f,0x22,0x23,0x3b}){
+   int before=nw;rx(state);assert(page==WELCOME&&occupied);
+   touchAt(320,130,800);assert(page==MACHINE_BUSY);
+   tapPanel(550,2000);beginLoad();assert(page==MACHINE_BUSY&&nw==before);
+   elapse(4100);assert(nw==before+1&&op[before]==0x56);
+   rx(1);assert(!occupied&&page==WELCOME);
+ }
+ go(REVIEW);rx(0x10);assert(page==MACHINE_BUSY);rx(0x24);assert(!recent&&page==WELCOME);
+ selectCoffee();int prior=nw;rx(0x22);assert(page==MACHINE_BUSY&&nw==prior);rx(1);
+ selectCoffee();elapse(600);int postQuery=nw;rx(0x23);elapse(5000);
+ assert(page==MACHINE_BUSY&&op[postQuery-1]==0x56&&nw==postQuery+1&&op[postQuery]==0x56);rx(1);
+ puts("PASS: active machine before and during transfer, status only, no recipe takeover");
+ arm();int countBefore=nw;
+ auto dragStart=[&](int x,int y,int xx,int yy){
+   now+=500;activity=now;beginTouch(x,y,now);dragPanel(xx,yy);dragPanel(x,y);firstX=-1;
+   now+=1600;activity=now;releasePanel(x,1600);assert(page==ARMED&&nw==countBefore);
+ };
+ dragStart(458,108,436,108);dragStart(621,112,635,112);dragStart(542,13,542,2);
+ dragStart(552,165,552,179);dragStart(455,9,455,9);
+ touchAt(540,101,500,1650);assert(page==STARTING&&nw==countBefore+1&&op[nw-1]==0x42);
+ rx(0x22);elapse(22000);assert(page==BREWING&&!checkingSignal);
+ meterSeq++;elapse(14500);elapse(34000);assert(!checkingSignal&&nw==countBefore+1);
+ elapse(1010);assert(page==BREWING&&checkingSignal&&op[nw-1]==0x56&&nw==countBefore+2);
+ elapse(7800);assert(nw==countBefore+2);
+ elapse(250);assert(nw==countBefore+3&&op[nw-1]==0x56);
+ meterSeq++;elapse(50);assert(!checkingSignal);
+ elapse(35000);assert(checkingSignal);rx(0x10);assert(!checkingSignal);
+ assert(pourNumber(menu[0],-1)==0&&pourNumber(menu[0],45)==1&&pourNumber(menu[0],46)==2&&pourNumber(menu[0],200)==3);
+ for(int j=countBefore+1;j<nw;j++)assert(op[j]==0x56);
+ rx(0x24);assert(completed());now+=10000;expireScreen(now);assert(page==WELCOME);
+ puts("PASS: off-button abort, silent grinder, valid water stream, rate-limited checks, recovery, no replay");
+ // Reset the simulated machine after the isolated checks.
+ nw=1;recent=nv.saved=0;go(WELCOME);rx(1);water=0;
  touchAt(581,28,300);assert(page==HOME&&nw==1);tapPanel(40,60,20);assert(page==WELCOME);
  touchAt(581,28,300,3300);assert(page==WELCOME);
  touchAt(320,130,300,3300);assert(page==WELCOME);

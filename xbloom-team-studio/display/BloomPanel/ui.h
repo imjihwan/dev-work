@@ -10,9 +10,13 @@ static bool syncClock(uint32_t epoch){
 }
 #include "phone.h"
 static uint32_t retryDue=0,backoff=1000,opened=0;
+static uint32_t signalAt=0,lastProbe=0,seenMeter=0;
 static bool flow(){return page>=LOADING&&page<=STOPPING;}
 static void go(Page p){
  shortHold=false;prepSeconds=prepLimit/1000;
+ checkingSignal=false;cleanContact=false;
+ if(p==BREWING){signalAt=lastProbe=millis();seenMeter=meterSeq;}
+ if(p==MACHINE_BUSY)lastProbe=millis();
  if(p!=BREWING)ringShown=ringTarget=ringFrom=-1;
  if(p==WELCOME)pairFromReview=false;page=p;activity=changed=millis();redraw=true;firstX=-1;ignoreUntil=millis()+(p==ARMED||p==IDENTIFY||p==STARTING?230:130);
  swiping=invalidTap=false;pageMotion=0;
@@ -24,6 +28,19 @@ static void message(String s,String line="머신 상태를 확인하세요"){
 static uint32_t verifiedAt=0;
 static bool activeState(uint8_t v){
  return v==0x22||v==0x10||v==0x23||v==0x3b;
+}
+static bool inUse(uint8_t v){return activeState(v)||v==0x1d||v==0x1e||v==0x1f;}
+static bool releasedState(uint8_t v){return v==1||v==0x24||v==0x41;}
+// Passively track work that did not originate from this panel. A status query
+// can clear it, but the panel must never adopt, commit or stop another brew.
+static void observeOther(uint8_t v){
+ if(releasedState(v)){
+   occupied=false;
+   if(page==MACHINE_BUSY)go(WELCOME);
+ }else if(session&&inUse(v)){
+   occupied=true;
+   if(page==HOME||page==DRINK||page==MENUS||page==REVIEW||page==POURS||page==LOADING)go(MACHINE_BUSY);
+ }
 }
 static void verifyMachine(String title,String line="본체에서 작동과 정지를 확인하세요"){
  notice=title;noticeLine=line;verifiedAt=millis();go(VERIFY);
@@ -75,6 +92,7 @@ static void serviceRadio(){
  searching=xQueueSend(requests,&q,0)==pdTRUE;
 }
 static void beginLoad(){
+ if(occupied){go(MACHINE_BUSY);return;}
  if(!session||!linked()){
     if(connected&&known.isEmpty())go(IDENTIFY);
     else message("자동 연결 중",linkHint.isEmpty()?String("연결 후 레시피를 다시 선택하세요"):linkHint);
@@ -114,19 +132,23 @@ static void tapPanel(int x,uint32_t held,int y=100){
  switch(page){
  case WELCOME:
    if(!storageOK)message("저장 공간 확인 필요");
-   else if(held>=logoHintMs){
+   else if(held>=logoHintMs&&(onLogo(x,y)||held>=logoHoldMs)){
      if(held>=logoHoldMs&&onLogo(x,y))go(SETTINGS);
    }
+   else if(occupied)go(MACHINE_BUSY);
    else if(connected&&known.isEmpty())go(IDENTIFY);
    else if(!qty)message("첫 레시피를 등록하세요","로고를 3초간 눌러 관리");
    else go(HOME);
    break;
  case SETTINGS:
    if(y<47){if(x<160)go(WELCOME);break;}
-   if(x<215)enterDesk(true);
-   else if(x<425)enterDesk(false);
+   if(x<160)enterDesk(true);
+   else if(x<320)enterDesk(false);
+   else if(x<480)go(CLEAN);
    else go(UNPAIR);
    break;
+ case MACHINE_BUSY:if(x<106)go(WELCOME);break;
+ case CLEAN:break;
  case UNPAIR:
    if(x<98)go(SETTINGS);
    else if(x>=463&&!neverPaired&&held>=3000){
@@ -176,8 +198,8 @@ static void tapPanel(int x,uint32_t held,int y=100){
  case LOADING:if(x<83){if(phase==5)cancelBrew();else go(REVIEW);}break;
  case ARMED:
     if(x<83)cancelBrew();
-    else if(x>=453&&held<1500){shortHold=true;redraw=true;}
-    else if(x>=453&&held>=1500&&held<=5500&&stateCode==0x1f&&session&&linked()&&!overrun&&!uxQueueMessagesWaiting(states)){
+    else if(startInside(x,y)&&held<1500){shortHold=true;redraw=true;}
+    else if(startInside(x,y)&&held>=1500&&held<=5500&&stateCode==0x1f&&session&&linked()&&!overrun&&!uxQueueMessagesWaiting(states)){
        brewAt=millis();water=-1;
        if(sendPacket(Packet::control(0x42)))go(STARTING);else verifyMachine("시작 확인 불가");
     }break;
@@ -195,6 +217,11 @@ static void tickLink(){
  while(xQueueReceive(states,&v,0)==pdTRUE){
    if(v!=stateCode)Serial.printf("RX state %02X\n",v);
    stateCode=v;
+   if(page==BREWING&&activeState(v)){signalAt=millis();if(checkingSignal){checkingSignal=false;redraw=true;}}
+   if(!flow()&&page!=VERIFY){observeOther(v);continue;}
+   if(page==LOADING&&(activeState(v)||v==0x1e||((v==0x1d||v==0x1f)&&phase<=2))){
+     observeOther(v);continue;
+   }
    if(page==VERIFY){
      if(v==1||v==0x24)message("작동 종료 확인","필터와 드리퍼를 확인하세요");
      else if(v==0x41)message("본체 모드 확인","Pro 모드로 변경 후 다시 선택하세요");
@@ -234,7 +261,11 @@ static void tickLink(){
    }else if(page==ARMED&&v!=0x1f){brewAt=millis();go(STARTING);}
  }
  const uint32_t dt=millis()-changed;
- if(page==VERIFY){
+ if(page==MACHINE_BUSY){
+   if(session&&millis()-opened>=500&&millis()-lastProbe>=4000){
+     lastProbe=millis();sendPacket(Packet::control(0x56));
+   }
+ }else if(page==VERIFY){
     if(millis()-verifiedAt>=4000)queryMachine();
  }else if(page==LOADING){
     if(dt>18000){if(phase==5)verifyMachine("전송 결과 미확인");else message("전송 확인 실패");return;}
@@ -252,6 +283,16 @@ static void tickLink(){
    else verifyMachine("시작 결과 미확인");
  }
  else if(page==BREWING||page==STARTING){
+   if(page==BREWING){
+     uint32_t now=millis(),seq=meterSeq;
+     if(seq!=seenMeter){seenMeter=seq;signalAt=now;if(checkingSignal){checkingSignal=false;redraw=true;}}
+     // Some grinders send no state packets for 20 s. A valid water stream
+     // also counts as contact. Query only, never replay the recipe or start.
+     if(now-signalAt>=35000&&now-lastProbe>=8000){
+       lastProbe=now;checkingSignal=true;redraw=true;
+       if(!sendPacket(Packet::control(0x56)))resetRadio("응답 확인 실패");
+     }
+   }
    int g=water;
    int target=g<0?-1:min(100,g*100/menu[selected].total());
    if(millis()-painted>=((ringShown!=ringTarget||target!=ringTarget)?45u:500u))redraw=true;
@@ -260,6 +301,7 @@ static void tickLink(){
 static void dragPanel(int x,int y){
  lastX=x;lastY=y;
  if(abs(firstY-y)>45)invalidTap=true;
+ if(page==ARMED&&firstX>=453&&(!startInside(firstX,firstY)||!startInside(x,y)))invalidTap=true;
  if(page==WELCOME&&onLogo(firstX,firstY)&&!onLogo(x,y))invalidTap=true;
  if(page==REVIEW&&firstX>=453&&((firstY<prepButtonY)!=(y<prepButtonY)))invalidTap=true;
  if(abs(firstX-x)>25){
@@ -275,7 +317,21 @@ static void releasePanel(int origin,uint32_t held){
  }else tapPanel(origin,held,firstY);
 }
 static bool touchReady=false;
+static void cleanTouch(int x,uint32_t now){
+ if(x>=0||x==-3){cleanContact=true;activity=now;}
+ else if(x==-1)cleanContact=false;
+ firstX=-1;
+}
 static void expireScreen(uint32_t now){
+ if(page==CLEAN){
+   // A lost up-event must not strand a cased panel. Consume the tail of a wipe.
+   if(now-changed>=cleanMs&&(!cleanContact||now-activity>=2500)){
+     go(WELCOME);ignoreUntil=now+650;
+   }
+   else if(now-painted>=100)redraw=true;
+   return;
+ }
+ if(completed()&&now-changed<880&&now-painted>=45)redraw=true;
  const uint32_t limit=idleLimit(page);
  if(!limit)return;
  const uint32_t idle=now-activity;
@@ -293,6 +349,7 @@ static void expireScreen(uint32_t now){
 }
 static void beginTouch(int x,int y,uint32_t now){
  bool dismiss=secondsLeft>0;
+ if(page==ARMED)startTop=dismiss?prepButtonY:8;
  if(dismiss){secondsLeft=0;redraw=true;}
  sendEnabledAtPress=session;firstX=x;firstY=y;swiping=false;downAt=now;
  // Do not pass a tap on the timer through to the control it replaced.
@@ -358,7 +415,9 @@ static void panelLoop(){
    bootDown=0;
  }else if(!bootDown)bootDown=millis();
  int x=sampleTouch();uint32_t now=millis();
- if(x==-3){if(firstX>=0)redraw=true;invalidTap=true;firstX=-1;}
+ if(page==CLEAN){
+   cleanTouch(x,now);
+ }else if(x==-3){if(firstX>=0)redraw=true;invalidTap=true;firstX=-1;}
  else if(x>=0){
    activity=lastSample=now;
    if(firstX<0){beginTouch(x,contactY,now);if(asleep){awakeByTouch=true;wokeAt=now;invalidTap=true;}}
@@ -378,7 +437,7 @@ static void panelLoop(){
  updateStandby();
  if(serialStatus()){
    auto stamp=time(nullptr);Serial.printf("kst_hour=%d clock_valid=%d backlight=%d\n",Night::hour(stamp),Night::valid(stamp),!asleep);
-   Serial.printf("CoffeeDesk v4.5.4 uptime=%lu psram=%lu touch=%d storage=%d recipes=%d page=%d ble=%d frame_ms=%lu\n",
+   Serial.printf("CoffeeDesk v4.6 uptime=%lu psram=%lu touch=%d storage=%d recipes=%d page=%d ble=%d frame_ms=%lu\n",
      (unsigned long)millis(),(unsigned long)ESP.getPsramSize(),touchReady,storageOK,qty,int(page),session,(unsigned long)lastFrameMs);
    if(qty==3)Serial.printf("menu Default=%d 15g check: %u/%u/%u %u/%u/%u %u/%u/%u\n",
      (!strcmp(menu[0].name,"Default Light Roast")&&!strcmp(menu[1].name,"Default Medium Roast")&&!strcmp(menu[2].name,"Default Dark Roast")),menu[0].dose,menu[0].grind,menu[0].total(),menu[1].dose,menu[1].grind,menu[1].total(),menu[2].dose,menu[2].grind,menu[2].total());
