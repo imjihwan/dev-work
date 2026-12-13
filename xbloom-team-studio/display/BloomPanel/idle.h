@@ -23,12 +23,13 @@ static void coffeeMist(uint32_t ms){
  const uint8_t* a=start+1008*(ms/80);
  const uint8_t* b=(ms>=9920)?start:a+1008;
  const int t=ms%80;
+ // Keep the wispy edges transparent and let only the densest curls catch the light.
  const uint16_t light=rgb(0xfaedd8);
  int prev[56]={},cur[56];
  for(int y=0;y<36;y++){
    for(int x=0;x<56;x++){
      int i=y*56+x;
-     cur[x]=((80-t)*steamSample(a,i)+t*steamSample(b,i))*7;
+     cur[x]=((80-t)*steamSample(a,i)+t*steamSample(b,i))*17;
    }
    for(int x=0;x<55;x++){
      int u=76+x*2,v=13+y*2;
@@ -46,34 +47,52 @@ static float winterFade(float x){
  if(x>=1)return 1;
  return x*x*(3.f-2.f*x);
 }
+// Drift a mixture of fine flakes and softly defocused foreground snow.
+// Each layer completes an integer number of passes per 10-second loop.
 static void snow(uint32_t ms){
  const uint16_t ice=rgb(0xfffcf4);
- const float turn=6.283185307f,t=ms*.0001f;
+ const float turn=6.283185307f,t=ms*.0001f,p=turn*t;
+ const float breeze=7.f*sinf(p)+3.f*sinf(2*p+.4f);
  for(int layer=0;layer<3;layer++){
    uint32_t seed=165+65*layer;
    auto rnd=[&seed](){seed=seed*1664525u+1013904223u;return float(seed>>8)/16777216.f;};
-   const int count[]={141,60,21};
-   const float radius[]={1.42f,2.45f,4.8f},brightness[]={.62f,.60f,.40f};
+   const int count[]={165,85,28};
+   const float radius[]={1.66f,2.94f,5.30f},brightness[]={.94f,.87f,.56f};
    for(int j=0;j<count[layer];j++){
      float phase=rnd(),angle=turn*rnd(),b=rnd(),u=phase+(layer+1)*t;
      u-=int(u);
-     float y=-14+u*208+sinf(turn*t*2+angle);
-     float x=184+rnd()*523;
-     x+=-u*(19+31*rnd())+(3+layer*2)*sinf(turn*t*(layer+1)+angle)+sinf(turn*t*3+phase*turn)*1.7f;
-     float r=radius[layer]*(.65f+rnd()*.72f);
-     if(x<197||x>645||y<-6||y>174)continue;
-     float v=(.4f+.6f*b)*winterFade((x-197)/36)*(.14f+.86f*winterFade((fabsf(x-320)-70)/64))*winterFade((129+x*.075f-y)/20);
+     float y=-14+u*208+sinf(p*2+angle);
+     float x=186+rnd()*520;
+     x+=breeze-u*(25+34*rnd())+(4+layer*2)*sinf(p*(layer+1)+angle)+sinf(p*3+phase*turn)*2.f;
+     float r=radius[layer]*(.67f+rnd()*.66f);
+     if(x<198||x>648||y<-8||y>183)continue;
+     // Fade at the edge of the room and behind the lettering, not across it.
+     float v=(.56f+.44f*b)*winterFade((x-198)/33)*winterFade((fabsf(x-320)-86)/54);
+     v*=winterFade((130+x*.085f-y)/27);
      if(layer==0){
-       v*=winterFade((135-y)/29);
-       if(x>447&&y>36+fabsf(x-487)*.6f)v*=.18f;
-       if(fabsf(x-578)<y*.37f)v*=.22f;
+       v*=winterFade((155-y)/34);
+       if(x>447&&y>36+fabsf(x-487)*.6f)v*=.28f;
+       if(fabsf(x-578)<y*.37f)v*=.36f;
      }
-     if(v<.022f)continue;
-     float a=255*v*brightness[layer]*(.88f+.12f*sinf(turn*t*2+angle)),inv=1.f/(r*r);
+     if(v<.02f)continue;
+     float a=255*v*brightness[layer]*(.91f+.09f*sinf(p*2+angle)),inv=1.f/(r*r);
      for(int i=int(x-r);i<=int(x+r);i++)for(int k=int(y-r);k<=int(y+r);k++){
        float q=1-((x-i)*(x-i)+(y-k)*(y-k))*inv;
-       if(q>0)blend(i,k,ice,int(a*q*q));
+       if(q>0)blend(i,k,ice,int(a*q*(.3f+.7f*q)));
      }
+   }
+ }
+}
+// A small number of photographed bulbs catch a soft lens glint at a time.
+static void glint(int x,int y,float z){
+ if(z<.035f)return;
+ const uint16_t c=rgb(0xfff7cd);
+ for(int d=1;d<=11;d++){
+   int a=int((12-d)*(12-d)*1.44f*z);
+   blend(x,y+d,c,a);blend(x,y-d,c,a);
+   if(d<=8){
+     int h=int((9-d)*(9-d)*1.74f*z);
+     blend(x+d,y,c,h);blend(x-d,y,c,h);
    }
  }
 }
@@ -84,18 +103,24 @@ static void idleMotion(uint32_t ms){
  const uint8_t* lights=december+23040+126000;
  const int count=*lights++;
  for(int i=0;i<count;i++,lights+=5){
-   float z=.5f+.5f*cosf(p*lights[2]+lights[3]*.025f);z*=z;
    int x=500+lights[0],y=lights[1];
-   halo(x,y,7+lights[4],rgb(0xffd297),int(8+59*z));
-   halo(x,y,4,rgb(0xffebbd),int(43*z));
+   float phase=lights[3]*.025f;
+   float z=.5f+.5f*cosf(p*(lights[2]+1)+phase);
+   float twinkle=z*z;
+   // Restore contrast before blooming each light, keeping the photograph visible.
+   if(z<.42f)halo(x,y,6,rgb(0x6a350e),int((.42f-z)*250));
+   halo(x,y,8+lights[4],rgb(0xffc269),int(108*twinkle));
+   halo(x,y,5,rgb(0xfff4ce),int(166*twinkle));
+   if(i%5==0)glint(x,y,twinkle*twinkle*twinkle*twinkle);
  }
  const int room[][2]={{27,14},{43,11},{51,6},{66,-3},{33,1}};
  for(int j=0;j<5;j++){
-   float z=.5f+.5f*sinf((1+j%3)*p+j*2.2f);
-   halo(room[j][0],room[j][1],11+int(4*z),rgb(0xffb55c),int(12+48*z));
+   float z=.5f+.5f*sinf((2+j%3)*p+j*2.2f);
+   halo(room[j][0],room[j][1],17,rgb(0xffb55c),int(105*z*z));
+   halo(room[j][0],room[j][1],5,rgb(0xffefbd),int(160*z));
  }
- float w=.5f+.16f*sinf(p*5)+.13f*sinf(p*7+.32f)+.12f*sinf(p*11+.1f);
- halo(479,93,19,rgb(0xffb551),int(44*w));halo(507,93,18,rgb(0xff992d),int(46*w));
- winterStatus();
+ float w=.51f+.2f*sinf(p*4)+.13f*sinf(p*7+.32f)+.12f*sinf(p*11+.1f);
+ halo(479,93,21,rgb(0xffb551),int(83*w));halo(507,93,20,rgb(0xff992d),int(76*w));
  snow(ms);
+ winterStatus();
 }

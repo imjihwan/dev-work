@@ -63,7 +63,19 @@ int main(){
  session=true;neverPaired=false;changed=clockMs-1200;
  snap(HOME,"nav-start.rgb");itemN=1;items[0]=0;changed=clockMs-60;snap(MENUS,"slide.rgb");changed=clockMs-1200;
  snap(SETTINGS,"settings.rgb");phoneMode=true;phoneReady=true;ssid="NCAX-A123";pass="0427";snap(ADMIN,"phone.rgb");
- for(int i=0;i<250;i++){changed=clockMs-40*i;snap(WELCOME,"idle.raw");}
+ // Check the full loop, including the protected logo and instruction area.
+ uint16_t start[640*180];
+ bool steamMoved=false,lightsMoved=false;
+ for(int i=0;i<250;i++){
+   changed=clockMs-40*i;snap(WELCOME,"idle.raw");
+   if(!i)memcpy(start,pixels,sizeof start);
+   for(int x=240;x<400;x++)assert(!memcmp(pixels+x*180,start+x*180,180*sizeof(uint16_t)));
+   steamMoved|=memcmp(start+454*180,pixels+454*180,110*180*sizeof(uint16_t))!=0;
+   lightsMoved|=memcmp(start,pixels,105*180*sizeof(uint16_t))!=0;
+ }
+ changed=clockMs-10000;snap(WELCOME,"loop.rgb");
+ assert(steamMoved&&lightsMoved&&!memcmp(start,pixels,sizeof start));
+ puts("PASS: moving steam and winter scene, static centre, seamless 10 s repeat");
  changed=clockMs-1200; snap(WELCOME,"welcome.rgb"); snap(HOME,"home.rgb");recent=menu[1].key();snap(HOME,"again.rgb");recent=0;
  session=false;connected=false;firstSearch=false;snap(WELCOME,"lost.rgb");snap(REVIEW,"offline.rgb");firstSearch=true;snap(WELCOME,"search.rgb");connected=true;snap(WELCOME,"pair.rgb");session=true;firstX=320;firstY=60;downAt=clockMs-1600;snap(WELCOME,"hold.rgb");
  downAt=clockMs-3100;snap(WELCOME,"hold-done.rgb");firstX=581;firstY=28;snap(WELCOME,"corner.rgb");firstX=-1;
