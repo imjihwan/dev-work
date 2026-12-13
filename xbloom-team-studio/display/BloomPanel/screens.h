@@ -9,6 +9,8 @@ static bool redraw=true,session=false,firstSearch=true;
 static int firstX=-1;
 static uint32_t downAt,ignoreUntil;
 static bool invalidTap=false,shortHold=false;
+static constexpr uint32_t logoHintMs=500,logoHoldMs=3000;
+static bool onLogo(int x,int y){return x>=224&&x<416&&y>=26&&y<114;}
 
 static int pageMotion=0,firstY=0,lastX=0,lastY=0;
 static bool swiping=false;
@@ -362,13 +364,11 @@ static void showScreen(){
  if(page!=WELCOME&&page!=HOME&&page!=MENUS&&page!=ARMED&&page!=LOADING)box(0,0,640,180,bg);
  switch(page){
  case WELCOME:baseArt(0);idleMotion(painted-changed);
-   tile(542,8,88,39,0x121619,0x564d42,17);
-   label(578,27,"관리",18,cream);arrow(612,27,1,gold);
-   if(firstX>=0&&!invalidTap&&painted-downAt>450){
+   if(onLogo(firstX,firstY)&&!invalidTap&&painted-downAt>=logoHintMs){
      box(205,115,230,54,0x17191b,10);
-     int t=int(painted-downAt);
-     label(320,134,t>=3000?"손을 떼면 관리 열기":"관리 설정  3초 누르기",19,gold,216);
-     box(225,154,190,4,card);box(225,154,min(190,t*190/3000),4,gold);
+     uint32_t t=painted-downAt;
+     label(320,134,t>=logoHoldMs?"손을 떼면 관리 열기":"관리 설정  3초 누르기",19,gold,216);
+     progress(225,154,190,t>=logoHoldMs?logoHoldMs:t,logoHoldMs,card,gold);
    }else if(!session&&connected){
      box(223,114,194,38,0x17191b,12);label(320,132,"터치해서 머신 등록",19,gold,184);
    }

@@ -113,7 +113,9 @@ static void tapPanel(int x,uint32_t held,int y=100){
  switch(page){
  case WELCOME:
    if(!storageOK)message("저장 공간 확인 필요");
-   else if(held>=3000||(x>=534&&y<56))go(SETTINGS);
+   else if(held>=logoHintMs){
+     if(held>=logoHoldMs&&onLogo(x,y))go(SETTINGS);
+   }
    else if(connected&&known.isEmpty())go(IDENTIFY);
    else if(!qty)message("첫 레시피를 등록하세요","로고를 3초간 눌러 관리");
    else go(HOME);
@@ -253,6 +255,7 @@ static void tickLink(){
 static void dragPanel(int x,int y){
  lastX=x;lastY=y;
  if(abs(firstY-y)>45)invalidTap=true;
+ if(page==WELCOME&&onLogo(firstX,firstY)&&!onLogo(x,y))invalidTap=true;
  if(page==REVIEW&&firstX>=453&&((firstY<prepButtonY)!=(y<prepButtonY)))invalidTap=true;
  if(abs(firstX-x)>25){
    if(page==MENUS)swiping=true;
@@ -260,7 +263,7 @@ static void dragPanel(int x,int y){
  }
 }
 static void releasePanel(int origin,uint32_t held){
- if(invalidTap||held>=6000||(page==REVIEW&&origin>=453&&session&&!sendEnabledAtPress))return;
+ if(invalidTap||(held>=6000&&page!=WELCOME)||(page==REVIEW&&origin>=453&&session&&!sendEnabledAtPress))return;
  if(swiping){
    int dx=lastX-origin;
    if(held<=1200&&abs(dx)>=55&&2*abs(dx)>3*abs(lastY-firstY))turnPage(dx<0?1:-1);
@@ -357,7 +360,7 @@ static void panelLoop(){
  }else if(x==-1&&firstX>=0){
    int origin=firstX;firstX=-1;
    activity=now;
-   if(!invalidTap&&now-downAt<6000){
+   if(!invalidTap&&(page==WELCOME||now-downAt<6000)){
      if(page==ADMIN&&origin>=500&&(!phoneMode||(phoneReady&&Phone::commit.load()!=1)))ESP.restart();
      else releasePanel(origin,now-downAt);
    }
@@ -369,7 +372,7 @@ static void panelLoop(){
  updateStandby();
  if(serialStatus()){
    auto stamp=time(nullptr);Serial.printf("kst_hour=%d clock_valid=%d backlight=%d\n",Night::hour(stamp),Night::valid(stamp),!asleep);
-   Serial.printf("CoffeeDesk v4.4 uptime=%lu psram=%lu touch=%d storage=%d recipes=%d page=%d ble=%d frame_ms=%lu\n",
+   Serial.printf("CoffeeDesk v4.4.1 uptime=%lu psram=%lu touch=%d storage=%d recipes=%d page=%d ble=%d frame_ms=%lu\n",
      (unsigned long)millis(),(unsigned long)ESP.getPsramSize(),touchReady,storageOK,qty,int(page),session,(unsigned long)lastFrameMs);
    if(qty==3)Serial.printf("menu Default=%d 15g check: %u/%u/%u %u/%u/%u %u/%u/%u\n",
      (!strcmp(menu[0].name,"Default Light Roast")&&!strcmp(menu[1].name,"Default Medium Roast")&&!strcmp(menu[2].name,"Default Dark Roast")),menu[0].dose,menu[0].grind,menu[0].total(),menu[1].dose,menu[1].grind,menu[1].total(),menu[2].dose,menu[2].grind,menu[2].total());

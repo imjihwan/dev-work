@@ -69,8 +69,16 @@ int main(){
  tickLink();foundPeer(mac);assert(connected&&!session&&nw==0);
  tapPanel(300,80);assert(page==IDENTIFY);tapPanel(520,80);
  assert(page==WELCOME&&session&&op[0]==0xa4&&nw==1);
- tapPanel(581,85,28);assert(page==SETTINGS&&nw==1);tapPanel(40,60,20);assert(page==WELCOME);
- tapPanel(320,3150);assert(page==SETTINGS);
+ touchAt(581,28,300);assert(page==HOME&&nw==1);tapPanel(40,60,20);assert(page==WELCOME);
+ touchAt(581,28,300,3300);assert(page==WELCOME);
+ touchAt(320,130,300,3300);assert(page==WELCOME);
+ touchAt(320,65,300,2999);assert(page==WELCOME);
+ touchAt(320,100,300,3100,22);assert(page==WELCOME);
+ touchAt(320,60,300,3000);assert(page==SETTINGS&&nw==1);
+ tapPanel(40,60,20);touchAt(320,65,300,6100);assert(page==SETTINGS);
+ tapPanel(40,60,20);touchAt(320,65,300,120);assert(page==HOME);
+ tapPanel(40,60,20);touchAt(320,65,300,3150);assert(page==SETTINGS&&nw==1);
+ puts("PASS: hidden admin, short tap, former button, non-logo hold, early release, slide off, 3s and extended holds");
  tapPanel(510,90);assert(page==UNPAIR);tapPanel(44,60);assert(page==SETTINGS);
  tapPanel(57,90,20);assert(page==WELCOME&&nw==1);
  // Use the actual default menu masks and physical button positions.

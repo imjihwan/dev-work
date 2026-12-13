@@ -48,7 +48,8 @@ int main(){
  snap(SETTINGS,"settings.rgb");phoneMode=true;phoneReady=true;ssid="NCAX-A123";pass="0427";snap(ADMIN,"phone.rgb");
  for(int i=0;i<250;i++){changed=clockMs-40*i;snap(WELCOME,"idle.raw");}
  changed=clockMs-1200; snap(WELCOME,"welcome.rgb"); snap(HOME,"home.rgb");recent=menu[1].key();snap(HOME,"again.rgb");recent=0;
- session=false;connected=false;firstSearch=false;snap(WELCOME,"lost.rgb");snap(REVIEW,"offline.rgb");firstSearch=true;snap(WELCOME,"search.rgb");connected=true;snap(WELCOME,"pair.rgb");session=true;firstX=320;downAt=clockMs-1600;snap(WELCOME,"hold.rgb");firstX=-1;
+ session=false;connected=false;firstSearch=false;snap(WELCOME,"lost.rgb");snap(REVIEW,"offline.rgb");firstSearch=true;snap(WELCOME,"search.rgb");connected=true;snap(WELCOME,"pair.rgb");session=true;firstX=320;firstY=60;downAt=clockMs-1600;snap(WELCOME,"hold.rgb");
+ downAt=clockMs-3100;snap(WELCOME,"hold-done.rgb");firstX=581;firstY=28;snap(WELCOME,"corner.rgb");firstX=-1;
  selected=0;items[0]=0;itemN=1;group=0;iced=false;
  snap(MENUS,"one.rgb");snap(REVIEW,"ready.rgb");
  prepSeconds=74;snap(REVIEW,"timed.rgb");prepSeconds=5;secondsLeft=5;snap(REVIEW,"extend.rgb");
