@@ -13,6 +13,7 @@ static uint32_t retryDue=0,backoff=1000,opened=0;
 static bool flow(){return page>=LOADING&&page<=STOPPING;}
 static void go(Page p){
  shortHold=false;prepSeconds=prepLimit/1000;
+ if(p!=BREWING)ringShown=ringTarget=ringFrom=-1;
  if(p==WELCOME)pairFromReview=false;page=p;activity=changed=millis();redraw=true;firstX=-1;ignoreUntil=millis()+(p==ARMED||p==IDENTIFY||p==STARTING?230:130);
  swiping=invalidTap=false;pageMotion=0;
  secondsLeft=0;if(p!=STOPPING)returning=false;
@@ -250,7 +251,11 @@ static void tickLink(){
    if(stateCode==30)verifyMachine("시작 승인 대기","본체에서 시작 또는 취소를 확인하세요");
    else verifyMachine("시작 결과 미확인");
  }
- else if((page==BREWING||page==STARTING)&&millis()-painted>500)redraw=true;
+ else if(page==BREWING||page==STARTING){
+   int g=water;
+   int target=g<0?-1:min(100,g*100/menu[selected].total());
+   if(millis()-painted>=((ringShown!=ringTarget||target!=ringTarget)?45u:500u))redraw=true;
+ }
 }
 static void dragPanel(int x,int y){
  lastX=x;lastY=y;
@@ -366,13 +371,13 @@ static void panelLoop(){
    }
    redraw=true;
  }else if(firstX>=0&&now-lastSample>6000){firstX=-1;redraw=true;}
- if((page==ARMED||page==UNPAIR)&&firstX>=453&&millis()-painted>=60)redraw=true;
+ if((page==ARMED||page==UNPAIR)&&firstX>=453&&millis()-painted>=45)redraw=true;
  if(page==WELCOME&&millis()-painted>=40)redraw=true;
  expireScreen(millis());
  updateStandby();
  if(serialStatus()){
    auto stamp=time(nullptr);Serial.printf("kst_hour=%d clock_valid=%d backlight=%d\n",Night::hour(stamp),Night::valid(stamp),!asleep);
-   Serial.printf("CoffeeDesk v4.4.1 uptime=%lu psram=%lu touch=%d storage=%d recipes=%d page=%d ble=%d frame_ms=%lu\n",
+   Serial.printf("CoffeeDesk v4.5 uptime=%lu psram=%lu touch=%d storage=%d recipes=%d page=%d ble=%d frame_ms=%lu\n",
      (unsigned long)millis(),(unsigned long)ESP.getPsramSize(),touchReady,storageOK,qty,int(page),session,(unsigned long)lastFrameMs);
    if(qty==3)Serial.printf("menu Default=%d 15g check: %u/%u/%u %u/%u/%u %u/%u/%u\n",
      (!strcmp(menu[0].name,"Default Light Roast")&&!strcmp(menu[1].name,"Default Medium Roast")&&!strcmp(menu[2].name,"Default Dark Roast")),menu[0].dose,menu[0].grind,menu[0].total(),menu[1].dose,menu[1].grind,menu[1].total(),menu[2].dose,menu[2].grind,menu[2].total());

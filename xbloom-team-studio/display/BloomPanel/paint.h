@@ -9,7 +9,7 @@ static void dot(int x,int y,uint16_t c){
  if(unsigned(x)<640&&unsigned(y)<180)pixels[(639-x)*180+y]=c;
 }
 static void blend(int x,int y,uint16_t c,int a){
- if(!a||unsigned(x)>=640||unsigned(y)>=180)return;
+ if(a<=0||unsigned(x)>=640||unsigned(y)>=180)return;
  if(a>=255){dot(x,y,c);return;}
  uint16_t &p=pixels[(639-x)*180+y];
  unsigned back=__builtin_bswap16(p),front=__builtin_bswap16(c);
@@ -29,26 +29,39 @@ static int textSize(const String &s,int size,int limit){
  int w=widthText(s.c_str());return w<=0?0:min(size,limit*32/w);
 }
 static int textWidth(const String &s,int size){return widthText(s.c_str())*size/32;}
-static void label(int cx,int cy,const String &s,int size=30,uint32_t color=0xffffff,int maxW=600){
+enum Face:uint8_t {AutoFace,MediumFace,SemiFace,BoldFace};
+extern const unsigned short uiCodes[];
+extern const int uiCount;
+extern const unsigned char uiGlyphs[];
+static int uiIndex(int id){
+ if(id<95)return id;
+ int l=0,h=uiCount;
+ while(l<h){int m=(l+h)/2;if(uiCodes[m]<id)l=m+1;else h=m;}
+ return l<uiCount&&uiCodes[l]==id?95+l:-1;
+}
+static void label(int cx,int cy,const String &s,int size=30,uint32_t color=0xffffff,int maxW=600,Face face=AutoFace){
+ if(face==AutoFace)face=size<=19?MediumFace:size<=22?SemiFace:BoldFace;
  size=textSize(s,size,maxW);if(!size)return;
  int left=cx-textWidth(s,size)/2;
  auto c=rgb(color);const char *p=s.c_str();int dx=0;
  while(*p){
-   int i=letter(p),adv=stepOf(i);const uint8_t *g=glyph+256*i;
+   int i=letter(p),adv=stepOf(i);
+   int alt=face==BoldFace?-1:uiIndex(i);
+   const uint8_t *g=alt<0?glyph+256*i:uiGlyphs+512*(alt+(face==SemiFace?95+uiCount:0));
    int x0=left+((2*dx+adv-32)*size)/64;
    for(int y=0;y<size;y++)for(int x=0;x<size;x++){
      int alpha=0;
      for(int sy=0;sy<2;sy++)for(int sx=0;sx<2;sx++){
        int u=((4*x+1+2*sx)*8)/size,v=((4*y+1+2*sy)*8)/size;
-       alpha+=(g[v*8+u/4]>>(6-2*(u%4)))&3;
+       alpha+=alt<0?5*((g[v*8+u/4]>>(6-2*(u%4)))&3):((g[v*16+u/2]>>(4-4*(u%2)))&15);
      }
-     blend(x0+x,cy-size/2+y,c,(alpha*85+2)/4);
+     blend(x0+x,cy-size/2+y,c,(alpha*17+2)/4);
    }
    dx+=adv;
  }
 }
-static void leftText(int x,int y,const String& s,int size,uint32_t c,int limit=600){
- size=textSize(s,size,limit);label(x+textWidth(s,size)/2,y,s,size,c,limit);
+static void leftText(int x,int y,const String& s,int size,uint32_t c,int limit=600,Face face=AutoFace){
+ size=textSize(s,size,limit);label(x+textWidth(s,size)/2,y,s,size,c,limit,face);
 }
 // Two curved lobes with an S-shaped gap, rotated together as one coffee bean.
 static void bean(int cx,int cy,int r,uint32_t one,uint32_t two){

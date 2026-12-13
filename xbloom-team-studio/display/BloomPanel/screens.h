@@ -17,6 +17,18 @@ static bool swiping=false;
 static bool iced=false,mixed=false;
 static uint64_t recent=0;
 static int secondsLeft=0;
+static int ringShown=-1,ringTarget=-1,ringFrom=-1;
+static uint32_t ringAt=0;
+// Only animate the arc between two reported readings. Never extrapolate water.
+static int arcPercent(int target,uint32_t now){
+ if(target<0||ringShown<0||target<ringShown){
+   ringShown=ringTarget=ringFrom=target;ringAt=now;return target;
+ }
+ if(target!=ringTarget){ringFrom=ringShown;ringTarget=target;ringAt=now;}
+ int t=min(uint32_t(240),now-ringAt);
+ ringShown=ringFrom+(ringTarget-ringFrom)*t*(480-t)/57600;
+ return ringShown;
+}
 static constexpr uint32_t prepLimit=180000;
 static constexpr int prepButtonY=60;
 static int prepSeconds=prepLimit/1000;
@@ -46,8 +58,8 @@ static int drinkCount(bool cold){
  for(int i=0;i<qty;i++)if((menu[i].mask&(group==3?7:1<<group))&&bool(menu[i].ice)==cold)count++;
  return count;
 }
-static const uint32_t bg=0x080c10,card=0x191d21,mint=0x9ddfc1,dim=0xc1c3c6,cream=0xfff8ec,
- gold=0xf4c48a,red=0xffa69c,blue=0xaddbfb,lineColor=0x383c40;
+static const uint32_t bg=0x0b0d10,card=0x191c20,mint=0x99e2c2,dim=0xbec0bd,cream=0xfffaf2,
+ gold=0xffc881,red=0xffa69c,blue=0xaddbfb,lineColor=0x393d41,ink=0x291b0e;
 extern const unsigned char artwork[];
 static const char* groups[]={"라이트","미디엄","다크","전체"};
 static void baseArt(int index){memcpy(pixels,artwork+230400*index,230400);}
@@ -56,16 +68,86 @@ static void crop(int n,int sx,int sy,int w,int h,int x,int y){
    memcpy(pixels+(639-x-j)*180+y,artwork+230400*n+2*((639-sx-j)*180+sy),2*h);
 }
 static void iconAt(int sx,int sy,int x,int y,int r=19){
- crop(3,sx-r,sy-r,2*r,2*r,x-r,y-r);
+ crop(2,sx-r,sy-r,2*r,2*r,x-r,y-r);
 }
 static void statusBadge(){
  const char *s=session?"연결됨":connected?"등록 필요":(neverPaired||firstSearch)?"머신 찾는 중":"재연결 중";
  int w=textWidth(s,18);
  box(609-w,19,7,7,session?mint:gold,4);leftText(624-w,22,s,18,session?mint:gold);
 }
+// Antialiased strokes for the small control and ingredient icons.
+static void stroke(int x,int y,int u,int v,uint32_t c,float radius=1.0f){
+ float dx=u-x,dy=v-y,inv=1.f/(dx*dx+dy*dy+.0001f);
+ uint16_t color=rgb(c);
+ for(int a=min(x,u)-2;a<=max(x,u)+2;a++)for(int b=min(y,v)-2;b<=max(y,v)+2;b++){
+   float t=((a-x)*dx+(b-y)*dy)*inv;t=t<0?0:t>1?1:t;
+   float xx=a-x-dx*t,yy=b-y-dy*t;
+   blend(a,b,color,int((radius+.5f-sqrtf(xx*xx+yy*yy))*255));
+ }
+}
+static void arcIcon(int x,int y,int r,int width,uint32_t color,int pct=100){
+ uint16_t c=rgb(color);
+ for(int a=-r-width;a<=r+width;a++)for(int b=-r-width;b<=r+width;b++){
+   float d=fabsf(sqrtf(float(a*a+b*b))-r);
+   if(d>width*.5f+.5f)continue;
+   if(pct<100){float angle=atan2f(float(a),float(-b));if(angle<0)angle+=6.2831853f;if(angle>pct*.062831853f)continue;}
+   blend(x+a,y+b,c,int((width*.5f+.5f-d)*255));
+ }
+}
+static void arrow(int x,int y,int dir,uint32_t color){
+ stroke(x-dir*3,y-6,x+dir*3,y,color,1.1f);
+ stroke(x+dir*3,y,x-dir*3,y+6,color,1.1f);
+}
 static void nav(const char* back){
- iconAt(497,22,24,23,12);leftText(43,22,back,20,gold,60);
- box(100,14,1,18,lineColor);
+ arrow(20,23,-1,gold);leftText(36,23,back,18,dim,58);
+ box(94,14,1,18,lineColor);
+}
+static void tintTile(int x,int y,int w,int h,int r,uint32_t top,uint32_t bottom){
+ for(int j=0;j<h;j++){
+   int d=max(0,r-min(j,h-1-j));
+   int inset=r-int(sqrtf(float(r*r-d*d))+.5f);
+   uint32_t c=0;
+   for(int shift=0;shift<=16;shift+=8){
+     int a=(top>>shift)&255,b=(bottom>>shift)&255;
+     c|=uint32_t(a+(b-a)*j/(h-1))<<shift;
+   }
+   // Diffuse RGB565 quantisation without a separate framebuffer.
+   for(int i=inset;i<w-inset;i++){
+     unsigned noise=((unsigned(i)*0x9e3779b9u^unsigned(j)*0x8da6b343u^unsigned(i*j)*0x3a81c6bbu)>>29);
+     int r=min(255,int(c>>16)+int(noise));
+     int g=min(255,int((c>>8)&255)+int(noise>>1));
+     int b=min(255,int(c&255)+int(noise));
+     dot(x+i,y+j,rgb((r<<16)|(g<<8)|b));
+   }
+ }
+}
+static void primary(int x,int y,int w,int h,bool pressed){
+ int p=pressed?2:0;
+ tintTile(x+p,y+p,w-2*p,h-2*p,15,pressed?0xe2a456:0xffda9e,pressed?0xfcc680:0xf6ba70);
+}
+static void beanMark(int x,int y){
+ for(int i=-11;i<=11;i++)for(int j=-11;j<=11;j++){
+   float a=(i*.819f+j*.574f)/6.6f,b=(j*.819f-i*.574f)/9.4f;
+   float v=sqrtf(a*a+b*b);
+   float border=fabsf(v-1.f)*7.6f,cut=v<1?fabsf(a+.47f*b*(1.f-b*b))*6.6f:10.f;
+   blend(x+i,y+j,rgb(gold),int((1.37f-min(border,cut))*255));
+ }
+}
+static void waterMark(int x,int y){
+ for(int i=-9;i<=9;i++)for(int j=-11;j<=10;j++){
+   float d=j>=-1?fabsf(sqrtf(float(i*i+(j-2)*(j-2)))-6.6f):fabsf(abs(i)-(j+10)*.66f)*.84f;
+   if(j>=-10)blend(x+i,y+j,rgb(0xb7cede),int((1.32f-d)*255));
+ }
+}
+static void cupMark(int x,int y){
+ uint32_t c=dim;
+ stroke(x-9,y-6,x+7,y-6,c);stroke(x-9,y-6,x-7,y+4,c);stroke(x-7,y+4,x-4,y+7,c);
+ stroke(x-4,y+7,x+2,y+7,c);stroke(x+2,y+7,x+5,y+4,c);stroke(x+5,y+4,x+7,y-6,c);
+ stroke(x+7,y-4,x+11,y-4,c);stroke(x+11,y-4,x+11,y+1,c);stroke(x+11,y+1,x+6,y+3,c);
+ stroke(x-10,y+10,x+9,y+10,c,.7f);
+}
+static void badge(int x,int y,bool cold){
+ box(x,y-13,52,26,cold?0x182d3c:0x362619,8);label(x+26,y,cold?"ICE":"HOT",16,cold?blue:gold,48,BoldFace);
 }
 static void tile(int x,int y,int w,int h,uint32_t fill=card,uint32_t edge=lineColor,int r=15){
  box(x,y,w,h,edge,r);box(x+1,y+1,w-2,h-2,fill,r-1);
@@ -75,9 +157,6 @@ static void side(int x,int w,const String &s,uint32_t fill=card){
  label(x+w/2,90,s,23,fill==gold?0x241a11:cream,w-14);
 }
 static void rule(int x,int y,int w,uint32_t col=lineColor){box(x,y,w,1,col);}
-static void arrow(int x,int y,int dir,uint32_t color){
- for(int j=-7;j<=7;j++)box(x+dir*(3-abs(j)),y+j,3,2,color,1);
-}
 static void progress(int x,int y,int width,int elapsed,int duration,uint32_t track,uint32_t col){
  box(x,y,width,5,track,2);int n=width*min(elapsed,duration)/duration;
  if(n>0)box(x,y,n,5,col,2);
@@ -109,7 +188,7 @@ struct RecipeTitle {
    const int units=32*w;
    int one=units/max(1,advance[n]);
    if(one>=min(22,maxSize)||(!two&&one>=18)){
-     leftText(x,cy,text,maxSize,cream,w);return;
+     leftText(x,cy,text,maxSize,cream,w,BoldFace);return;
    }
    char first[128]={},second[128]={};
    if(two){
@@ -133,13 +212,13 @@ struct RecipeTitle {
        snprintf(second,sizeof second,"...%s",text+offset[j]);
      }
      int size=min(20,units/max(1,max(widthText(first),widthText(second))));
-     leftText(x,cy-11,first,size,cream,w);leftText(x,cy+10,second,size,cream,w);
+     leftText(x,cy-11,first,size,cream,w,BoldFace);leftText(x,cy+10,second,size,cream,w,BoldFace);
    }else{
      int a=0,b=n,room=units/18-widthText("...");
      while(a<b&&span(b-1,n)<room*2/5)b--;
      while(a<b&&advance[a+1]+span(b,n)<=room)a++;
      snprintf(first,sizeof first,"%.*s...%s",offset[a],text,text+offset[b]);
-     leftText(x,cy,first,18,cream,w);
+     leftText(x,cy,first,18,cream,w,BoldFace);
    }
  }
 };
@@ -162,108 +241,135 @@ static void headerHome(){
    RecipeTitle(a).draw(x+101,22,499-x,19,false);arrow(614,22,1,mint);
  }else statusBadge();
 }
+static void amounts(const Recipe &a,int x,int y){
+ beanMark(x+8,y);leftText(x+24,y,String(a.dose)+" g",21,cream,66,SemiFace);
+ waterMark(x+103,y);leftText(x+119,y,String(a.total())+" ml",21,cream,88,SemiFace);
+}
 static void menuContent(){
  int n=min(2,itemN-offsetItem);bool paged=itemN>2;
  box(0,0,640,180,bg);
- box(0,0,640,45,bg);nav("뒤로");leftText(118,22,groups[group],20,cream);
- if(n)leftText(193,22,iced?"ICE":"HOT",19,iced?blue:gold);
- if(n)leftText(258,22,itemN==1?"레시피 선택":"레시피를 고르세요",20,cream,173);
+ nav("뒤로");leftText(110,23,"레시피 선택",22,cream,120,BoldFace);
+ leftText(246,23,groups[group],18,dim,60);
+ if(n)badge(311,23,iced);
  if(!paged)statusBadge();
  if(!itemN){
    label(320,85,"아직 등록된 레시피가 없어요",24,cream);
-   tile(172,115,296,55,0x27231d,0x5b4932);
-   label(320,142,"모든 배전에서 찾기",21,gold);return;
+   primary(172,115,296,55,firstX>=158&&firstX<482&&firstY>=110&&!invalidTap);
+   label(320,142,"모든 배전에서 찾기",21,ink,270,SemiFace);return;
  }
  if(paged){
-   int pages=(itemN+1)/2;
-   label(531,22,String("좌우로 밀기   ")+(offsetItem/2+1)+" / "+pages,18,gold,181);
-   crop(3,365,0,54,106,7,56);crop(3,421,0,54,106,579,56);
+   label(467,23,"좌우로 밀기",16,dim);
+   label(582,23,String(offsetItem/2+1)+" / "+((itemN+1)/2),19,cream,93,SemiFace);
+   for(int side=0;side<2;side++){
+     int x=side?608:32;
+     bool down=firstY>=46&&firstX>=0&&!invalidTap&&!swiping&&(side?firstX>=572:firstX<68);
+     tile(x-24,62,48,96,down?0x393b3f:0x1c1f23,lineColor,16);
+     arrow(x,110,side?1:-1,cream);
+   }
  }
  for(int i=0;i<n;i++){
    Recipe& a=menu[items[offsetItem+i]];
    bool last=recent&&a.key()==recent;
-   int x=paged?70+254*i:10+314*i;
-   int w=(paged?246:306);if(n==1)w=2*w+8;
-   const bool flagged=a.featured||last;
-   const uint32_t edge=flagged?0x88623d:0x3a4146;
-   tile(x,48,w,126,card,edge,16);
+   int x=paged?70+254*i:10+314*i,w=paged?246:306;
+   if(n==1)w=2*w+8;
+   bool down=firstX>=x&&firstX<x+w&&firstY>=46&&!swiping&&!invalidTap;
+   bool flagged=a.featured||last;
+   // A solid RGB565 surface keeps small type and transparent icon edges clean.
+   tile(x,48,w,126,down?0x383430:0x202428,down?gold:flagged?0x88623d:0x404448,16);
+   String extra=a.ice?String("얼음 ")+int(a.ice)+" g":String("");
+   if(a.bypass)extra=extra+(a.ice?"  ":"")+"가수 "+a.bypass+" ml";
    if(n==1){
-     // This is a selection, never an implicit upload. The entire card can be tapped.
-     int bx=x+w-124;
-     RecipeTitle(a).draw(x+20,79,w-165,26);
-     leftText(x+20,117,String("원두 ")+a.dose+" g    물 "+a.total()+" ml"+
-       (a.ice?String("    얼음 ")+int(a.ice)+" g":String("")),20,cream,w-162);
-     String notes=*a.taste?String(a.taste):grinding(a)+"    "+temps(a)+"    "+a.count+"회 주입";
-     leftText(x+20,149,String(a.featured?"추천   ":last?"최근   ":"")+notes,19,*a.taste?mint:dim,w-165);
-     tile(bx,61,110,100,0x392d20,0x916b45,13);
-     label(bx+43,111,"선택",24,gold);arrow(bx+86,111,1,gold);
+     int bx=x+w-162;
+     RecipeTitle(a).draw(x+20,76,w-198,26);
+     amounts(a,x+20,112);
+     bool stacked=paged&&a.ice&&a.bypass;
+     if(stacked){
+       leftText(x+226,112,String("얼음 ")+int(a.ice)+" g",18,blue,102);
+       leftText(x+226,148,String("가수 ")+int(a.bypass)+" ml",18,gold,102);
+     }else leftText(x+226,112,extra,18,a.ice?blue:gold,w-398);
+     String note=*a.taste?String(a.taste):grinding(a)+"    "+temps(a)+"    "+a.count+"회 주입";
+     leftText(x+20,148,String(a.featured?"추천    ":last?"최근    ":"")+note,18,*a.taste?mint:dim,stacked?200:w-199);
+     primary(bx,61,148,98,down);
+     label(bx+60,110,"선택",25,ink);arrow(bx+116,110,1,ink);
      continue;
    }
-   const int pad=paged?15:18;
-   const int available=w-2*pad;
-   RecipeTitle(a).draw(x+pad,77,available,24);
-   rule(x+pad,103,available);
-   leftText(x+pad,123,String("원두 ")+a.dose+" g   물 "+a.total()+" ml",19,cream,available-19);
-   arrow(x+w-pad-4,123,1,gold);
-   String note=*a.taste?String(a.taste):a.ice?String("얼음 ")+int(a.ice)+" g":grinding(a)+"   "+temps(a);
-   leftText(x+pad,151,note,18,*a.taste?mint:a.ice?blue:dim,available-(flagged?47:0));
-   if(flagged)label(x+w-pad-17,151,a.featured?"추천":"최근",16,gold,36);
+   int pad=paged?15:18,available=w-pad*2;
+   RecipeTitle(a).draw(x+pad,75,available-20,23);
+   arrow(x+w-pad-6,75,1,gold);
+   amounts(a,x+pad,111);rule(x+pad,132,available);
+   String note=extra.length()?extra:*a.taste?String(a.taste):grinding(a)+"   "+temps(a);
+   leftText(x+pad,152,note,18,a.ice?blue:a.bypass?dim:*a.taste?mint:dim,available-(flagged?44:0));
+   if(flagged)label(x+w-pad-17,152,a.featured?"추천":"최근",17,gold,36,SemiFace);
  }
 }
-static void prepRow(int cy,int step,const String& action,uint32_t accent){
- box(99,cy-13,26,26,step==1?0x392c20:0x202b2b,13);
- label(112,cy,String(step),18,accent);
- leftText(137,cy,action,23,cream,302);
+static void holdButton(){
+ int t=firstX>=453&&!invalidTap?int(painted-downAt):0;
+ bool expired=t>5500,release=t>=1500&&!expired;
+ uint32_t accent=release?mint:gold;
+ tile(454,8,177,164,release?0x18392f:0x302419,release?0x5eaf94:0xbc874b,18);
+ int pct=expired?0:min(100,t*100/1500);
+ if(!secondsLeft){
+   arcIcon(542,51,25,5,release?0x3e7b68:0x665039);
+   if(pct)arcIcon(542,51,25,5,accent,pct);
+   if(release){
+     stroke(531,51,540,59,mint,1.65f);stroke(540,59,553,43,mint,1.65f);
+   }else for(int i=-10;i<=10;i++)box(537,51+i,15-abs(i)*14/10,1,accent);
+ }
+ label(542,secondsLeft?88:105,release?"누르기 완료":"추출 시작",26,cream,161);
+ label(542,secondsLeft?130:142,expired?"다시 눌러 주세요":release?"떼면 추출 시작":shortHold?"더 길게 1.5초":"1.5초 꾹 누르기",19,accent,158,SemiFace);
+ if(t){
+   progress(98,154,210,pct,100,0x3b3c3c,accent);
+   label(377,156,expired?"다시 시도":release?"손을 떼세요":"계속 누르세요",19,accent,125,SemiFace);
+ }
 }
 static void preparation(const Recipe& r){
  box(0,0,640,180,bg);
  const bool checking=page==REVIEW;
- const uint32_t tone=r.ice?blue:gold;
- tile(8,8,73,164,0x121619,0x303338,15);
- if(checking)arrow(41,69,-1,gold);
- else for(int i=-9;i<=9;i++){box(43+i,68+i,3,3,cream);box(43-i,68+i,3,3,cream);}
- label(44,110,checking?"뒤로":"취소",20,cream);
- leftText(99,26,r.ice?"ICE":"HOT",19,tone);
- RecipeTitle(r).draw(152,26,288,24);
- rule(99,51,341);
- prepRow(73,1,r.grind?String("원두 ")+r.dose+" g 넣기":String("필터에 분쇄 원두 ")+r.dose+" g 넣기",gold);
- prepRow(110,2,String(r.grind?"필터 끼우고 ":"")+(r.ice?String("컵에 얼음 ")+int(r.ice)+" g 넣기":String("컵 놓기")),mint);
- if(checking){
-   tile(97,134,345,40,0x171d20,0x353b3e,11);
-   leftText(111,154,String("물 ")+r.total()+" ml"+(r.bypass?String(" + 자동 가수 ")+r.bypass+" ml":*r.taste?String("   ")+r.taste:String("")),18,dim,197);
-   label(366,154,"상세 보기",18,gold);arrow(424,154,1,gold);
-   const bool ready=session;
-   char remaining[12];snprintf(remaining,sizeof remaining,"%d:%02d",prepSeconds/60,prepSeconds%60);
-   tile(456,6,176,48,firstX>=453&&firstY<prepButtonY&&!invalidTap?0x264137:0x15211f,0x325248,13);
-   leftText(469,30,remaining,21,mint,61);
-   leftText(534,30,"시간 연장",18,mint,90);
-   tile(456,prepButtonY,176,114,ready?0x36291c:card,ready?0x9d744a:lineColor,17);
-   if(ready){
-     label(535,101,"준비 완료",26,cream);arrow(606,101,1,gold);
-     label(544,140,"다음은 추출 시작",17,gold);
-   }else{
-     label(544,99,connected?"머신 등록":"자동 연결 중",23,connected?gold:dim);
-     label(544,138,connected?"주소 확인":"전원과 앱 연결 확인",17,cream,157);
-   }
- }else{
-   rule(99,133,341);
-   leftText(99,154,String("물 ")+r.total()+" ml"+(r.bypass?String(" + 자동 가수 ")+r.bypass+" ml":String("")),19,dim,337);
-   if(page==LOADING){
-     tile(456,8,176,164);
-     label(544,68,"머신 준비 중",24,cream);
-     label(544,108,"잠시만 기다리세요",18,dim,154);
-     for(int j=0;j<4;j++)box(480+j*34,142,27,4,j<phase-1?gold:0x424549,2);
-   }else{
-     int t=firstX>=453&&!invalidTap?int(millis()-downAt):0;
-     bool release=t>=1500&&t<=5500;
-     uint32_t ink=0x2b2117;
-     tile(456,8,176,164,release?mint:gold,release?mint:gold,18);
-     if(!secondsLeft)for(int i=-11;i<=11;i++)box(536,46+i,22-abs(i)*2+1,1,ink);
-     label(544,88,release?"손을 떼세요":"추출 시작",27,ink,160);
-     label(544,124,t>5500?"다시 눌러 주세요":release?"떼면 추출 시작":t?"계속 누르세요":shortHold?"더 길게 1.5초":"1.5초 꾹 누르기",19,ink,153);
-     progress(478,146,132,t,1500,0xd29f67,ink);
-   }
+ bool pressed=firstX>=0&&!invalidTap;
+ tile(9,9,68,162,pressed&&firstX<83?0x303338:0x171a1e,0x34373a,16);
+ if(checking)arrow(43,73,-1,cream);
+ else{stroke(35,65,51,81,dim,1.15f);stroke(35,81,51,65,dim,1.15f);}
+ label(43,108,checking?"뒤로":"취소",18,dim);
+ badge(96,26,r.ice>0);
+ RecipeTitle(r).draw(157,26,281,23);
+ rule(96,51,340);
+ beanMark(108,77);
+ const String before=r.grind?"원두":"필터에 분쇄 원두";
+ leftText(131,77,before,22,cream,157,MediumFace);
+ int valueX=131+textWidth(before,22)+12;
+ const String dose=String(r.dose)+" g";
+ leftText(valueX,76,dose,26,gold,78,BoldFace);
+ leftText(valueX+textWidth(dose,26)+11,77,"넣기",22,cream,52,MediumFace);
+ cupMark(108,111);
+ leftText(131,111,String(r.grind?"필터 끼우고 ":"")+(r.ice?String("컵에 얼음 ")+int(r.ice)+" g 넣기":String("컵 놓기")),22,cream,305,MediumFace);
+ rule(96,136,340);
+ if(page!=ARMED||!pressed||firstX<453||painted==downAt){
+   waterMark(108,156);
+   leftText(131,156,String("물 ")+r.total()+" ml"+(r.bypass?String(" + 자동 가수 ")+r.bypass+" ml":String("")),18,dim,checking?191:303);
  }
+ if(checking){
+   leftText(333,156,"상세 보기",18,dim,81);arrow(423,156,1,dim);
+   char remaining[12];snprintf(remaining,sizeof remaining,"%d:%02d",prepSeconds/60,prepSeconds%60);
+   bool right=pressed&&firstX>=453;
+   tile(454,8,177,44,right&&firstY<prepButtonY?0x294038:0x171b1e,0x393d40,13);
+   arcIcon(475,30,8,2,dim);stroke(475,25,475,30,dim,.8f);stroke(475,30,479,32,dim,.8f);
+   leftText(491,30,remaining,20,cream,60,SemiFace);box(558,20,1,20,lineColor);
+   leftText(568,30,"연장",18,dim);stroke(607,30,617,30,dim);stroke(612,25,612,35,dim);
+   if(session){
+     primary(454,prepButtonY,177,112,right&&firstY>=prepButtonY);
+     label(542,104,"준비 완료",27,ink);
+     label(542,141,"다음은 추출 시작",18,0x593814,158,MediumFace);
+   }else{
+     tile(454,prepButtonY,177,112,card,lineColor,16);
+     label(542,99,connected?"머신 등록":"자동 연결 중",23,connected?gold:dim);
+     label(542,138,connected?"주소 확인":"전원과 앱 연결 확인",17,cream,157);
+   }
+ }else if(page==LOADING){
+   tile(454,8,177,164);
+   label(542,68,"머신 준비 중",24,cream);
+   label(542,108,"잠시만 기다리세요",18,dim,154);
+   for(int j=0;j<4;j++)box(478+j*34,142,27,4,j<phase-1?gold:0x424549,2);
+ }else holdButton();
 }
 static void pourDetails(const Recipe& r){
  nav("뒤로");RecipeTitle(r).draw(116,23,406,21,true,true);
@@ -289,7 +395,8 @@ static void pourDetails(const Recipe& r){
 static void dial(int percent){
  int cx=92,cy=90;
  const float tau=6.283185307f;
- float fraction=percent<0?0.f:percent*.01f;
+ int arc=arcPercent(percent,painted);
+ float fraction=arc<0?0.f:arc*.01f;
  uint16_t ring=rgb(0x313539),hot=rgb(menu[selected].ice?blue:gold);
  for(int i=-73;i<=73;i++)for(int j=-73;j<=73;j++){
    int d=i*i+j*j;if(d>73*73||d<64*64)continue;
@@ -315,52 +422,56 @@ static void highlightPress(){
  if(page==HOME&&y>=46){left=x/160*160;right=left+160;}
  if(page==DRINK&&y>=46){left=x<320?8:325;right=left+306;}
  if(page==SETTINGS&&y>=47){left=x<215?10:x<425?220:430;right=left+200;}
- if(page==MENUS&&y>=46&&itemN){
-   int l=itemN>2?70:10;
-   if(x>=l&&x<640-l){
-     bool two=itemN-offsetItem>=2;
-     left=two&&x>=324?324:l;right=two&&x<324?316:640-l;
-   }
- }
  if(page==REVIEW&&x>=83&&x<453&&y>=128)box(118,171,299,2,gold);
- if(page==REVIEW&&x>=453&&y>=prepButtonY&&(session||connected)){
-   for(int u=467;u<624;u++)for(int v=70;v<163;v++)blend(u,v,rgb(0xffebca),18);
- }
  if(left>=0){
    for(int u=left+5;u<right-5;u++)for(int v=51;v<=170;v++)blend(u,v,rgb(0xffecd0),19);
    box(left+22,171,right-left-44,3,gold,1);
  }
 }
 
-static void slideCards(int dir){
-#ifdef ARDUINO
- // Only the central band moves. The page title and navigation stay fixed.
- static uint16_t* next=nullptr;
- if(!priorFrame)return;
- if(!next)next=(uint16_t*)ps_malloc(230400);
- if(!next)return;
- memcpy(next,pixels,230400);
- const int steps[]={122,333,471};
- for(int d:steps){
-    for(int x=68;x<572;x++){
-      int u=x+dir*d;
-      bool old=u>=68&&u<572;
-      if(!old)u-=dir*504;
-      memcpy(pixels+(639-x)*180+45,(old?priorFrame:next)+(639-u)*180+45,134*2);
-    }
-    flushLCD();
+// Navigation takes at most 140 ms. Each frame returns to touch and BLE processing.
+static int navLevel(Page p){
+ switch(p){
+  case HOME:return 1;case DRINK:return 2;case MENUS:return 3;
+  case REVIEW:return 4;case POURS:return 5;default:return 0;
  }
- memcpy(pixels,next,230400);
-#endif
+}
+static int motionDir=0;
+static bool cardsOnly=false;
+static Page previousPage=WELCOME;
+static void startMotion(){
+ if(previousPage!=page||pageMotion){
+   int from=navLevel(previousPage),to=navLevel(page);
+   cardsOnly=page==MENUS&&pageMotion;
+   motionDir=cardsOnly?pageMotion:from&&to?(from<to?1:-1):0;
+   if(motionDir&&priorFrame)memcpy(priorFrame,pixels,230400);
+   previousPage=page;pageMotion=0;
+ }
+}
+static void slideFrame(){
+ if(!motionDir||!priorFrame)return;
+ uint32_t elapsed=painted-changed;
+ if(elapsed>=140||firstX>=0){motionDir=0;return;}
+ int span=cardsOnly?504:640,lo=cardsOnly?68:0;
+ int y=cardsOnly?45:0,h=cardsOnly?134:180;
+ int rest=140-int(elapsed);
+ int shift=span*rest*rest/19600;
+ if(!shift){motionDir=0;return;}
+ // Visit in source-preserving order so the destination needs no third buffer.
+ for(int k=0;k<span;k++){
+   int x=motionDir>0?span-1-k:k;
+   int src=x-motionDir*shift;
+   bool prev=src<0||src>=span;
+   if(prev)src+=motionDir*span;
+   if(src!=x||prev)memcpy(pixels+(639-lo-x)*180+y,(prev?priorFrame:pixels)+(639-lo-src)*180+y,2*h);
+ }
+ redraw=true;
 }
 #include "idle.h"
 static uint32_t lastFrameMs=0;
 static void showScreen(){
  Recipe& r=menu[selected];redraw=false;painted=millis();
- int slide=page==MENUS?pageMotion:0;pageMotion=0;
-#ifdef ARDUINO
- if(slide&&priorFrame)memcpy(priorFrame,pixels,230400);
-#endif
+ startMotion();
  if(page!=WELCOME&&page!=HOME&&page!=MENUS&&page!=ARMED&&page!=LOADING)box(0,0,640,180,bg);
  switch(page){
  case WELCOME:baseArt(0);idleMotion(painted-changed);
@@ -375,14 +486,14 @@ static void showScreen(){
    break;
  case HOME:headerHome();break;
  case DRINK:
-   baseArt(8);box(0,0,640,45,bg);nav("뒤로");label(320,22,String(groups[group])+"   /   음료를 고르세요",21,cream);statusBadge();
+   baseArt(6);box(0,0,640,45,bg);nav("뒤로");label(320,22,String(groups[group])+"   /   음료를 고르세요",21,cream);statusBadge();
    for(int i=0;i<2;i++)leftText(169+i*316,132,i?"아이스 커피":"따뜻한 커피",20,cream,118);
    break;
- case MENUS:menuContent();if(slide)slideCards(slide);break;
+ case MENUS:menuContent();break;
  case POURS:pourDetails(r);break;
  case REVIEW:case LOADING:case ARMED:preparation(r);break;
  case STARTING:case BREWING:case STOPPING:{
-   baseArt(6);
+   baseArt(4);
    const char* s=page==STOPPING?"중지 확인 중":page==STARTING?"시작 확인 중":"추출 중";
    if(page==STOPPING){box(507,0,133,180,bg);label(571,90,"확인 중",20,dim);}
    else if(stateCode==0x1e)s="본체 확인 필요";
@@ -404,14 +515,14 @@ static void showScreen(){
    side(488,144,session?"다시 확인":"재연결 중");break;
  case NOTICE:
    if(!strcmp(notice.c_str(),"추출 완료")){
-     baseArt(7);
-     if(r.ice)crop(3,188,0,168,180,7,0);
+     baseArt(5);
+     if(r.ice)crop(2,188,0,168,180,7,0);
    }else{
      leftText(28,78,notice,28,cream,442);leftText(28,128,noticeLine,21,dim,445);side(498,133,"처음으로");
    }
    break;
  case SETTINGS:
-   baseArt(5);
+   baseArt(3);
    box(22,100,176,61,0x17242e,8);label(110,116,"레시피 관리",23,cream);label(110,146,"휴대폰 블루투스",18,blue);
    box(232,100,176,61,0x2a231e,8);label(320,116,"직접 편집",23,cream);label(320,146,"패널 Wi-Fi",18,gold);
    label(530,149,neverPaired?"등록 안내":"변경 / 해제",18,mint);statusBadge();break;
@@ -452,5 +563,6 @@ static void showScreen(){
  }
  highlightPress();
  if(secondsLeft)countdown();
+ slideFrame();
  flushLCD();lastFrameMs=millis()-painted;
 }

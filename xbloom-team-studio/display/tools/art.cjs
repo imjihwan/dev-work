@@ -129,7 +129,7 @@ async function art(n){
    for(let [k,v] of Object.entries({beans,cups})){const im=new Image();im.src='data:image/png;base64,'+v;await im.decode();window[k]=im}
   },[fs.readFileSync(process.env.KR_FONT||'C:/Windows/Fonts/NotoSansKR-VF.ttf').toString('base64'),png('roasts'),png('drinks')]);
   const chunks=['extern const unsigned char artwork[]='];
-  for(let n=0;n<=8;n++){
+  for(const n of [0,1,3,5,6,7,8]){
    const data=Buffer.alloc(230400);
    if(n){
     const im=PNG.sync.read(Buffer.from(await page.evaluate(art,n),'base64'));

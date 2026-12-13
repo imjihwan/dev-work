@@ -6,11 +6,13 @@ const display=read('BloomPanel/display.h'),ui=read('BloomPanel/screens.h').repla
 const menu=JSON.parse(read('demo.json'))
 const src=`
 #include <math.h>
+#include <assert.h>
 #include <stdlib.h>
 #include <stdio.h>
 #include <stdint.h>
 #include <string.h>
 #include "../../BloomPanel/recipe.h"
+#include "../../BloomPanel/typefaces.cpp"
 #define min(a,b) ((a)<(b)?(a):(b))
 #define max(a,b) ((a)>(b)?(a):(b))
 struct String{
@@ -18,11 +20,13 @@ struct String{
  String(const char *p=""){snprintf(data,256,"%s",p);}
  String(int i){snprintf(data,256,"%d",i);}
  String operator+(const String &b)const{String s(data);strncat(s.data,b.data,255-strlen(s.data));return s;}
+ unsigned length()const{return strlen(data);}
  const char* c_str()const{return data;}
  String substring(int i,int j){String s(data+i);s.data[j-i]=0;return s;}
 };
 extern const unsigned char glyph[];
-static uint16_t pixels[115200];
+static uint16_t pixels[115200],beforeFrame[115200];
+static uint16_t *priorFrame=beforeFrame;
 static const char* frame;
 void flushLCD(){
  static bool first=true;bool film=!strcmp(frame,"idle.raw");
@@ -44,7 +48,20 @@ ${read("BloomPanel/paint.h")}
 ${ui}
 void snap(Page pg,const char *file){page=pg;frame=file;showScreen();}
 int main(){
+ // The icon perimeter and transparent interior must match the exact card colour.
+ const uint32_t surface=0x202428;
+ box(0,0,640,180,surface);
+ blend(4,4,rgb(0xffdd00),-512);assert(pixels[(639-4)*180+4]==rgb(surface));
+ beanMark(30,30);waterMark(100,30);
+ for(int dx=-11;dx<=11;dx++)for(int dy=-11;dy<=11;dy++){
+   if(abs(dx)==11||abs(dy)==11)assert(pixels[(639-30-dx)*180+30+dy]==rgb(surface));
+   if(abs(dx)>=9||dy>=10||dy< -10)assert(pixels[(639-100-dx)*180+30+dy]==rgb(surface));
+ }
+ assert(pixels[(639-100)*180+30]==rgb(surface));
+ assert(pixels[(639-30)*180+30]==rgb(gold));
+ puts("PASS: negative alpha, bean and water transparency");
  session=true;neverPaired=false;changed=clockMs-1200;
+ snap(HOME,"nav-start.rgb");itemN=1;items[0]=0;changed=clockMs-60;snap(MENUS,"slide.rgb");changed=clockMs-1200;
  snap(SETTINGS,"settings.rgb");phoneMode=true;phoneReady=true;ssid="NCAX-A123";pass="0427";snap(ADMIN,"phone.rgb");
  for(int i=0;i<250;i++){changed=clockMs-40*i;snap(WELCOME,"idle.raw");}
  changed=clockMs-1200; snap(WELCOME,"welcome.rgb"); snap(HOME,"home.rgb");recent=menu[1].key();snap(HOME,"again.rgb");recent=0;
@@ -60,13 +77,16 @@ int main(){
  strcpy(menu[0].taste,"화사한 산미 / 단맛");menu[0].featured=true;
  strcpy(menu[1].name,"가나다라마바사아자차카타파하가나다라마바사아자차카타파하가나다라마바사아자차카타");menu[1].ice=300;
  items[1]=1;itemN=24;iced=true;recent=menu[1].key();snap(MENUS,"many.rgb");
+ menu[1].bypass=100;snap(MENUS,"both.rgb");items[2]=1;itemN=3;offsetItem=2;snap(MENUS,"odd.rgb");offsetItem=0;
+ strcpy(menu[1].name,"모모스 네오");menu[1].dose=16;menu[0].ice=menu[1].ice=0;menu[0].taste[0]=0;
+ menu[0].p[0].ml=48;menu[0].p[3].ml=48;menu[0].bypass=70;menu[1].bypass=48;recent=0;iced=false;itemN=3;snap(MENUS,"two-hot.rgb");
  menu[0]=orig0;menu[1]=orig1;iced=false;
  menu[0].featured=true;strcpy(menu[0].taste,"화사한 산미 / 단맛");recent=menu[1].key();
  snap(HOME,"featured.rgb");items[0]=0;items[1]=1;itemN=2;snap(MENUS,"taste.rgb");
  Recipe saved=menu[0];menu[0].ice=100;menu[0].grind=0;menu[0].bypass=60;menu[0].bypassTemp=90;snap(ARMED,"prep.rgb");snap(REVIEW,"iced-review.rgb");snap(POURS,"iced-pours.rgb");
  menu[0]=saved;menu[0].featured=false;menu[0].taste[0]=0;recent=0;
  shortHold=true;snap(ARMED,"short.rgb");shortHold=false;
- firstX=540;downAt=clockMs-1600;snap(ARMED,"release.rgb");firstX=-1;
+ firstX=540;downAt=clockMs-960;snap(ARMED,"holding.rgb");downAt=clockMs-1600;snap(ARMED,"release.rgb");firstX=-1;
  secondsLeft=4;snap(ARMED,"cancel-timer.rgb");secondsLeft=0;
  menu[1].ice=100;snap(DRINK,"drink.rgb");menu[1].ice=0;
  notice="중지 확인 불가";noticeLine="즉시 본체에서 정지하세요";snap(VERIFY,"verify.rgb");
@@ -86,7 +106,8 @@ int main(){
      }
    }
  }
- ${menu.map((r,i)=>`selected=${i};snap(REVIEW,"r${i}.rgb");snap(POURS,"p${i}.rgb");phase=3;snap(LOADING,"c${i}.rgb");snap(ARMED,"a${i}.rgb");snap(BREWING,"b${i}.rgb");`).join('\n')}
+ ${menu.map((r,i)=>`selected=${i};snap(REVIEW,"r${i}.rgb");snap(POURS,"p${i}.rgb");phase=3;snap(LOADING,"c${i}.rgb");snap(ARMED,"a${i}.rgb");firstX=541;for(int step=1;step<=10;step++){char name[24];snprintf(name,sizeof name,"press${i}-%d.rgb",step);downAt=clockMs-step*150;snap(ARMED,name);}firstX=-1;recent=menu[${i}].key();snap(HOME,"recent${i}.rgb");recent=0;snap(BREWING,"b${i}.rgb");`).join('\n')}
+ selected=0;water=24;snap(BREWING,"low.rgb");water=144;snap(BREWING,"next.rgb");clockMs+=120;snap(BREWING,"gauge.rgb");clockMs+=120;snap(BREWING,"gauge-end.rgb");
  notice="추출 완료";noticeLine="필터와 커피 찌꺼기를 버리고 드리퍼를 씻어 주세요";activity=millis();selected=0;snap(NOTICE,"end.rgb");
  selected=0;
  machine=known="A1:B2:C3:D4:E5:F6";snap(IDENTIFY,"machine.rgb");snap(UNPAIR,"unpair.rgb");

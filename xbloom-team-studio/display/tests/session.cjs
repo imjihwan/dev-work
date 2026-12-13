@@ -65,6 +65,14 @@ void arm(){
  rx(0x1f);assert(page==ARMED);
 }
 int main(){
+ assert(arcPercent(-1,0)==-1);
+ assert(arcPercent(10,10)==10);
+ assert(arcPercent(60,20)==10);
+ assert(arcPercent(60,140)==47);
+ assert(arcPercent(60,260)==60);
+ assert(arcPercent(1,300)==1);
+ assert(arcPercent(-1,350)==-1);
+ puts("PASS: progress interpolation, downward corrections and unknown water");
  const char* mac="12:34:56:78:90:ab";
  tickLink();foundPeer(mac);assert(connected&&!session&&nw==0);
  tapPanel(300,80);assert(page==IDENTIFY);tapPanel(520,80);
