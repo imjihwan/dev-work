@@ -1,11 +1,8 @@
 #pragma once
-// December • 640 x 180 RGB565, 10 s. Shared photograph with dynamic, live BLE state.
+// December • 640 x 180 RGB565, 10 s. Standby is independent of machine connection state.
 extern const unsigned char december[];
-static void winterStatus(){
- const int state=session?0:connected?1:(neverPaired||firstSearch)?2:3;
- const uint8_t* src=december+state*120*24*2;
- for(int x=0;x<120;x++)memcpy(pixels+(260+x)*180+6,src+x*48,48);
-}
+// The packed asset retains four legacy badge tiles before the steam masks.
+static constexpr int mistOffset=4*120*24*2;
 static void halo(int cx,int cy,int radius,uint16_t color,int opacity){
  if(opacity<=0)return;
  int r2=radius*radius;
@@ -19,7 +16,7 @@ static int steamSample(const uint8_t* f,int i){
 }
 static void coffeeMist(uint32_t ms){
  // 125 half-resolution 4-bit density fields. Linear interpolation in space and time.
- const uint8_t* start=december+23040;
+ const uint8_t* start=december+mistOffset;
  const uint8_t* a=start+1008*(ms/80);
  const uint8_t* b=(ms>=9920)?start:a+1008;
  const int t=ms%80;
@@ -118,7 +115,7 @@ static void brandMotion(uint32_t ms,const uint8_t* mask){
    halo(394,40,16,rgb(0xffb856),int(101*z));
    glint(394,40,z);
  }
- if((connected&&!session)||(onLogo(firstX,firstY)&&!invalidTap&&painted-downAt>=logoHintMs))return;
+ if(onLogo(firstX,firstY)&&!invalidTap&&painted-downAt>=logoHintMs)return;
  // A restrained amber pulse. The caption stays readable even at the trough.
  mask+=160*42/2;
  float pulse=.5f-.5f*cosf(6.283185307f*(ms%2500)/2500.f);
@@ -140,7 +137,7 @@ static void idleMotion(uint32_t ms){
  ms%=10000;
  const float p=ms*.00062831853f;
  coffeeMist(ms);
- const uint8_t* lights=december+23040+126000;
+ const uint8_t* lights=december+mistOffset+126000;
  const int count=*lights++;
  for(int i=0;i<count;i++,lights+=5){
    int x=500+lights[0],y=lights[1];
@@ -162,6 +159,5 @@ static void idleMotion(uint32_t ms){
  float w=.51f+.2f*sinf(p*4)+.13f*sinf(p*7+.32f)+.12f*sinf(p*11+.1f);
  halo(479,93,21,rgb(0xffb551),int(83*w));halo(507,93,20,rgb(0xff992d),int(76*w));
  snow(ms);
- winterStatus();
  brandMotion(ms,lights);
 }

@@ -480,8 +480,6 @@ static void showScreen(){
      uint32_t t=painted-downAt;
      label(320,134,t>=logoHoldMs?"손을 떼면 관리 열기":"관리 설정  3초 누르기",19,gold,216);
      progress(225,154,190,t>=logoHoldMs?logoHoldMs:t,logoHoldMs,card,gold);
-   }else if(!session&&connected){
-     box(223,114,194,38,0x17191b,12);label(320,132,"터치해서 머신 등록",19,gold,184);
    }
    break;
  case HOME:headerHome();break;
