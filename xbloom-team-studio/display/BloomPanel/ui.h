@@ -12,6 +12,7 @@ static bool syncClock(uint32_t epoch){
 static uint32_t retryDue=0,backoff=1000,opened=0;
 static bool flow(){return page>=LOADING&&page<=STOPPING;}
 static void go(Page p){
+ shortHold=false;
  if(p==WELCOME)pairFromReview=false;page=p;activity=changed=millis();redraw=true;firstX=-1;ignoreUntil=millis()+(p==ARMED||p==IDENTIFY||p==STARTING?230:130);
  swiping=invalidTap=false;pageMotion=0;
  secondsLeft=0;if(p!=STOPPING)returning=false;
@@ -94,7 +95,9 @@ static void turnPage(int dir){
 static void recipesFor(bool cold){
  iced=cold;itemN=offsetItem=0;
  for(int i=0;i<qty;i++)if((menu[i].mask&(group==3?7:1<<group))&&bool(menu[i].ice)==cold)items[itemN++]=i;
- go(MENUS);
+ // The preparation screen already names the recipe. Avoid a redundant one-item list.
+ if(itemN==1){selected=items[0];go(REVIEW);}
+ else go(MENUS);
 }
 static void enterDesk(bool bluetooth){
  if(!searching){dropPeer();session=connected=false;stateCode=0;}
@@ -111,7 +114,7 @@ static void tapPanel(int x,uint32_t held,int y=100){
  switch(page){
  case WELCOME:
    if(!storageOK)message("저장 공간 확인 필요");
-   else if(held>=3000)go(SETTINGS);
+   else if(held>=3000||(x>=534&&y<56))go(SETTINGS);
    else if(connected&&known.isEmpty())go(IDENTIFY);
    else if(!qty)message("첫 레시피를 등록하세요","로고를 3초간 눌러 관리");
    else go(HOME);
@@ -131,7 +134,7 @@ static void tapPanel(int x,uint32_t held,int y=100){
  case HOME:{
    if(y<46){
      if(x<97)go(WELCOME);
-     else if(x>=100&&held<900){int i=x<250?featuredIndex():recentIndex();if(i>=0){selected=i;quickPick=true;go(REVIEW);}}
+     else if(x>=244&&held<900){int i=featuredIndex()>=0?(x<388?featuredIndex():recentIndex()):(x>=263?recentIndex():-1);if(i>=0){selected=i;quickPick=true;go(REVIEW);}}
      break;
    }
    chooseRoast(x/160);break;}
@@ -154,11 +157,11 @@ static void tapPanel(int x,uint32_t held,int y=100){
    }break;
  case REVIEW:
    if(held>900)break;
-   if(x<83)go(quickPick?HOME:MENUS);
+   if(x<83)go(quickPick?HOME:itemN==1?(mixed?DRINK:HOME):MENUS);
    else if(x>=453){
      if(session&&linked())beginLoad();
      else if(connected&&known.isEmpty()){pairFromReview=true;go(IDENTIFY);}
-   }else go(POURS);
+   }else if(y>=128)go(POURS);
    break;
  case POURS:go(REVIEW);break;
  case IDENTIFY:
@@ -170,6 +173,7 @@ static void tapPanel(int x,uint32_t held,int y=100){
  case LOADING:if(x<83){if(phase==5)cancelBrew();else go(REVIEW);}break;
  case ARMED:
     if(x<83)cancelBrew();
+    else if(x>=453&&held<1500){shortHold=true;redraw=true;}
     else if(x>=453&&held>=1500&&held<=5500&&stateCode==0x1f&&session&&linked()&&!overrun&&!uxQueueMessagesWaiting(states)){
        brewAt=millis();water=-1;
        if(sendPacket(Packet::control(0x42)))go(STARTING);else verifyMachine("시작 확인 불가");
@@ -278,7 +282,9 @@ static void beginTouch(int x,int y,uint32_t now){
  bool dismiss=secondsLeft>0;
  if(dismiss){secondsLeft=0;redraw=true;}
  sendEnabledAtPress=session;firstX=x;firstY=y;swiping=false;downAt=now;
- invalidTap=(dismiss&&!(page==ARMED&&x>=453))||int32_t(now-ignoreUntil)<0;if(page==HOME||page==MENUS||page==DRINK||page==SETTINGS||page==REVIEW)redraw=true;
+ // Visible controls keep working. Never operate the header hidden under a countdown.
+ if(page==ARMED)shortHold=false;
+ invalidTap=(dismiss&&y<46)||int32_t(now-ignoreUntil)<0;if(page==HOME||page==MENUS||page==DRINK||page==SETTINGS||page==REVIEW)redraw=true;
 }
 static void panelSetup(){
  Serial.begin(115200);screenInit();touchWrite(0xd0000400);delay(2);touchWrite(0xd0000000);touchWrite(0xd0000c00);touchReady=touchWrite(0xd0000100);
@@ -356,7 +362,7 @@ static void panelLoop(){
  updateStandby();
  if(serialStatus()){
    auto stamp=time(nullptr);Serial.printf("kst_hour=%d clock_valid=%d backlight=%d\n",Night::hour(stamp),Night::valid(stamp),!asleep);
-   Serial.printf("CoffeeDesk v4.2 uptime=%lu psram=%lu touch=%d storage=%d recipes=%d page=%d ble=%d frame_ms=%lu\n",
+   Serial.printf("CoffeeDesk v4.3 uptime=%lu psram=%lu touch=%d storage=%d recipes=%d page=%d ble=%d frame_ms=%lu\n",
      (unsigned long)millis(),(unsigned long)ESP.getPsramSize(),touchReady,storageOK,qty,int(page),session,(unsigned long)lastFrameMs);
    if(qty==3)Serial.printf("menu Default=%d 15g check: %u/%u/%u %u/%u/%u %u/%u/%u\n",
      (!strcmp(menu[0].name,"Default Light Roast")&&!strcmp(menu[1].name,"Default Medium Roast")&&!strcmp(menu[2].name,"Default Dark Roast")),menu[0].dose,menu[0].grind,menu[0].total(),menu[1].dose,menu[1].grind,menu[1].total(),menu[2].dose,menu[2].grind,menu[2].total());

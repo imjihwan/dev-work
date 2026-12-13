@@ -52,7 +52,7 @@ void foundPeer(const char* addr){
 }
 void selectCoffee(){
  go(WELCOME);tapPanel(320,60);assert(page==HOME);
- tapPanel(200,60);assert(page==MENUS);int pre=nw;tapPanel(220,60);assert(page==REVIEW&&nw==pre);tapPanel(550,75);assert(page==LOADING);
+ int pre=nw;tapPanel(200,60);assert(page==REVIEW&&nw==pre);tapPanel(550,75);assert(page==LOADING);
 }
 void arm(){
  selectCoffee();int start=nw;
@@ -65,6 +65,7 @@ int main(){
  tickLink();foundPeer(mac);assert(connected&&!session&&nw==0);
  tapPanel(300,80);assert(page==IDENTIFY);tapPanel(520,80);
  assert(page==WELCOME&&session&&op[0]==0xa4&&nw==1);
+ tapPanel(581,85,28);assert(page==SETTINGS&&nw==1);tapPanel(40,60,20);assert(page==WELCOME);
  tapPanel(320,3150);assert(page==SETTINGS);
  tapPanel(510,90);assert(page==UNPAIR);tapPanel(44,60);assert(page==SETTINGS);
  tapPanel(57,90,20);assert(page==WELCOME&&nw==1);
@@ -83,24 +84,28 @@ int main(){
      assert(offsetItem==2*p&&itemN==n);
      if(n>2)tapPanel(600,60);
    }
-   assert(offsetItem==0&&page==MENUS);
+   assert(offsetItem==0&&page==(n==1?REVIEW:MENUS));
    if(n>2)tapPanel(35,90);assert(offsetItem==2*(pages-1));
-   tapPanel(435,80);assert(page==REVIEW&&selected==n-1&&nw==1);tapPanel(285,100);assert(page==POURS&&nw==1);tapPanel(40,100);assert(page==REVIEW&&nw==1);
-   tapPanel(25,60);assert(page==MENUS);tapPanel(42,40,12);
+   if(n>1)tapPanel(435,80);assert(page==REVIEW&&selected==n-1&&nw==1);tapPanel(285,100,153);assert(page==POURS&&nw==1);tapPanel(40,100);assert(page==REVIEW&&nw==1);
+   tapPanel(25,60);if(n>1){assert(page==MENUS);tapPanel(42,40,12);}
    assert(page==HOME&&nw==1);
  }
  qty=2;menu[1].ice=90;tapPanel(560,60);assert(page==DRINK&&drinkCount(false)==1&&drinkCount(true)==1);
- tapPanel(450,60);assert(page==MENUS&&iced&&itemN==1&&items[0]==1);
+ tapPanel(450,60);assert(page==REVIEW&&iced&&itemN==1&&items[0]==1);
  tapPanel(45,50,22);assert(page==DRINK);tapPanel(130,60);assert(!iced&&itemN==1);
  now+=4999;expireScreen(now);assert(!secondsLeft);
  for(int i=5;i>0;i--){now+=i==5?1:1000;expireScreen(now);assert(secondsLeft==i);}
- activity=now;beginTouch(200,100,now);releasePanel(200,120);assert(!secondsLeft&&page==MENUS&&nw==1);
+ activity=now;beginTouch(550,25,now);releasePanel(550,120);assert(!secondsLeft&&page==REVIEW&&nw==1);
+ now+=5000;expireScreen(now);assert(secondsLeft==5);
+ activity=now;beginTouch(200,155,now);releasePanel(200,120);assert(!secondsLeft&&page==POURS&&nw==1);
+ tapPanel(30,50,22);tapPanel(30,50);assert(page==DRINK);
+ tapPanel(45,60,22);tapPanel(540,60);tapPanel(120,60);assert(page==REVIEW);
  now+=10000;expireScreen(now);assert(page==WELCOME);
  qty=1;menu[0].ice=90;go(HOME);tapPanel(360,50);assert(!drinkCount(false)&&drinkCount(true)==1);
- assert(page==MENUS&&iced&&!mixed&&itemN==1);menu[0].ice=0;go(WELCOME);
+ assert(page==REVIEW&&iced&&!mixed&&itemN==1);menu[0].ice=0;go(WELCOME);
  assert(!recent);
  for(int i=0;i<500;i++)rx(1);
- assert(nw==1&&nowState==-1);arm();tapPanel(550,1000);assert(page==ARMED);
+ assert(nw==1&&nowState==-1);arm();tapPanel(550,1000);assert(page==ARMED&&shortHold&&op[nw-1]==0x41);
  tapPanel(550,1700);assert(page==STARTING&&op[nw-1]==0x42);
  rx(0x22);rx(0x10);now+=30000;expireScreen(now);assert(page==BREWING&&!recent&&!secondsLeft);
  rx(0x24);assert(page==NOTICE&&linked()&&session&&recent==menu[0].key()&&nv.saved==recent);
@@ -112,7 +117,7 @@ int main(){
  go(HOME);tapPanel(384,90,22);assert(page==REVIEW&&selected==0&&quickPick&&nw==prevSend);
  tapPanel(20,100);assert(page==HOME);
  menu[0].mask=1;tapPanel(380,90);assert(page==MENUS&&!itemN);
- tapPanel(320,60,134);assert(page==MENUS&&group==3&&itemN==1);
+ tapPanel(320,60,134);assert(page==REVIEW&&group==3&&itemN==1);
  tapPanel(230,90);assert(page==REVIEW&&nw==prevSend);
  physical=false;tickLink();assert(page==REVIEW&&!session&&!connected&&nw==prevSend);
  tapPanel(500,50);assert(page==REVIEW&&nw==prevSend);
@@ -126,7 +131,7 @@ int main(){
  rx(1);assert(page==WELCOME&&session);
  rx(1);arm();tapPanel(22,200);assert(page==STOPPING&&op[nw-1]==0x47);rx(1);
  assert(page==NOTICE&&linked()&&session);
- menu[0].featured=true;go(HOME);tapPanel(162,60,22);assert(page==REVIEW&&quickPick&&selected==0);
+ menu[0].featured=true;go(HOME);tapPanel(310,60,22);assert(page==REVIEW&&quickPick&&selected==0);
  menu[0].featured=false;rx(36);selectCoffee();elapse(600);assert(op[nw-1]==0x56);
  int queried=nw;elapse(8600);assert(page==NOTICE&&nw==queried);
  rx(1);selectCoffee();elapse(600);elapse(8600);assert(page==NOTICE&&op[nw-1]==0x56);

@@ -51,8 +51,12 @@ int main(){
  session=false;connected=false;firstSearch=false;snap(WELCOME,"lost.rgb");snap(REVIEW,"offline.rgb");firstSearch=true;snap(WELCOME,"search.rgb");connected=true;snap(WELCOME,"pair.rgb");session=true;firstX=320;downAt=clockMs-1600;snap(WELCOME,"hold.rgb");firstX=-1;
  menu[0].featured=true;strcpy(menu[0].taste,"화사한 산미 / 단맛");recent=menu[1].key();
  snap(HOME,"featured.rgb");items[0]=0;items[1]=1;itemN=2;snap(MENUS,"taste.rgb");
- Recipe saved=menu[0];menu[0].ice=100;menu[0].grind=0;menu[0].bypass=60;snap(ARMED,"prep.rgb");
+ Recipe saved=menu[0];menu[0].ice=100;menu[0].grind=0;menu[0].bypass=60;menu[0].bypassTemp=90;snap(ARMED,"prep.rgb");snap(REVIEW,"iced-review.rgb");snap(POURS,"iced-pours.rgb");
  menu[0]=saved;menu[0].featured=false;menu[0].taste[0]=0;recent=0;
+ shortHold=true;snap(ARMED,"short.rgb");shortHold=false;
+ firstX=540;downAt=clockMs-1600;snap(ARMED,"release.rgb");firstX=-1;
+ secondsLeft=4;snap(ARMED,"cancel-timer.rgb");secondsLeft=0;
+ menu[1].ice=100;snap(DRINK,"drink.rgb");menu[1].ice=0;
  notice="중지 확인 불가";noticeLine="즉시 본체에서 정지하세요";snap(VERIFY,"verify.rgb");
  mixed=false;
  for(group=0;group<4;group++){

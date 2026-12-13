@@ -35,6 +35,7 @@ if ($Update) {
     $thirdSeven = [BitConverter]::ToString($sha.ComputeHash($old,0x10000,6468720)).Replace('-','')
     $thirdNine = [BitConverter]::ToString($sha.ComputeHash($old,0x10000,6469744)).Replace('-','')
     $thirdEightOne = [BitConverter]::ToString($sha.ComputeHash($old,0x10000,6468896)).Replace('-','')
+    $fourTwo = [BitConverter]::ToString($sha.ComputeHash($old,0x10000,6476272)).Replace('-','')
     $four = [BitConverter]::ToString($sha.ComputeHash($old,0x10000,6473696)).Replace('-','')
     $sha.Dispose()
     if ($previous -ne 'C5A29E63B2079F6F4EE6EB1C053B3444B0305E221C8966DC84FD6BF0DFFA6119' -and
@@ -50,9 +51,10 @@ if ($Update) {
         $thirdSeven -ne '4C8A212BBBE2863DD471739B623C0E11FF0A1BA2263123BE40321FEABB72FD35' -and
         $thirdSeven -ne 'D4EF87A98372EA3B71CAC39E3025BBCC7D11626D78671677D53990BFA46B420D' -and
         $thirdEightOne -ne '725CEE1B611B50461ED7F9388EDE40197D543A41F9C84E28DBE3B6D2AC60DC2B' -and
+        $fourTwo -ne '6D1CA899A5F0A3B600FB822CF622707FB203E26AAA89D0285F96DCAC41AFD24C' -and
         $four -ne '97845F45D01596EBF12DC03A4B7D9680757E18ACE02CD04DCAAE48A44E4C7A57' -and
         $thirdNine -ne 'A104395994BAC1790EC90C347B466A68E59AB5561C3BD0438FF8B139DD2A6BC3') {
-        throw 'Update requires a CoffeeDesk S3 Long v1 through v4.0 release. No write performed.'
+        throw 'Update requires a CoffeeDesk S3 Long v1 through v4.2 release. No write performed.'
     }
     for ($i=0x8000; $i -lt 0x8C00; $i++) {
         if ($old[$i] -ne $image[$i]) { throw 'Partition table mismatch. No write performed.' }
