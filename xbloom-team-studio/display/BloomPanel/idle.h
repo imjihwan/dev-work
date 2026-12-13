@@ -53,19 +53,35 @@ static void snow(uint32_t ms){
  for(int layer=0;layer<3;layer++){
    uint32_t seed=165+65*layer;
    auto rnd=[&seed](){seed=seed*1664525u+1013904223u;return float(seed>>8)/16777216.f;};
-   const int count[]={165,85,28};
+   const int count[]={212,108,35};
    const float radius[]={1.66f,2.94f,5.30f},brightness[]={.94f,.87f,.56f};
    for(int j=0;j<count[layer];j++){
      float phase=rnd(),angle=turn*rnd(),b=rnd(),u=phase+(layer+1)*t;
      u-=int(u);
-     float y=-14+u*208+sinf(p*2+angle);
-     float x=186+rnd()*520;
+     float y=-14+u*208+1.7f*sinf(p*2+angle)+3.f*sinf(turn*u+angle);
+     float x=68+rnd()*647;
      x+=breeze-u*(25+34*rnd())+(4+layer*2)*sinf(p*(layer+1)+angle)+sinf(p*3+phase*turn)*2.f;
      float r=radius[layer]*(.67f+rnd()*.66f);
-     if(x<198||x>648||y<-8||y>183)continue;
-     // Fade at the edge of the room and behind the lettering, not across it.
-     float v=(.56f+.44f*b)*winterFade((x-198)/33)*winterFade((fabsf(x-320)-86)/54);
-     v*=winterFade((130+x*.085f-y)/27);
+     if(x<82||x>648||y<-8||y>177)continue;
+     // Camera-side objects cover the outdoor snow. Allow for the full blur radius.
+     float v=(.49f+.51f*b)*winterFade((x-r-81)/19);
+     v*=winterFade((110.f+x*.094f-y-r)/14.f);
+     if(x<226.f){
+       float rim=64.f+.006f*(x-132.f)*(x-132.f);
+       float cup=winterFade((x-r-182.f)/10.f);
+       v*=cup+(1.f-cup)*winterFade((rim-y-r)/9.f);
+       v*=1.f-winterFade((y+r-101.f)/10.f)*(1.f-winterFade((x-r-205.f)/10.f));
+     }
+     // Keep the open sky moving above the logo. Only the type needs clearance.
+     if(x>195.f && x<445.f){
+       float dx=fabsf(x-320.f);
+       float logo=winterFade((dx-80.f-r)/14.f);
+       float group=winterFade((dx-58.f-r)/12.f);
+       float hint=winterFade((dx-64.f-r)/12.f);
+       v*=logo+(1.f-logo)*winterFade((fabsf(y-57.f)-21.f-r)/8.f);
+       v*=group+(1.f-group)*winterFade((fabsf(y-98.f)-12.f-r)/6.f);
+       v*=hint+(1.f-hint)*winterFade((fabsf(y-132.f)-9.f-r)/6.f);
+     }
      if(layer==0){
        v*=winterFade((155-y)/34);
        if(x>447&&y>36+fabsf(x-487)*.6f)v*=.28f;
@@ -136,7 +152,7 @@ static void brandMotion(uint32_t ms,const uint8_t* mask){
 static void idleMotion(uint32_t ms){
  ms%=10000;
  const float p=ms*.00062831853f;
- coffeeMist(ms);
+
  const uint8_t* lights=december+mistOffset+126000;
  const int count=*lights++;
  for(int i=0;i<count;i++,lights+=5){
@@ -159,5 +175,6 @@ static void idleMotion(uint32_t ms){
  float w=.51f+.2f*sinf(p*4)+.13f*sinf(p*7+.32f)+.12f*sinf(p*11+.1f);
  halo(479,93,21,rgb(0xffb551),int(83*w));halo(507,93,20,rgb(0xff992d),int(76*w));
  snow(ms);
+ coffeeMist(ms);
  brandMotion(ms,lights);
 }

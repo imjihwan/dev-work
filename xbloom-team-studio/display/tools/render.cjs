@@ -49,6 +49,22 @@ ${read("BloomPanel/paint.h")}
 ${ui}
 void snap(Page pg,const char *file){page=pg;frame=file;showScreen();}
 int main(){
+ // Check only the snow layer. The steam, lights, and text are drawn separately.
+ bool coverage[6]={};
+ for(int frame=0;frame<250;frame++){
+   memset(pixels,0,sizeof pixels);snow(frame*40);
+   for(int x=0;x<640;x++)for(int y=0;y<180;y++)if(pixels[(639-x)*180+y]){
+     assert(x>80 && y<111+x*.094f);
+     assert(!(x>=90&&x<=177&&y>=75));
+     assert(!(x>=240&&x<=399&&y>=36&&y<=77));
+     assert(!(x>=263&&x<=377&&y>=87&&y<=109));
+     assert(!(x>=256&&x<=383&&y>=123&&y<=140));
+     if(y<32)coverage[(x-81)/94]=true;
+   }
+ }
+ for(bool reached:coverage)assert(reached);
+ puts("PASS: snowfall across the window, with clear type, cup and sill");
+
  // The icon perimeter and transparent interior must match the exact card colour.
  const uint32_t surface=0x202428;
  box(0,0,640,180,surface);
@@ -66,16 +82,15 @@ int main(){
  snap(SETTINGS,"settings.rgb");phoneMode=true;phoneReady=true;ssid="NCAX-A123";pass="0427";snap(ADMIN,"phone.rgb");
  // Check the full loop, including the protected logo and instruction area.
  uint16_t start[640*180];
- bool steamMoved=false,lightsMoved=false,shine=false,pulse=false;
+ bool skyMoved=false; bool steamMoved=false,lightsMoved=false,shine=false,pulse=false;
  for(int i=0;i<250;i++){
    changed=clockMs-40*i;snap(WELCOME,"idle.raw");
    if(!i)memcpy(start,pixels,sizeof start);
    for(int x=240;x<400;x++){
-     // The area above the logo stays clear in every machine state.
-     assert(!memcmp(pixels+x*180+6,start+x*180+6,19*sizeof(uint16_t)));
-     assert(!memcmp(pixels+x*180+85,start+x*180+85,27*sizeof(uint16_t)));
+     skyMoved|=memcmp(pixels+x*180+6,start+x*180+6,19*sizeof(uint16_t))!=0;
+     if(x>=263&&x<=377)assert(!memcmp(pixels+x*180+87,start+x*180+87,23*sizeof(uint16_t)));
      bool logoChanged=memcmp(pixels+x*180+36,start+x*180+36,42*sizeof(uint16_t))!=0;
-     bool promptChanged=memcmp(pixels+x*180+123,start+x*180+123,18*sizeof(uint16_t))!=0;
+     bool promptChanged=x>=256&&x<384&&memcmp(pixels+x*180+123,start+x*180+123,18*sizeof(uint16_t))!=0;
      if(i==125)assert(!logoChanged&&!promptChanged);
      shine|=logoChanged;pulse|=promptChanged;
    }
@@ -83,9 +98,9 @@ int main(){
    lightsMoved|=memcmp(start,pixels,105*180*sizeof(uint16_t))!=0;
  }
  changed=clockMs-2500;snap(WELCOME,"pulse-repeat.rgb");
- for(int x=240;x<400;x++)assert(!memcmp(start+x*180+115,pixels+x*180+115,36*sizeof(uint16_t)));
+ for(int x=256;x<384;x++)assert(!memcmp(start+x*180+123,pixels+x*180+123,18*sizeof(uint16_t)));
  changed=clockMs-10000;snap(WELCOME,"loop.rgb");
- assert(shine&&pulse&&steamMoved&&lightsMoved&&!memcmp(start,pixels,sizeof start));
+ assert(skyMoved&&shine&&pulse&&steamMoved&&lightsMoved&&!memcmp(start,pixels,sizeof start));
  puts("PASS: moving steam and winter scene, 5s logo and 2.5s prompt motion, stable group name, seamless 10 s repeat");
  changed=clockMs-1200; snap(HOME,"home.rgb");recent=menu[1].key();snap(HOME,"again.rgb");recent=0;
  // Compare at the peak of the caption pulse, so a disabled pulse fails too.
