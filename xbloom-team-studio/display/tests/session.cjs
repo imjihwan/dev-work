@@ -134,6 +134,9 @@ int main(){
  tapPanel(526,80);assert(page==REVIEW&&selected==1&&nw==1);
  tapPanel(44,60);assert(page==MENUS&&iced);tapPanel(45,50,22);assert(page==DRINK);
  tapPanel(130,60);assert(page==MENUS&&!iced&&itemN==1);
+ now+=25000;expireScreen(now);assert(secondsLeft==5);
+ touchAt(40,23,270);assert(page==DRINK&&nw==1);
+ tapPanel(130,60);assert(page==MENUS&&!iced&&itemN==1);
  now+=24999;expireScreen(now);assert(!secondsLeft&&page==MENUS);
  for(int i=5;i>0;i--){now+=i==5?1:1000;expireScreen(now);assert(secondsLeft==i);}
  activity=now;beginTouch(550,25,now);releasePanel(550,120);assert(!secondsLeft&&page==MENUS&&nw==1);
@@ -167,7 +170,7 @@ int main(){
  tapPanel(550,1700);assert(page==STARTING&&op[nw-1]==0x42);
  rx(0x22);rx(0x10);now+=30000;expireScreen(now);assert(page==BREWING&&!recent&&!secondsLeft);
  rx(0x24);assert(page==NOTICE&&linked()&&session&&recent==menu[0].key()&&nv.saved==recent);
- assert(strstr(noticeLine.c_str(),"드리퍼"));
+ assert(strstr(noticeLine.c_str(),"드리퍼")&&strstr(noticeLine.c_str(),"받침대")&&strstr(noticeLine.c_str(),"다음 분"));
  now+=9100;expireScreen(now);assert(page==NOTICE);
  activity=now;now+=9999;expireScreen(now);assert(page==NOTICE);
  now++;expireScreen(now);assert(page==WELCOME&&session);
@@ -187,6 +190,8 @@ int main(){
  rx(1);arm();int beforeCancel=nw;now=activity+24999;expireScreen(now);assert(!secondsLeft&&page==ARMED);
  now++;expireScreen(now);assert(secondsLeft==5);
  touchAt(535,23,1500);assert(page==ARMED&&!secondsLeft&&nw==beforeCancel);
+ now=activity+25000;expireScreen(now);touchAt(581,51,500,1650);
+ assert(page==ARMED&&!secondsLeft&&nw==beforeCancel);
  now=activity+25000;expireScreen(now);assert(secondsLeft==5);
  now+=5000;expireScreen(now);assert(page==STOPPING&&op[nw-1]==0x47&&nw==beforeCancel+1);
  now+=4000;expireScreen(now);assert(page==STOPPING&&nw==beforeCancel+1);

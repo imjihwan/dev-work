@@ -18,7 +18,43 @@ let quick=false;let last='m2',timer,hold,idleTimer,recent=-1;
 function idle(s,k){
  const duration=k[0]==="r"?180000:["a","p","m"].includes(k[0])?30000:10000;
  let deadline=performance.now()+duration;
- const bar=document.createElement('div');bar.style.cssText='position:absolute;inset:0 0 auto;height:25%;background:#182127;color:#fff5e7;display:flex;align-items:center;justify-content:space-around;font-weight:bold;font-size:min(3.45vw,22px);z-index:4';bar.hidden=true;bar.style.display='none';s.append(bar);
+ const bar=document.createElement('canvas');
+ bar.width=640;bar.height=180;
+ bar.style.cssText='position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:4;display:none';
+ s.append(bar);
+ const ctx=bar.getContext('2d');
+ const small=k[0]==='r'||k[0]==='a',quickMenu=k==='home'&&recent>=0;
+ const x=small?454:quickMenu?7:k==='help'?154:381,y=small?30:22,w=small?177:quickMenu?230:250;
+ function pill(left,top,width,h,r,color){
+   ctx.fillStyle=color;ctx.beginPath();ctx.roundRect(left,top,width,h,r);ctx.fill();
+ }
+ function type(text,x,y,size,color){
+   ctx.fillStyle=color;ctx.font='600 '+size+'px "Malgun Gothic",sans-serif';ctx.textBaseline='middle';ctx.textAlign='center';ctx.fillText(text,x,y+1)
+ }
+ function paint(ms,left){
+   bar.dataset.timer=left;bar.style.display='block';
+   ctx.clearRect(0,0,640,180);
+   let end=k==='end',cx=end?564:x+21,cy=end?65:y,r=end?26:15;
+   if(end){
+     pill(497,9,135,162,17,'#242526');type('처음으로',564,117,21,'#fff8ed');
+   }else{
+     if(small)pill(452,6,183,k[0]==='a'?170:49,0,'#0a0c0e');
+     else if(k!=='help')pill(quickMenu?0:370,0,quickMenu?243:270,45,0,'#0a0c0e');
+     if(k[0]==='a'){
+       pill(454,60,177,112,18,'#302419');
+       type('추출 시작',542,105,25,'#fff8ed');type('1.5초 꾹 누르기',542,142,18,'#ffcb83');
+     }
+     pill(x,y-20,w,40,20,'#282521');
+     const aw=small?66:quickMenu?62:73;
+     pill(x+w-aw-4,y-16,aw,32,16,'#ffce8c');
+     type(k[0]==='r'?'3분 연장':'계속',x+w-aw/2-4,y,small?15:17,'#25190c');
+     type(k[0]==='a'?'초 후 취소':small?'초 후 대기':k[0]==='p'?'초 후 준비 화면':'초 후 대기 화면',x+(w-aw+38)/2,y,small?14:16,'#fff8ed');
+   }
+   for(let [amount,color] of [[1,'#524332'],[ms/5000,'#ffcb83']]){
+     ctx.beginPath();ctx.arc(cx,cy,r,-Math.PI/2,2*Math.PI*amount-Math.PI/2);ctx.lineWidth=3;ctx.strokeStyle=color;ctx.stroke()
+   }
+   type(left+(end?'초':''),cx,cy,end?21:18,'#fff8ed');
+ }
  const clock=document.createElement('div');
  if(k[0]==='r'){
    clock.style.cssText='position:absolute;left:76.7%;top:7%;width:9.1%;height:19%;display:grid;place-items:center start;background:#101819;color:#fff9ef;font-size:min(3vw,20px);font-weight:bold;pointer-events:none';
@@ -27,17 +63,20 @@ function idle(s,k){
  function tick(){
   let left=Math.ceil((deadline-performance.now())/1000);
   clock.textContent=Math.floor(left/60)+':'+String(left%60).padStart(2,'0');
-  if(left<=0){go('welcome');return}
-  if(left<=5){bar.style.display='flex';bar.textContent=left+'초 후 대기 화면으로 이동합니다　　 터치하면 계속';bar.style.background='linear-gradient(to right,#f4c38a '+20*left+'%,#3d4243 0) bottom/100% 5% no-repeat,#182127'}
+  if(left<=0){go(k[0]==='p'?'r'+k.slice(1):'welcome');return}
+  if(left<=5)paint(deadline-performance.now(),left)
  }
  const wake=e=>{
   deadline=performance.now()+duration;
   if(bar.style.display==='none')return;
-  e.stopImmediatePropagation();e.preventDefault();bar.style.display='none';
+  bar.style.display='none';delete bar.dataset.timer;
+  const rect=s.getBoundingClientRect(),px=(e.clientX-rect.left)*640/rect.width,py=(e.clientY-rect.top)*180/rect.height;
+  if(k==='end'||py>=(small?60:46)||px<x-9||px>x+w+10)return;
+  e.stopImmediatePropagation();e.preventDefault();
   const shield=document.createElement('div');shield.style.cssText='position:absolute;inset:0;z-index:5';s.append(shield);shield.setPointerCapture(e.pointerId);shield.onpointercancel=shield.onpointerup=()=>setTimeout(()=>shield.remove(),20);
  };
  s.addEventListener('pointerdown',wake,true);s.cleanup=()=>s.removeEventListener('pointerdown',wake,true);
- tick();idleTimer=setInterval(tick,100);
+ tick();idleTimer=setInterval(tick,66);
 }
 function go(k){
  clearTimeout(timer);clearInterval(hold);
@@ -102,7 +141,7 @@ function go(k){
  else if(k[0]==='c'){tip('레시피 전송 중','머신의 응답을 기다리는 단계입니다.');btn(0,83,'취소','r'+i);timer=setTimeout(()=>go('a'+i),1100)}
  else if(k[0]==='a'){tip('추출 시작','추출 시작을 1.5초 이상 누르고 손을 떼세요.');btn(0,83,'취소','r'+i);btn(453,187,'추출 시작','b'+i,true)}
  else if(k[0]==='b'){tip('추출 중','주입량과 시간은 예시 값입니다. 4초 후 완료 화면으로 이동합니다.');btn(507,133,'중지','welcome');timer=setTimeout(()=>{recent=i;go('end')},4000)}
- else{tip('추출 완료','필터와 커피 찌꺼기를 버리고 드리퍼를 씻어 주세요. 10초 동안 입력이 없으면 로고로 돌아갑니다.');btn(490,150,'처음','welcome');}
+ else{tip('추출 완료','다음 분을 위해 사용한 필터를 버리고 드리퍼를 씻은 뒤 받침대에 남은 가루도 털어 주세요. 10초 동안 입력이 없으면 로고로 돌아갑니다.');btn(490,150,'처음','welcome');}
  if(k==='home'||k==='end'||k==='settings'||k==='help'||['a','m','d','i','p','r'].includes(k[0]))idle(s,k);
 
 }
@@ -114,4 +153,4 @@ for(let n of ['화면 터치','전체'])await page.getByRole('button',{name:n,ex
 let r=await page.locator('#screen').boundingBox();await page.mouse.move(r.x+475,r.y+85);await page.mouse.down();await page.mouse.move(r.x+185,r.y+90,{steps:10});await page.mouse.up();await page.getByRole('button',{name:'Default Dark Roast'}).waitFor();await page.waitForTimeout(220);await page.getByRole('button',{name:'이전'}).click();await page.getByRole('button',{name:'Default Light Roast'}).waitFor();console.log('swipe and previous passed');
 await page.evaluate(()=>{recent=1;go('home')});await page.getByRole('button',{name:'최근 레시피'}).click();await page.getByRole('button',{name:'단계별 보기'}).click();await page.getByRole('button',{name:'뒤로'}).click();await page.getByRole('button',{name:'뒤로'}).click();await page.getByRole('button',{name:'최근 레시피'}).waitFor();console.log('quick access and details passed'); await page.evaluate(()=>{recent=-1;go('welcome')});
 await page.clock.install();await page.evaluate(()=>go('m7'));
-await page.getByRole('button',{name:'다음'}).click();await page.getByRole('button',{name:'Default Dark Roast'}).click();await page.getByRole('button',{name:'준비 완료'}).waitFor();await page.evaluate(()=>go('end'));await page.clock.fastForward(5100);await page.getByText(/5초 후 대기 화면으로/).waitFor();await page.locator('#screen').click({position:{x:201,y:91}});await page.clock.fastForward(8550);await page.getByRole('button',{name:'처음',exact:true}).waitFor();await page.clock.fastForward(1700);await page.getByRole('button',{name:'화면 터치'}).waitFor();console.log('cleanup timer passed');}finally{await b.close()}})()
+await page.getByRole('button',{name:'다음'}).click();await page.getByRole('button',{name:'Default Dark Roast'}).click();await page.getByRole('button',{name:'준비 완료'}).waitFor();await page.evaluate(()=>go('end'));await page.clock.fastForward(5100);await page.locator('canvas[data-timer="5"]').waitFor();await page.locator('#screen').click({position:{x:201,y:91}});await page.clock.fastForward(8550);await page.getByRole('button',{name:'처음',exact:true}).waitFor();await page.clock.fastForward(1700);await page.getByRole('button',{name:'화면 터치'}).waitFor();console.log('cleanup timer passed');}finally{await b.close()}})()

@@ -58,6 +58,15 @@ static int drinkCount(bool cold){
  for(int i=0;i<qty;i++)if((menu[i].mask&(group==3?7:1<<group))&&bool(menu[i].ice)==cold)count++;
  return count;
 }
+// Only the countdown is consumed. Uncovered controls keep their own actions.
+static bool timerHit(int x,int y){
+ if(page==NOTICE)return false;
+ if(page==REVIEW||page==ARMED)return x>=442&&y<prepButtonY;
+ if(y>=46)return false;
+ if(page==IDENTIFY||page==UNPAIR)return x>=145&&x<415;
+ if(page==HOME&&(featuredIndex()>=0||recentIndex()>=0))return x<244;
+ return x>=370;
+}
 static const uint32_t bg=0x0b0d10,card=0x191c20,mint=0x99e2c2,dim=0xbec0bd,cream=0xfffaf2,
  gold=0xffc881,red=0xffa69c,blue=0xaddbfb,lineColor=0x393d41,ink=0x291b0e;
 extern const unsigned char artwork[];
@@ -249,7 +258,8 @@ static void menuContent(){
  int n=min(2,itemN-offsetItem);bool paged=itemN>2;
  box(0,0,640,180,bg);
  nav("뒤로");leftText(110,23,"레시피 선택",22,cream,120,BoldFace);
- leftText(246,23,groups[group],18,dim,60);
+ if(secondsLeft&&paged)label(274,23,String(offsetItem/2+1)+" / "+((itemN+1)/2),17,dim,69,SemiFace);
+ else leftText(246,23,groups[group],18,dim,60);
  if(n)badge(311,23,iced);
  if(!paged)statusBadge();
  if(!itemN){
@@ -306,7 +316,7 @@ static void holdButton(){
  int t=firstX>=453&&!invalidTap?int(painted-downAt):0;
  bool expired=t>5500,release=t>=1500&&!expired;
  uint32_t accent=release?mint:gold;
- tile(454,8,177,164,release?0x18392f:0x302419,release?0x5eaf94:0xbc874b,18);
+ tile(454,secondsLeft?60:8,177,secondsLeft?112:164,release?0x18392f:0x302419,release?0x5eaf94:0xbc874b,18);
  int pct=expired?0:min(100,t*100/1500);
  if(!secondsLeft){
    arcIcon(542,51,25,5,release?0x3e7b68:0x665039);
@@ -315,8 +325,8 @@ static void holdButton(){
      stroke(531,51,540,59,mint,1.65f);stroke(540,59,553,43,mint,1.65f);
    }else for(int i=-10;i<=10;i++)box(537,51+i,15-abs(i)*14/10,1,accent);
  }
- label(542,secondsLeft?88:105,release?"누르기 완료":"추출 시작",26,cream,161);
- label(542,secondsLeft?130:142,expired?"다시 눌러 주세요":release?"떼면 추출 시작":shortHold?"더 길게 1.5초":"1.5초 꾹 누르기",19,accent,158,SemiFace);
+ label(542,105,release?"누르기 완료":"추출 시작",26,cream,161);
+ label(542,142,expired?"다시 눌러 주세요":release?"떼면 추출 시작":shortHold?"더 길게 1.5초":"1.5초 꾹 누르기",19,accent,158,SemiFace);
  if(t){
    progress(98,154,210,pct,100,0x3b3c3c,accent);
    label(377,156,expired?"다시 시도":release?"손을 떼세요":"계속 누르세요",19,accent,125,SemiFace);
@@ -351,10 +361,12 @@ static void preparation(const Recipe& r){
    leftText(333,156,"상세 보기",18,dim,81);arrow(423,156,1,dim);
    char remaining[12];snprintf(remaining,sizeof remaining,"%d:%02d",prepSeconds/60,prepSeconds%60);
    bool right=pressed&&firstX>=453;
-   tile(454,8,177,44,right&&firstY<prepButtonY?0x294038:0x171b1e,0x393d40,13);
-   arcIcon(475,30,8,2,dim);stroke(475,25,475,30,dim,.8f);stroke(475,30,479,32,dim,.8f);
-   leftText(491,30,remaining,20,cream,60,SemiFace);box(558,20,1,20,lineColor);
-   leftText(568,30,"연장",18,dim);stroke(607,30,617,30,dim);stroke(612,25,612,35,dim);
+   if(!secondsLeft){
+     tile(454,8,177,44,right&&firstY<prepButtonY?0x294038:0x171b1e,0x393d40,13);
+     arcIcon(475,30,8,2,dim);stroke(475,25,475,30,dim,.8f);stroke(475,30,479,32,dim,.8f);
+     leftText(491,30,remaining,20,cream,60,SemiFace);box(558,20,1,20,lineColor);
+     leftText(568,30,"연장",18,dim);stroke(607,30,617,30,dim);stroke(612,25,612,35,dim);
+   }
    if(session){
      primary(454,prepButtonY,177,112,right&&firstY>=prepButtonY);
      label(542,104,"준비 완료",27,ink);
@@ -372,7 +384,7 @@ static void preparation(const Recipe& r){
  }else holdButton();
 }
 static void pourDetails(const Recipe& r){
- nav("뒤로");RecipeTitle(r).draw(116,23,406,21,true,true);
+ nav("뒤로");RecipeTitle(r).draw(116,23,secondsLeft?246:406,21,true,!secondsLeft);
  label(574,13,grinding(r),16,dim,98);label(574,33,r.grind?String(r.rpm)+" RPM":String("OFF"),16,dim,98);
  rule(12,45,616);
  const char *rows[]={"주입 순서","물 ml","온도","대기 초"};
@@ -407,14 +419,56 @@ static void dial(int percent){
  label(cx,78,percent<0?String("--"):String(percent)+"%",38,cream,111);
  label(cx,116,"물 주입량",17,dim);
 }
+// Same clock as expireScreen. Direct captures can supply a fixed secondsLeft.
+static void timeRing(int x,int y,int radius){
+ uint32_t idle=painted-activity,limit=idleLimit(page);
+ int ms=idle<limit?int(limit-idle):0;
+ if((ms+999)/1000!=secondsLeft)ms=1000*secondsLeft;
+ int pct=(ms+49)/50;
+ uint32_t tint=gold;
+ arcIcon(x,y,radius,3,0x524332);
+ if(pct)arcIcon(x,y,radius,3,tint,pct);
+ if(radius>18)label(x,y,String(secondsLeft)+"초",21,cream,40,SemiFace);
+ else label(x,y,String(secondsLeft),19,cream,28,SemiFace);
+}
+static void timerPill(int x,int y,int w,int h,uint32_t color){
+ int r=h/2;
+ box(x+r,y,w-h,h,color);
+ uint16_t c=rgb(color);
+ for(int j=0;j<r;j++)for(int i=0;i<r;i++){
+   float dx=i+.5f-r,dy=j+.5f-r;
+   int alpha=int((r+.5f-sqrtf(dx*dx+dy*dy))*255);
+   blend(x+i,y+j,c,alpha);blend(x+w-1-i,y+j,c,alpha);
+   blend(x+i,y+h-1-j,c,alpha);blend(x+w-1-i,y+h-1-j,c,alpha);
+ }
+}
 static void countdown(){
- if(page==REVIEW)box(455,44,180,14,bg);
- box(0,0,640,46,0x182127);
- box(19,7,31,31,0xf4c48a,15);label(34,22,String(secondsLeft),22,0x271d16);
- leftText(64,22,page==ARMED?"초 후 준비 취소 및 첫 화면 이동":page==POURS?"초 후 준비 화면으로 이동":"초 후 첫 화면으로 이동",20,cream);
- tile(429,4,202,35,0x382e21,0x715536,11);
- label(530,21,page==REVIEW?"3분 더 준비하기":"시간 연장",19,gold);
- box(0,43,640,3,0x3d4243);box(0,43,128*secondsLeft,3,gold);
+ if(page==NOTICE){
+   // Keep the cleanup instructions and the entire home button hit area in place.
+   tile(498,10,133,160,0x242526,0x53493d,18);
+   timeRing(564,65,26);
+   label(564,117,"처음으로",22,cream,115,SemiFace);
+   return;
+ }
+ bool small=page==REVIEW||page==ARMED;
+ bool quick=page==HOME&&(featuredIndex()>=0||recentIndex()>=0);
+ bool middle=page==IDENTIFY||page==UNPAIR;
+ int w=small?177:quick?230:250;
+ int x=small?454:quick?7:middle?154:381;
+ int y=small?30:22;
+ const char* action=page==REVIEW?"3분 연장":"계속";
+ const char* hint=page==ARMED?"초 후 취소":page==REVIEW?"초 후 대기":page==POURS?"초 후 준비 화면":"초 후 대기 화면";
+ if(!small&&!middle){
+   if(quick)box(0,0,241,45,bg);
+   else box(373,0,267,45,bg);
+ }
+ // A single inset control with a shrinking ring and one affirmative action.
+ int aw=small?66:quick?62:73;
+ timerPill(x,y-20,w,40,0x282521);
+ timeRing(x+21,y,15);
+ leftText(x+(small?42:48),y,hint,small?16:18,cream,w-aw-(small?47:54),MediumFace);
+ timerPill(x+w-aw-4,y-16,aw,32,0xffce8c);
+ label(x+w-aw/2-4,y,action,small?16:18,ink,aw-6,SemiFace);
 }
 static void highlightPress(){
  if(firstX<0||invalidTap||swiping||secondsLeft)return;
@@ -484,7 +538,8 @@ static void showScreen(){
    break;
  case HOME:headerHome();break;
  case DRINK:
-   baseArt(6);box(0,0,640,45,bg);nav("뒤로");label(320,22,String(groups[group])+"   /   음료를 고르세요",21,cream);statusBadge();
+   baseArt(6);box(0,0,640,45,bg);nav("뒤로");if(secondsLeft)leftText(116,22,String(groups[group])+"   /   음료 선택",21,cream,247);
+   else{label(320,22,String(groups[group])+"   /   음료를 고르세요",21,cream);statusBadge();}
    for(int i=0;i<2;i++)leftText(169+i*316,132,i?"아이스 커피":"따뜻한 커피",20,cream,118);
    break;
  case MENUS:menuContent();break;
@@ -533,7 +588,7 @@ static void showScreen(){
    if(neverPaired){
      leftText(119,60,"머신 등록 방법",24,gold);
      leftText(119,102,"머신 전원을 켜고 앱 연결을 끊으세요",21,cream,500);
-     leftText(119,141,"홈에 등록 안내가 뜨면 화면을 누르세요",21,cream,500);
+     leftText(119,141,"대기 화면을 짧게 눌러 등록하세요",21,cream,500);
    }else{
      label(278,58,"머신 등록 해제",24,cream);
      label(278,102,known,26,gold,340);

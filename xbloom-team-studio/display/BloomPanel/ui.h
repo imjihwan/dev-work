@@ -224,7 +224,7 @@ static void tickLink(){
      if(page==STARTING||page==BREWING){
        uint64_t key=menu[selected].key();
        if(key!=recent){recent=key;if(!nv.putULong64("recent",key))Serial.println("recent save failed");}
-       message("추출 완료","필터와 커피 찌꺼기를 버리고 드리퍼를 씻어 주세요");
+       message("추출 완료","다음 분을 위해 필터 버리기, 드리퍼 씻기, 받침대 가루 털기를 부탁드려요");
      }else message("머신 상태 확인","본체 확인 후 다시 선택하세요");
    }
    else if(v==1||v==0x41)message("대기 상태로 복귀");
@@ -289,16 +289,17 @@ static void expireScreen(uint32_t now){
  if(page==REVIEW&&remaining!=prepSeconds){prepSeconds=remaining;redraw=true;}
  int next=remaining<=5?remaining:0;
  if(next!=secondsLeft){secondsLeft=next;redraw=true;}
+ else if(next&&now-painted>=66)redraw=true;
 }
 static void beginTouch(int x,int y,uint32_t now){
  bool dismiss=secondsLeft>0;
  if(dismiss){secondsLeft=0;redraw=true;}
  sendEnabledAtPress=session;firstX=x;firstY=y;swiping=false;downAt=now;
- // Visible controls keep working. Never operate the header hidden under a countdown.
+ // Do not pass a tap on the timer through to the control it replaced.
  if(page==ARMED)shortHold=false;
  // A double tap on a right-hand recipe card must not also load it into the machine.
  bool repeat=page==REVIEW&&x>=453&&y>=prepButtonY&&now-changed<400;
- invalidTap=repeat||(dismiss&&y<46)||int32_t(now-ignoreUntil)<0;
+ invalidTap=repeat||(dismiss&&timerHit(x,y))||int32_t(now-ignoreUntil)<0;
  if(page==HOME||page==MENUS||page==DRINK||page==SETTINGS||page==REVIEW)redraw=true;
 }
 static void panelSetup(){
@@ -377,7 +378,7 @@ static void panelLoop(){
  updateStandby();
  if(serialStatus()){
    auto stamp=time(nullptr);Serial.printf("kst_hour=%d clock_valid=%d backlight=%d\n",Night::hour(stamp),Night::valid(stamp),!asleep);
-   Serial.printf("CoffeeDesk v4.5.3 uptime=%lu psram=%lu touch=%d storage=%d recipes=%d page=%d ble=%d frame_ms=%lu\n",
+   Serial.printf("CoffeeDesk v4.5.4 uptime=%lu psram=%lu touch=%d storage=%d recipes=%d page=%d ble=%d frame_ms=%lu\n",
      (unsigned long)millis(),(unsigned long)ESP.getPsramSize(),touchReady,storageOK,qty,int(page),session,(unsigned long)lastFrameMs);
    if(qty==3)Serial.printf("menu Default=%d 15g check: %u/%u/%u %u/%u/%u %u/%u/%u\n",
      (!strcmp(menu[0].name,"Default Light Roast")&&!strcmp(menu[1].name,"Default Medium Roast")&&!strcmp(menu[2].name,"Default Dark Roast")),menu[0].dose,menu[0].grind,menu[0].total(),menu[1].dose,menu[1].grind,menu[1].total(),menu[2].dose,menu[2].grind,menu[2].total());

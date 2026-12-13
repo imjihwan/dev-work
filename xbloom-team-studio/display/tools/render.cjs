@@ -6,6 +6,7 @@ const display=read('BloomPanel/display.h'),ui=read('BloomPanel/screens.h').repla
 const menu=JSON.parse(read('demo.json'))
 const src=`
 #include <math.h>
+#include <initializer_list>
 #include <assert.h>
 #include <stdlib.h>
 #include <stdio.h>
@@ -29,8 +30,8 @@ static uint16_t pixels[115200],beforeFrame[115200];
 static uint16_t *priorFrame=beforeFrame;
 static const char* frame;
 void flushLCD(){
- static bool first=true;bool film=!strcmp(frame,"idle.raw");
- FILE *f=fopen(frame,film&&!first?"ab":"wb");if(film)first=false;
+ static bool first=true,clipStart=true;bool film=!strcmp(frame,"idle.raw");bool clip=!strcmp(frame,"count.raw");
+ FILE *f=fopen(frame,(film&&!first)||(clip&&!clipStart)?"ab":"wb");if(film)first=false;if(clip)clipStart=false;
  for(int y=0;y<180;y++)for(int x=0;x<640;x++){
    uint16_t v=__builtin_bswap16(pixels[(639-x)*180+y]);
    fputc((v>>11)*255/31,f);fputc(((v>>5)&63)*255/63,f);fputc((v&31)*255/31,f);
@@ -139,7 +140,19 @@ int main(){
  }
  ${menu.map((r,i)=>`selected=${i};snap(REVIEW,"r${i}.rgb");snap(POURS,"p${i}.rgb");phase=3;snap(LOADING,"c${i}.rgb");snap(ARMED,"a${i}.rgb");firstX=541;for(int step=1;step<=10;step++){char name[24];snprintf(name,sizeof name,"press${i}-%d.rgb",step);downAt=clockMs-step*150;snap(ARMED,name);}firstX=-1;recent=menu[${i}].key();snap(HOME,"recent${i}.rgb");recent=0;snap(BREWING,"b${i}.rgb");`).join('\n')}
  selected=0;water=24;snap(BREWING,"low.rgb");water=144;snap(BREWING,"next.rgb");clockMs+=120;snap(BREWING,"gauge.rgb");clockMs+=120;snap(BREWING,"gauge-end.rgb");
- notice="추출 완료";noticeLine="필터와 커피 찌꺼기를 버리고 드리퍼를 씻어 주세요";activity=millis();selected=0;snap(NOTICE,"end.rgb");
+ notice="추출 완료";noticeLine="다음 분을 위해 필터 버리기, 드리퍼 씻기, 받침대 가루 털기를 부탁드려요";activity=millis();selected=0;snap(NOTICE,"end.rgb");
+ secondsLeft=3;activity=clockMs-7300;snap(NOTICE,"end-timer.rgb");
+ group=0;recent=menu[1].key();snap(HOME,"home-timer.rgb");recent=0;snap(HOME,"roast-timer.rgb");snap(DRINK,"drink-timer.rgb");
+ snap(SETTINGS,"settings-timer.rgb");snap(IDENTIFY,"register-timer.rgb");snap(UNPAIR,"unlink-timer.rgb");
+ group=3;itemN=3;items[0]=0;items[1]=1;offsetItem=0;iced=false;
+ for(Page pg:{MENUS,REVIEW,ARMED,NOTICE}){
+   activity=clockMs-idleLimit(pg)+5500;changed=activity;
+   for(int f=0;f<110;f++){
+     int ms=5500-50*f;secondsLeft=ms<=5000?(ms+999)/1000:0;prepSeconds=(ms+999)/1000;
+     snap(pg,"count.raw");clockMs+=50;
+   }
+ }
+ secondsLeft=0;prepSeconds=180;changed=activity=clockMs-1200;
  selected=0;
  machine=known="A1:B2:C3:D4:E5:F6";snap(IDENTIFY,"machine.rgb");snap(UNPAIR,"unpair.rgb");
  neverPaired=true;snap(UNPAIR,"help.rgb");neverPaired=false;
