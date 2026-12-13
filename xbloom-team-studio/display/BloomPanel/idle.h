@@ -96,6 +96,46 @@ static void glint(int x,int y,float z){
    }
  }
 }
+// Coverage maps come from the same supersampled lettering as the winter scene.
+// They keep warm reflections off the trees, even on a lighter background.
+static float winterBand(float d,float width){return winterFade(1.f-fabsf(d)/width);}
+static void brandMotion(uint32_t ms,const uint8_t* mask){
+ const float t=ms%5000;
+ if(t<1900.f){
+   const float k=190+262*winterFade((t-40)/1810.f);
+   for(int x=0;x<160;x++){
+     if(fabsf(x+240-k)>49)continue;
+     for(int y=0;y<42;y++){
+       const int a=steamSample(mask,x*42+y);
+       if(!a)continue;
+       float d=x+240+(y-20)*.46f-k;
+       if(fabsf(d)>=38.f)continue;
+       blend(240+x,36+y,rgb(0xffad45),int(14*a*winterBand(d,38.f)));
+       blend(240+x,36+y,rgb(0xfffee8),int(17*a*winterBand(d,10.f)));
+     }
+   }
+   float z=winterBand(t-1350,410);
+   halo(394,40,16,rgb(0xffb856),int(101*z));
+   glint(394,40,z);
+ }
+ if((connected&&!session)||(onLogo(firstX,firstY)&&!invalidTap&&painted-downAt>=logoHintMs))return;
+ // A restrained amber pulse. The caption stays readable even at the trough.
+ mask+=160*42/2;
+ float pulse=.5f-.5f*cosf(6.283185307f*(ms%2500)/2500.f);
+ int dimAlpha=int(165*(1-pulse)),goldAlpha=int(225*pulse);
+ for(int x=0;x<128;x++)for(int y=0;y<18;y++){
+   int a=steamSample(mask,x*18+y);
+   if(!a)continue;
+   blend(x+256,y+123,rgb(0xbbb8b2),(a*dimAlpha+7)/15);
+   blend(x+256,y+123,rgb(0xffca78),(a*goldAlpha+7)/15);
+ }
+ for(int x=242;x<398;x++){
+   float intensity=18.f*pulse*winterFade((78-abs(x-320))/32.f);
+   for(int y=115;y<=149;y++){
+     blend(x,y,rgb(0xffaf50),int(intensity*winterBand(y-132,18)));
+   }
+ }
+}
 static void idleMotion(uint32_t ms){
  ms%=10000;
  const float p=ms*.00062831853f;
@@ -123,4 +163,5 @@ static void idleMotion(uint32_t ms){
  halo(479,93,21,rgb(0xffb551),int(83*w));halo(507,93,20,rgb(0xff992d),int(76*w));
  snow(ms);
  winterStatus();
+ brandMotion(ms,lights);
 }

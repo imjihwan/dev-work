@@ -65,17 +65,27 @@ int main(){
  snap(SETTINGS,"settings.rgb");phoneMode=true;phoneReady=true;ssid="NCAX-A123";pass="0427";snap(ADMIN,"phone.rgb");
  // Check the full loop, including the protected logo and instruction area.
  uint16_t start[640*180];
- bool steamMoved=false,lightsMoved=false;
+ bool steamMoved=false,lightsMoved=false,shine=false,pulse=false;
  for(int i=0;i<250;i++){
    changed=clockMs-40*i;snap(WELCOME,"idle.raw");
    if(!i)memcpy(start,pixels,sizeof start);
-   for(int x=240;x<400;x++)assert(!memcmp(pixels+x*180,start+x*180,180*sizeof(uint16_t)));
+   for(int x=240;x<400;x++){
+     // Keep the group name and the live connection badge still.
+     assert(!memcmp(pixels+x*180+6,start+x*180+6,19*sizeof(uint16_t)));
+     assert(!memcmp(pixels+x*180+85,start+x*180+85,27*sizeof(uint16_t)));
+     bool logoChanged=memcmp(pixels+x*180+36,start+x*180+36,42*sizeof(uint16_t))!=0;
+     bool promptChanged=memcmp(pixels+x*180+123,start+x*180+123,18*sizeof(uint16_t))!=0;
+     if(i==125)assert(!logoChanged&&!promptChanged);
+     shine|=logoChanged;pulse|=promptChanged;
+   }
    steamMoved|=memcmp(start+454*180,pixels+454*180,110*180*sizeof(uint16_t))!=0;
    lightsMoved|=memcmp(start,pixels,105*180*sizeof(uint16_t))!=0;
  }
+ changed=clockMs-2500;snap(WELCOME,"pulse-repeat.rgb");
+ for(int x=240;x<400;x++)assert(!memcmp(start+x*180+115,pixels+x*180+115,36*sizeof(uint16_t)));
  changed=clockMs-10000;snap(WELCOME,"loop.rgb");
- assert(steamMoved&&lightsMoved&&!memcmp(start,pixels,sizeof start));
- puts("PASS: moving steam and winter scene, static centre, seamless 10 s repeat");
+ assert(shine&&pulse&&steamMoved&&lightsMoved&&!memcmp(start,pixels,sizeof start));
+ puts("PASS: moving steam and winter scene, 5s logo and 2.5s prompt motion, stable group name, seamless 10 s repeat");
  changed=clockMs-1200; snap(WELCOME,"welcome.rgb"); snap(HOME,"home.rgb");recent=menu[1].key();snap(HOME,"again.rgb");recent=0;
  session=false;connected=false;firstSearch=false;snap(WELCOME,"lost.rgb");snap(REVIEW,"offline.rgb");firstSearch=true;snap(WELCOME,"search.rgb");connected=true;snap(WELCOME,"pair.rgb");session=true;firstX=320;firstY=60;downAt=clockMs-1600;snap(WELCOME,"hold.rgb");
  downAt=clockMs-3100;snap(WELCOME,"hold-done.rgb");firstX=581;firstY=28;snap(WELCOME,"corner.rgb");firstX=-1;
