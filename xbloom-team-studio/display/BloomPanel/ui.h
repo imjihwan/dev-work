@@ -32,7 +32,10 @@ static void go(Page p){
  if((flow()||page==VERIFY)&&!(p>=LOADING&&p<=STOPPING)&&p!=VERIFY){
    setModeStep(borrowedAuto?ModeFinishing:ModeNormal);
  }
- if(p!=UNPAIR&&!pendingPeer.isEmpty()){pendingPeer="";directNext=alternateNext=false;}
+ if(p!=UNPAIR&&!pendingPeer.isEmpty()){
+   if(searching)setupCanceled=true;
+   pendingPeer="";directNext=alternateNext=false;
+ }
  shortHold=false;prepSeconds=prepLimit/1000;
  checkingSignal=false;cleanContact=false;
  if(p==BREWING){signalAt=lastProbe=millis();seenMeter=meterSeq;}
@@ -174,6 +177,7 @@ static void serviceRadio(){
  if(int32_t(millis()-retryDue)<0)return;
  Search q={};snprintf(q.mac,sizeof q.mac,"%s",known.isEmpty()?pendingPeer.c_str():known.c_str());
  q.direct=directNext&&*q.mac;q.type=addressType;q.alternate=alternateNext;
+ setupCanceled=false;
  searching=xQueueSend(requests,&q,0)==pdTRUE;
  if(searching)directNext=false;
  if(searching&&page==UNPAIR){scanStep=1;redraw=true;}
@@ -597,7 +601,7 @@ static void panelLoop(){
  if(serialStatus()){
    auto stamp=time(nullptr);Serial.printf("kst_hour=%d clock_valid=%d backlight=%d\n",Night::hour(stamp),Night::valid(stamp),!asleep);
    Serial.printf("BLE searching=%d step=%d seen=%d matches=%d registered=%d rssi=%d connect_ms=%lu last=%s\n",searching,scanStep,scanSeen,scanMatches,!neverPaired,scanRssi,(unsigned long)lastConnectMs,linkHint.c_str());
-   Serial.printf("CoffeeDesk v4.6.8 uptime=%lu psram=%lu touch=%d storage=%d recipes=%d page=%d ble=%d frame_ms=%lu\n",
+   Serial.printf("CoffeeDesk v4.6.9 uptime=%lu psram=%lu touch=%d storage=%d recipes=%d page=%d ble=%d frame_ms=%lu\n",
      (unsigned long)millis(),(unsigned long)ESP.getPsramSize(),touchReady,storageOK,qty,int(page),session,(unsigned long)lastFrameMs);
    if(qty==3)Serial.printf("menu Default=%d 15g check: %u/%u/%u %u/%u/%u %u/%u/%u\n",
      (!strcmp(menu[0].name,"Default Light Roast")&&!strcmp(menu[1].name,"Default Medium Roast")&&!strcmp(menu[2].name,"Default Dark Roast")),menu[0].dose,menu[0].grind,menu[0].total(),menu[1].dose,menu[1].grind,menu[1].total(),menu[2].dose,menu[2].grind,menu[2].total());

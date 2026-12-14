@@ -22,6 +22,7 @@ struct String {
 ${recipe.replace('#pragma once','')}
 static uint32_t now=100;
 static MachineMode reportedMode=ModeUnknown;
+bool setupCanceled=false;
 static uint32_t modeReportedAt=0;
 uint32_t millis(){return now;}
 ${read('link.h').match(/struct Search [^\n]+\r?\nstruct Found [^\n]+/)[0]}
@@ -124,10 +125,10 @@ int main(){
  found={};found.error="C7";found.seen=-1;done=true;tickLink();
  assert(!session&&known.isEmpty()&&!pendingPeer.isEmpty()&&page==UNPAIR);
  elapse(3100);assert(searching&&!sent.direct&&!strcmp(sent.mac,mac));
- tapPanel(40,80);assert(page==SETTINGS&&pendingPeer.isEmpty());
+ tapPanel(40,80);assert(page==SETTINGS&&pendingPeer.isEmpty()&&setupCanceled);
  foundPeer(mac);assert(!session&&!physical&&known.isEmpty());nw=0;
  go(WELCOME);elapse(20000);foundPeer(mac);tapPanel(300,80);tapPanel(520,80);tickLink();
- assert(searching&&!pendingPeer.isEmpty());
+ assert(searching&&!pendingPeer.isEmpty()&&!setupCanceled);
  found={};found.error="C9  Studio";found.seen=-1;found.retrySetup=true;strcpy(found.mac,mac);found.type=1;done=true;tickLink();
  assert(!session&&known.isEmpty()&&!pendingPeer.isEmpty()&&page==UNPAIR&&!nw);
  elapse(650);assert(searching&&sent.direct&&sent.alternate&&sent.type==1&&!strcmp(sent.mac,mac));

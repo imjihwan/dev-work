@@ -20,6 +20,7 @@ static std::atomic<int> water{-1};
 static std::atomic<uint32_t> meterSeq{0};
 static std::atomic<bool> overrun{false};
 static std::atomic<int> greeting{0}; // 0 closed, 1 sent, 2 confirmed
+static std::atomic<bool> setupCanceled{false};
 // Only keep the model code and a short display suffix from validated info.
 static std::atomic<int> machineModel{0};
 static std::atomic<uint32_t> serialTail{0};
@@ -166,8 +167,14 @@ static bool listenStudio(NimBLERemoteCharacteristic* rx){
  return rx->subscribe(true,eventBLE,true);
 }
 static bool sendGreeting(const Packet& hello,bool confirmed){
- if(!peer->isConnected()||peer->getMTU()<hello.n+3)return false;
+ if(setupCanceled||!peer->isConnected()||peer->getMTU()<hello.n+3)return false;
  return tx->writeValue(hello.b,hello.n,!tx->canWriteNoResponse()||(confirmed&&tx->canWrite()));
+}
+static bool waitingForStudio(){
+ return !setupCanceled&&peer->isConnected()&&(greeting!=2||!machineModel);
+}
+static void waitForStudio(uint32_t from,uint32_t timeout){
+ while(waitingForStudio()&&millis()-from<timeout)delay(10);
 }
 static const char* discover(const Search &q,Found &found){
  // Only the immediately following recovery on the same address AND address
@@ -243,27 +250,33 @@ static const char* discover(const Search &q,Found &found){
  greeting=1;
  if(!sendGreeting(hello,false))return "C6  등록 요청 전송 실패";
  Serial.printf("BLE greeting after GATT connect: %lu ms\n",(unsigned long)(sent-connectedAt));
- uint32_t waitFrom=sent;
- if(!fastSetup){
-   // A write command can be queued locally before the peripheral is ready.
-   // Keep this exact connection open. Never replay a recipe or brew command.
-   while(peer->isConnected()&&greeting==1&&millis()-sent<1200)delay(10);
-   if(peer->isConnected()&&machineModel==0){
-     if(aux&&aux->canNotify())aux->subscribe(true,eventAux);
-     if(greeting==1&&peer->isConnected()){
-       auto config=rx->getDescriptor(NimBLEUUID((uint16_t)0x2902));
-       if(!config)return "C5  상태 알림 설정 실패";
-       const auto flags=config->readValue();
-       if(greeting==1&&(flags.size()<2||!(flags.data()[0]&1))&&!listenStudio(rx))
-         return "C5  상태 알림 설정 실패";
-       if(greeting==1&&peer->isConnected()){
-         waitFrom=millis();
-         if(!sendGreeting(hello,true)&&greeting==1)waitFrom=sent;
+ // Some Studios consume the first write after GATT discovery. Do not
+ // disconnect or change ATT opcode before retrying 8100 on that same link.
+ // An 8100 receipt alone is not a 40521 identity response.
+ waitForStudio(sent,5000);
+ if(waitingForStudio()){
+   if(greeting==1){
+     auto config=rx->getDescriptor(NimBLEUUID((uint16_t)0x2902));
+     if(!config)return "C5  상태 알림 설정 실패";
+     const auto flags=config->readValue();
+     if(waitingForStudio()&&(flags.size()<2||!(flags.data()[0]&1))&&!listenStudio(rx))
+       return "C5  상태 알림 설정 실패";
+   }
+   if(!fastSetup&&waitingForStudio()&&aux&&aux->canNotify())aux->subscribe(true,eventAux);
+   if(waitingForStudio()){
+     uint32_t retryAt=millis();
+     if(sendGreeting(hello,false)){
+       waitForStudio(retryAt,1200);
+       // Keep compatibility with peripherals requiring Write Request,
+       // but do not issue an extra greeting once a receipt has arrived.
+       if(!fastSetup&&waitingForStudio()&&greeting==1&&tx->canWriteNoResponse()&&tx->canWrite()){
+         if(sendGreeting(hello,true))retryAt=millis();
        }
+       waitForStudio(retryAt,5000);
      }
    }
  }
- while(peer->isConnected()&&(greeting!=2||!machineModel)&&millis()-waitFrom<3500)delay(10);
+ if(setupCanceled)return "등록 취소";
  if(machineModel==20)return "C8  Studio 모델이 아닙니다";
  if(!peer->isConnected()||greeting!=2||machineModel!=15){
    if(!q.alternate){lastSetup=address;warm=found.retrySetup=true;}

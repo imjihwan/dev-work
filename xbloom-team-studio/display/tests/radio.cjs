@@ -79,7 +79,7 @@ void xQueueReset(int){}
 struct {void printf(const char*,...){} } Serial;
 using Callback=void(*)(struct NimBLERemoteCharacteristic*,uint8_t*,size_t,bool);
 int mode=0;
-int enables=0,lookups=0;
+int enables=0,lookups=0,firstAt=0;
 struct Descriptor{
  std::string readValue(){return std::string(2,mode==10?0:1);}
 } cccd;
@@ -105,9 +105,15 @@ struct NimBLERemoteCharacteristic{
    if(b[3]!=0xa4)return true;
    const uint8_t expected[]={0x58,1,1,0xa4,0x1f,20,0,0,0,1,185,0,0,0,1,0,0,0,0xbd,0xd1};
    assert(len==20&&!memcmp(expected,b,20)&&mainCallback);
+   if(writes==1)firstAt=now;
+   if(writes==2)assert(now-firstAt>=5000);
+   if(mode==18){
+     assert(!response);
+     if(writes==1)return true;
+   }
    if(mode==5&&!extraCallback)return true;
    if(mode==10||mode==11){
-     if(writes==1){assert(!response);return true;}
+     if(writes<=2){assert(!response);return true;}
      assert(response&&extraCallback&&enables==(mode==10?2:1));
    }
    if(mode==1)return false;
@@ -120,7 +126,7 @@ struct NimBLERemoteCharacteristic{
    mainCallback(this,ack,7,true);
    if(mode!=5)mainCallback(this,ack+7,sizeof ack-7,true);
    // A Studio can deliver its info synchronously, before the write returns.
-   if(mode==0||mode==5||mode==6||mode==8||mode==9||(mode>=10&&mode<=13)||mode==16){
+   if(mode==0||mode==5||mode==6||mode==8||mode==9||(mode>=10&&mode<=13)||mode==16||mode==18){
      uint8_t info[67]={0x58,2,7,0x49,0x9e,67,0,0,0,0xc1};
      memcpy(info+10,mode==6?"J20ABCDEF5678":"J15ABCDEF1234",13);
      if(mode==8)memset(info+13,0,10);
@@ -181,7 +187,7 @@ int main(){
    auto err=discover(q,f);
    if(code){assert(err&&!strncmp(err,code,2)&&!f.verified);}
    else if(!*q.mac){assert(!err&&!device.up&&!writes&&!f.verified);}
-   else assert(!err&&device.up&&f.verified&&writes>=1&&writes<=2);
+   else assert(!err&&device.up&&f.verified&&writes>=1&&writes<=3);
  };
  started=false;check("S1",{});started=true;check("S2",{});check("S3",{other});
  auto second=serviceOnly;second.name="XBLOOM CAFE";
@@ -220,7 +226,7 @@ int main(){
  for(mode=2;mode<=4;mode++){check("C7",{});assert(writes==2);}
  mode=5;check(nullptr,{});assert(extraCallback&&device.target==a&&f.studio&&!strcmp(f.suffix,"1234"));
  mode=6;check("C8",{});assert(!f.studio&&!f.retrySetup);
- for(mode=7;mode<=9;mode++){check("C9",{});assert(!f.studio&&!*f.suffix&&writes==1);}
+ for(mode=7;mode<=9;mode++){check("C9",{});assert(!f.studio&&!*f.suffix&&writes==2);}
  assert(f.retrySetup);q.alternate=true;mode=5;check(nullptr,{});
  assert(!device.cleared&&!vendor.refreshed&&device.target==a&&f.studio);
  q.alternate=false;mode=2;check("C7",{});assert(f.retrySetup&&device.cleared);
@@ -229,12 +235,15 @@ int main(){
  assert(device.cleared&&vendor.refreshed);
  q.type=1;q.alternate=false;
  outCh.fast=true;
+ mode=18;int beforeRetry=connects;check(nullptr,{});
+ assert(connects==beforeRetry+1&&writes==2&&f.studio&&!reply);
+ puts("PASS: first command consumed on every fresh link, same ATT opcode retried after 5s without reconnect");
  for(mode=10;mode<=11;mode++){
-   int before=connects;check(nullptr,{});assert(f.studio&&writes==2&&connects==before+1);
+   int before=connects;check(nullptr,{});assert(f.studio&&writes==3&&connects==before+1);
  }
  mode=12;check(nullptr,{});assert(f.studio&&writes==1&&reportedMode==ModeUnknown);
  mode=13;check(nullptr,{});assert(f.studio&&writes==1);
- mode=14;check("C9",{});assert(writes==1&&!f.studio);
+ mode=14;check("C9",{});assert(writes==2&&!f.studio);
  mode=15;check("C5",{});assert(!writes&&lookups==1);
  mode=16;check(nullptr,{});assert(f.studio&&lookups==1&&writes==1);
  outCh.fast=false;
