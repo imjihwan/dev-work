@@ -38,12 +38,9 @@ function idle(s,k){
    if(end){
      pill(497,9,135,162,17,'#242526');type('처음으로',564,117,21,'#fff8ed');
    }else{
-     if(small)pill(452,6,183,k[0]==='a'?170:49,0,'#0a0c0e');
+     if(small)pill(452,4,183,46,0,'#0a0c0e');
      else if(k!=='help')pill(quickMenu?0:370,0,quickMenu?243:270,45,0,'#0a0c0e');
-     if(k[0]==='a'){
-       pill(454,60,177,112,18,'#302419');
-       type('추출 시작',542,105,25,'#fff8ed');type('1.5초 꾹 누르기',542,142,18,'#ffcb83');
-     }
+
      pill(x,y-20,w,40,20,'#282521');
      const aw=small?66:quickMenu?62:73;
      pill(x+w-aw-4,y-16,aw,32,16,'#ffce8c');
@@ -90,23 +87,32 @@ function go(k){
  const btn=(x,w,label,dest,long=false,y=0,h=180)=>{
  const b=document.createElement('button');b.style.top=y/1.8+'%';b.style.height=h/1.8+'%';b.style.left=x/6.4+'%';b.style.width=w/6.4+'%';b.setAttribute('aria-label',label);
  if(!long)b.onclick=()=>go(dest);else{
- let t=null;
- const cancel=()=>{clearInterval(hold);t=null;s.firstChild.src=frames[k]};
- const begin=()=>{
-   if(t!==null)return;t=performance.now();
-   hold=setInterval(()=>{
-     const ms=performance.now()-t;
-     if(ms>5500){cancel();tip('추출 시작','다시 눌러 주세요.');return}
-     const step=Math.min(10,Math.floor(ms/150));
-     if(step)s.firstChild.src=frames['press'+i+'-'+step];
-     if(step===10)tip('버튼에서 손을 떼세요','모의 추출이 시작됩니다.');
-   },40);
+ let gesture=null;
+ b.style.touchAction='none';
+ const pos=e=>{const r=s.getBoundingClientRect();return [Math.floor(640*(e.clientX-r.left)/r.width),Math.floor(180*(e.clientY-r.top)/r.height)]};
+ const cancel=()=>{gesture=null;if(s.contains(b))s.firstChild.src=frames[k]};
+ b.onpointerdown=e=>{
+   if(gesture||!e.isPrimary||e.button!==0){cancel();return}
+   const [x,y]=pos(e);
+   if(x<96||x>197||y<78||y>174)return;
+   gesture={id:e.pointerId,y,start:performance.now(),via:false};
+   b.setPointerCapture(e.pointerId);
  };
- b.onpointerdown=e=>{b.setPointerCapture(e.pointerId);begin()};
- b.onpointermove=e=>{const rect=b.getBoundingClientRect();if(t!==null&&(e.clientX<rect.left||e.clientX>rect.right||e.clientY<rect.top||e.clientY>rect.bottom))cancel()};
- b.onpointerup=()=>{if(t===null)return;const ms=performance.now()-t;cancel();if(ms>=1500&&ms<=5500)go(dest);else tip('추출 시작','1.5초 이상 누른 뒤 손을 떼세요.')};
- b.onpointercancel=cancel;b.oncontextmenu=e=>e.preventDefault();
- b.onkeydown=e=>{if(!e.repeat&&e.key==='Enter')begin()};b.onkeyup=e=>{if(e.key==='Enter')b.onpointerup()};b.onblur=cancel;
+ b.onpointermove=e=>{
+   if(!gesture||gesture.id!==e.pointerId)return;
+   const [x,y]=pos(e);
+   if(y<70||y>179||Math.abs(y-gesture.y)>45||x<88||x>=640){cancel();return}
+   if(x>=210&&x<=510)gesture.via=true;
+   const step=x>=535&&gesture.via?10:Math.max(0,Math.min(9,Math.round((x-143)/40)));
+   s.firstChild.src=frames[step?'press'+i+'-'+step:k];
+ };
+ b.onpointerup=e=>{
+   if(!gesture||gesture.id!==e.pointerId)return;
+   const [x,y]=pos(e);
+   const ok=gesture.via&&x>=535&&x<640&&y>=70&&y<=179&&Math.abs(y-gesture.y)<=45&&performance.now()-gesture.start<6000;
+   cancel();if(ok)go(dest);
+ };
+ b.onpointercancel=b.onlostpointercapture=cancel;b.oncontextmenu=e=>e.preventDefault();b.onblur=cancel;
  }s.append(b)};
  const i=+k.slice(1);s.onpointerdown=s.onpointerup=s.onpointermove=null;s.onclick=null;
 
@@ -153,7 +159,7 @@ function go(k){
  else if(k[0]==='r'){tip('추출 준비','상세 보기에서 주입 단계를 확인하세요. 준비 완료를 누르면 레시피가 전송됩니다.');btn(0,83,'뒤로',quick?'home':last);btn(83,370,'단계별 보기','p'+i,false,128,52);btn(453,187,'시간 연장',k,false,0,60);btn(453,187,'준비 완료','c'+i,false,60,120)}
  else if(k[0]==='p'){tip('단계별 보기','화면을 터치하면 레시피로 돌아갑니다.');btn(0,640,'뒤로','r'+i)}
  else if(k[0]==='c'){tip('레시피 전송 중','머신의 응답을 기다리는 단계입니다.');btn(0,83,'취소','r'+i);timer=setTimeout(()=>go('a'+i),1100)}
- else if(k[0]==='a'){tip('추출 시작','추출 시작을 1.5초 이상 누르고 손을 떼세요.');btn(0,83,'취소','r'+i);btn(453,187,'추출 시작','b'+i,true)}
+ else if(k[0]==='a'){tip('추출 시작','금색 화살표를 오른쪽 끝까지 밀고 초록색 체크가 보이면 손을 떼세요.');btn(0,83,'취소','r'+i);btn(96,535,'밀어서 추출 시작','b'+i,true,78,97)}
  else if(k[0]==='b'){tip('추출 중','주입량과 시간은 예시 값입니다. 4초 후 완료 화면으로 이동합니다.');btn(507,133,'중지','welcome');timer=setTimeout(()=>{recent=i;go('end')},4000)}
  else{tip('추출 완료','다음 분을 위해 사용한 필터를 버리고 드리퍼를 씻은 뒤 받침대에 남은 가루도 털어 주세요. 10초 동안 입력이 없으면 로고로 돌아갑니다.');btn(490,150,'처음','welcome');}
  if(k==='home'||k==='end'||k==='settings'||k==='help'||['a','m','d','i','p','r'].includes(k[0]))idle(s,k);
@@ -162,7 +168,15 @@ function go(k){
 go('welcome')
 </script></html>`;
 fs.writeFileSync(out+'S3-Long.html',demo);
-(async()=>{const b=await chromium.launch({channel:'chrome',headless:true});try{const page=await b.newPage({viewport:{width:720,height:500}});page.setDefaultTimeout(7000);await page.setContent(sheet);await page.screenshot({path:out+'flow.png',fullPage:true});await page.goto(pathToFileURL(path.resolve(out+'S3-Long.html')).href);for(let n of ['화면 터치','미디엄','Default Medium Roast','단계별 보기','뒤로','준비 완료'])await page.getByRole('button',{name:n,exact:true}).click();await page.getByRole('button',{name:'추출 시작'}).click({delay:1650});console.log(await page.innerText('#step'));await page.getByRole('button',{name:'중지'}).click();console.log(await page.innerText('#step'));await page.getByRole('button',{name:'재연결 체험'}).click();await page.getByText('재연결 중',{exact:true}).waitFor();await page.getByRole('button',{name:'화면 터치'}).waitFor({timeout:4000});console.log('reconnect preview passed');
+(async()=>{const b=await chromium.launch({channel:'chrome',headless:true});try{const page=await b.newPage({viewport:{width:720,height:500}});page.setDefaultTimeout(7000);await page.setContent(sheet);await page.screenshot({path:out+'flow.png',fullPage:true});await page.goto(pathToFileURL(path.resolve(out+'S3-Long.html')).href);for(let n of ['화면 터치','미디엄','Default Medium Roast','단계별 보기','뒤로','준비 완료'])await page.getByRole('button',{name:n,exact:true}).click();const slider=page.getByRole('button',{name:'밀어서 추출 시작'});
+await slider.waitFor();const panel=await page.locator('#screen').boundingBox();
+const move=(x,steps=1)=>page.mouse.move(panel.x+x*panel.width/640,panel.y+127*panel.height/180,{steps});
+await move(143);await page.mouse.down();await page.waitForTimeout(1650);await page.mouse.up();await slider.waitFor();
+for(const end of [375,585]){
+ await move(143);await page.mouse.down();await move(582,12);await move(end,6);await slider.waitFor();await page.mouse.up();
+ if(end===375)await slider.waitFor();
+}
+console.log('PASS: stationary hold, backing out, full slide with release');console.log(await page.innerText('#step'));await page.getByRole('button',{name:'중지'}).click();console.log(await page.innerText('#step'));await page.getByRole('button',{name:'재연결 체험'}).click();await page.getByText('재연결 중',{exact:true}).waitFor();await page.getByRole('button',{name:'화면 터치'}).waitFor({timeout:4000});console.log('reconnect preview passed');
 for(let n of ['화면 터치','전체'])await page.getByRole('button',{name:n,exact:true}).click();
 let r=await page.locator('#screen').boundingBox();await page.mouse.move(r.x+475,r.y+85);await page.mouse.down();await page.mouse.move(r.x+185,r.y+90,{steps:10});await page.mouse.up();await page.getByRole('button',{name:'Default Dark Roast'}).waitFor();await page.waitForTimeout(220);await page.getByRole('button',{name:'이전'}).click();await page.getByRole('button',{name:'Default Light Roast'}).waitFor();console.log('swipe and previous passed');
 await page.evaluate(()=>{recent=1;go('home')});await page.getByRole('button',{name:'최근 레시피'}).click();await page.getByRole('button',{name:'단계별 보기'}).click();await page.getByRole('button',{name:'뒤로'}).click();await page.getByRole('button',{name:'뒤로'}).click();await page.getByRole('button',{name:'최근 레시피'}).waitFor();console.log('quick access and details passed'); await page.evaluate(()=>{recent=-1;go('welcome')});

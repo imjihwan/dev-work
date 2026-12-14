@@ -39,7 +39,7 @@ static void go(Page p){
    if(searching)setupCanceled=true;
    pendingPeer="";directNext=alternateNext=false;
  }
- shortHold=false;prepSeconds=prepLimit/1000;
+ slidePassed=false;prepSeconds=prepLimit/1000;
  checkingSignal=false;cleanContact=false;
  if(p==BREWING){signalAt=lastProbe=millis();seenMeter=meterSeq;}
  if(p==MACHINE_BUSY)lastProbe=millis();
@@ -389,11 +389,7 @@ static void tapPanel(int x,uint32_t held,int y=100){
  case LOADING:if(x<83){if(phase==5)cancelBrew();else go(REVIEW);}break;
  case ARMED:
     if(x<83)cancelBrew();
-    else if(startInside(x,y)&&held<1500){shortHold=true;redraw=true;}
-    else if(startInside(x,y)&&held>=1500&&held<=5500&&stateCode==0x1f&&session&&linked()&&!overrun&&!uxQueueMessagesWaiting(states)){
-       brewAt=millis();water=-1;
-       if(sendPacket(Packet::control(0x42)))go(STARTING);else verifyMachine("시작 확인 불가");
-    }break;
+    break;
  case STARTING:case BREWING:if(x>=507)cancelBrew();break;
  case VERIFY:if(x>=488)queryMachine();break;
  case NOTICE:if(x>=490)go(WELCOME);break;
@@ -500,7 +496,11 @@ static void tickLink(){
 static void dragPanel(int x,int y){
  lastX=x;lastY=y;
  if(abs(firstY-y)>45)invalidTap=true;
- if(page==ARMED&&firstX>=453&&(!startInside(firstX,firstY)||!startInside(x,y)))invalidTap=true;
+ if(page==ARMED&&slideOrigin(firstX,firstY)){
+   if(y<70||y>179||x<88)invalidTap=true;
+   if(!invalidTap&&x>=210&&x<=510)slidePassed=true;
+   return;
+ }
  if(page==WELCOME&&onLogo(firstX,firstY)&&!onLogo(x,y))invalidTap=true;
  if(page==REVIEW&&firstX>=453&&((firstY<prepButtonY)!=(y<prepButtonY)))invalidTap=true;
  if(abs(firstX-x)>25){
@@ -510,6 +510,15 @@ static void dragPanel(int x,int y){
 }
 static void releasePanel(int origin,uint32_t held){
  if(invalidTap||(held>=6000&&page!=WELCOME)||(page==REVIEW&&origin>=453&&session&&!sendEnabledAtPress))return;
+ if(page==ARMED&&slideOrigin(origin,firstY)){
+   const bool ready=slideReady();
+   slidePassed=false;redraw=true;
+   if(ready&&stateCode==0x1f&&session&&linked()&&!overrun&&!uxQueueMessagesWaiting(states)){
+     brewAt=millis();water=-1;
+     if(sendPacket(Packet::control(0x42)))go(STARTING);else verifyMachine("시작 확인 불가");
+   }
+   return;
+ }
  if(swiping){
    int dx=lastX-origin;
    if(held<=1200&&abs(dx)>=55&&2*abs(dx)>3*abs(lastY-firstY))turnPage(dx<0?1:-1);
@@ -549,11 +558,11 @@ static void expireScreen(uint32_t now){
 }
 static void beginTouch(int x,int y,uint32_t now){
  bool dismiss=secondsLeft>0;
- if(page==ARMED)startTop=dismiss?prepButtonY:8;
+
  if(dismiss){secondsLeft=0;redraw=true;}
  sendEnabledAtPress=session;firstX=x;firstY=y;swiping=false;downAt=now;
  // Do not pass a tap on the timer through to the control it replaced.
- if(page==ARMED)shortHold=false;
+ slidePassed=false;
  // A double tap on a right-hand recipe card must not also load it into the machine.
  bool repeat=page==REVIEW&&x>=453&&y>=prepButtonY&&now-changed<400;
  invalidTap=repeat||(dismiss&&timerHit(x,y))||int32_t(now-ignoreUntil)<0;
@@ -631,14 +640,15 @@ static void panelLoop(){
    }
    redraw=true;
  }else if(firstX>=0&&now-lastSample>6000){firstX=-1;redraw=true;}
- if((page==ARMED||page==UNPAIR)&&firstX>=453&&millis()-painted>=45)redraw=true;
+ if(page==ARMED&&slideOrigin(firstX,firstY)&&millis()-painted>=30)redraw=true;
+ if(page==UNPAIR&&firstX>=453&&millis()-painted>=45)redraw=true;
  if(page==WELCOME&&millis()-painted>=40)redraw=true;
  expireScreen(millis());
  updateStandby();
  if(serialStatus()){
    auto stamp=time(nullptr);Serial.printf("kst_hour=%d clock_valid=%d backlight=%d\n",Night::hour(stamp),Night::valid(stamp),!asleep);
    Serial.printf("BLE searching=%d step=%d seen=%d matches=%d registered=%d rssi=%d connect_ms=%lu last=%s\n",searching,scanStep,scanSeen,scanMatches,!neverPaired,scanRssi,(unsigned long)lastConnectMs,linkHint.c_str());
-   Serial.printf("CoffeeDesk v4.6.11 uptime=%lu psram=%lu touch=%d storage=%d recipes=%d page=%d ble=%d frame_ms=%lu\n",
+   Serial.printf("CoffeeDesk v4.6.12 uptime=%lu psram=%lu touch=%d storage=%d recipes=%d page=%d ble=%d frame_ms=%lu\n",
      (unsigned long)millis(),(unsigned long)ESP.getPsramSize(),touchReady,storageOK,qty,int(page),session,(unsigned long)lastFrameMs);
    if(qty==3)Serial.printf("menu Default=%d 15g check: %u/%u/%u %u/%u/%u %u/%u/%u\n",
      (!strcmp(menu[0].name,"Default Light Roast")&&!strcmp(menu[1].name,"Default Medium Roast")&&!strcmp(menu[2].name,"Default Dark Roast")),menu[0].dose,menu[0].grind,menu[0].total(),menu[1].dose,menu[1].grind,menu[1].total(),menu[2].dose,menu[2].grind,menu[2].total());

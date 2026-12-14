@@ -140,8 +140,8 @@ int main(){
  snap(HOME,"featured.rgb");items[0]=0;items[1]=1;itemN=2;snap(MENUS,"taste.rgb");
  Recipe saved=menu[0];menu[0].ice=100;menu[0].grind=0;menu[0].bypass=60;menu[0].bypassTemp=90;snap(ARMED,"prep.rgb");snap(REVIEW,"iced-review.rgb");snap(POURS,"iced-pours.rgb");
  menu[0]=saved;menu[0].featured=false;menu[0].taste[0]=0;recent=0;
- shortHold=true;snap(ARMED,"short.rgb");shortHold=false;
- firstX=540;downAt=clockMs-960;snap(ARMED,"holding.rgb");downAt=clockMs-1600;snap(ARMED,"release.rgb");firstX=-1;
+ snap(ARMED,"short.rgb");
+ firstX=143;firstY=127;slidePassed=true;lastX=330;snap(ARMED,"holding.rgb");lastX=572;snap(ARMED,"release.rgb");firstX=-1;slidePassed=false;
  secondsLeft=4;snap(ARMED,"cancel-timer.rgb");secondsLeft=0;
  menu[1].ice=100;snap(DRINK,"drink.rgb");menu[1].ice=0;
  notice="중지 확인 불가";noticeLine="즉시 본체에서 정지하세요";snap(VERIFY,"verify.rgb");
@@ -161,7 +161,7 @@ int main(){
      }
    }
  }
- ${menu.map((r,i)=>`selected=${i};snap(REVIEW,"r${i}.rgb");snap(POURS,"p${i}.rgb");phase=3;snap(LOADING,"c${i}.rgb");snap(ARMED,"a${i}.rgb");firstX=541;for(int step=1;step<=10;step++){char name[24];snprintf(name,sizeof name,"press${i}-%d.rgb",step);downAt=clockMs-step*150;snap(ARMED,name);}firstX=-1;recent=menu[${i}].key();snap(HOME,"recent${i}.rgb");recent=0;snap(BREWING,"b${i}.rgb");`).join('\n')}
+ ${menu.map((r,i)=>`selected=${i};snap(REVIEW,"r${i}.rgb");snap(POURS,"p${i}.rgb");phase=3;snap(LOADING,"c${i}.rgb");snap(ARMED,"a${i}.rgb");firstX=143;firstY=127;slidePassed=true;for(int step=1;step<=10;step++){char name[24];snprintf(name,sizeof name,"press${i}-%d.rgb",step);lastX=143+step*40;snap(ARMED,name);}firstX=-1;recent=menu[${i}].key();snap(HOME,"recent${i}.rgb");recent=0;snap(BREWING,"b${i}.rgb");`).join('\n')}
  selected=0;water=24;snap(BREWING,"low.rgb");water=144;snap(BREWING,"next.rgb");clockMs+=120;snap(BREWING,"gauge.rgb");clockMs+=120;snap(BREWING,"gauge-end.rgb");
  notice="추출 완료";noticeLine="다음 분을 위해 필터 버리기, 드리퍼 씻기, 받침대 가루 털기를 부탁드려요";activity=millis();selected=0;snap(NOTICE,"end.rgb");
  secondsLeft=3;activity=clockMs-7300;snap(NOTICE,"end-timer.rgb");
