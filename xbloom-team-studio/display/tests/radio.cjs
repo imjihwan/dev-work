@@ -79,6 +79,10 @@ void xQueueReset(int){}
 struct {void printf(const char*,...){} } Serial;
 using Callback=void(*)(struct NimBLERemoteCharacteristic*,uint8_t*,size_t,bool);
 int mode=0;
+int enables=0,lookups=0;
+struct Descriptor{
+ std::string readValue(){return std::string(2,mode==10?0:1);}
+} cccd;
 Callback mainCallback=nullptr,extraCallback=nullptr;
 struct NimBLERemoteCharacteristic{
  int id;bool fast,write,notify,accept;
@@ -86,8 +90,13 @@ struct NimBLERemoteCharacteristic{
  bool canWriteNoResponse(){return fast;}
  bool canWrite(){return write;}
  bool canNotify(){return notify;}
- bool subscribe(bool,Callback cb){
-   if(id==0xffe2)mainCallback=cb;
+ Descriptor* getDescriptor(int uuid){
+   assert(id==0xffe2&&uuid==0x2902);
+   return mode==15||(mode==16&&!lookups)?nullptr:&cccd;
+ }
+ void getDescriptors(bool all){assert(all);++lookups;}
+ bool subscribe(bool,Callback cb,bool confirm=true){
+   if(id==0xffe2){assert(confirm);++enables;mainCallback=cb;}
    else extraCallback=cb;
    return accept;
  }
@@ -95,24 +104,35 @@ struct NimBLERemoteCharacteristic{
    writes++;reply=response;
    if(b[3]!=0xa4)return true;
    const uint8_t expected[]={0x58,1,1,0xa4,0x1f,20,0,0,0,1,185,0,0,0,1,0,0,0,0xbd,0xd1};
-   assert(len==20&&!memcmp(expected,b,20)&&mainCallback&&extraCallback);
+   assert(len==20&&!memcmp(expected,b,20)&&mainCallback);
+   if(mode==5&&!extraCallback)return true;
+   if(mode==10||mode==11){
+     if(writes==1){assert(!response);return true;}
+     assert(response&&extraCallback&&enables==(mode==10?2:1));
+   }
    if(mode==1)return false;
    uint8_t ack[]={0x58,2,7,0xa4,0x1f,12,0,0,0,0xc1,0x90,0xb8,
                   0x58,2,7,0x57,0x1f,16,0,0,0,0xc1,1,0,0,0,0x2d,0x33};
    if(mode==2)return true;
    if(mode==3)ack[10]^=1;
    if(mode==4){mainCallback(this,ack+12,16,true);return true;}
+   if(mode==14){ack[9]=0xc2;auto sum=checksum(ack,10);ack[10]=sum;ack[11]=sum>>8;}
    mainCallback(this,ack,7,true);
    if(mode!=5)mainCallback(this,ack+7,sizeof ack-7,true);
    // A Studio can deliver its info synchronously, before the write returns.
-   if(mode==0||mode==5||mode==6||mode==8||mode==9){
+   if(mode==0||mode==5||mode==6||mode==8||mode==9||(mode>=10&&mode<=13)||mode==16){
      uint8_t info[67]={0x58,2,7,0x49,0x9e,67,0,0,0,0xc1};
      memcpy(info+10,mode==6?"J20ABCDEF5678":"J15ABCDEF1234",13);
      if(mode==8)memset(info+13,0,10);
      uint16_t crc=checksum(info,65);info[65]=crc;info[66]=crc>>8;
      if(mode==9)info[66]^=1;
-     auto cb=mode==0?mainCallback:extraCallback;
-     cb(this,info,19,true);cb(this,info+19,48,true);
+     auto cb=mode==5?extraCallback:mainCallback;
+     if(mode==12){
+       info[5]=25;info[9]=0xc2;crc=checksum(info,23);info[23]=crc;info[24]=crc>>8;
+       cb(this,info,25,true);
+     }else if(mode==13){
+       cb(this,info,18,true);cb(this,info,67,true);
+     }else {cb(this,info,19,true);cb(this,info+19,48,true);}
    }
    return true;
  }
@@ -156,12 +176,12 @@ int main(){
  NimBLEAddress a{"ab:12:34:56:78:90",1}, b{"0a:12:34:56:78:91",0};
  NimBLEAdvertisedDevice named{a," xBloom 123456",false}, serviceOnly{b,"",true}, other{a,"Desk",false};
  auto check=[&](const char *code,std::initializer_list<NimBLEAdvertisedDevice> ads){
-   dropPeer();f={};writes=0;mainCallback=extraCallback=nullptr;
+   dropPeer();f={};writes=enables=lookups=0;mainCallback=extraCallback=nullptr;
    for(auto v:ads)scanner.ads[scanner.n++]=v;
    auto err=discover(q,f);
    if(code){assert(err&&!strncmp(err,code,2)&&!f.verified);}
    else if(!*q.mac){assert(!err&&!device.up&&!writes&&!f.verified);}
-   else assert(!err&&device.up&&f.verified&&writes==1);
+   else assert(!err&&device.up&&f.verified&&writes>=1&&writes<=2);
  };
  started=false;check("S1",{});started=true;check("S2",{});check("S3",{other});
  auto second=serviceOnly;second.name="XBLOOM CAFE";
@@ -197,7 +217,7 @@ int main(){
  inCh.accept=false;check("C5",{named});inCh.accept=true;
  q.direct=true;q.type=1;
  mode=1;check("C6",{});assert(writes==1);
- for(mode=2;mode<=4;mode++){check("C7",{});assert(writes==1);}
+ for(mode=2;mode<=4;mode++){check("C7",{});assert(writes==2);}
  mode=5;check(nullptr,{});assert(extraCallback&&device.target==a&&f.studio&&!strcmp(f.suffix,"1234"));
  mode=6;check("C8",{});assert(!f.studio&&!f.retrySetup);
  for(mode=7;mode<=9;mode++){check("C9",{});assert(!f.studio&&!*f.suffix&&writes==1);}
@@ -208,6 +228,17 @@ int main(){
  q.alternate=false;check("C7",{});q.alternate=true;q.type=0;mode=5;check(nullptr,{});
  assert(device.cleared&&vendor.refreshed);
  q.type=1;q.alternate=false;
+ outCh.fast=true;
+ for(mode=10;mode<=11;mode++){
+   int before=connects;check(nullptr,{});assert(f.studio&&writes==2&&connects==before+1);
+ }
+ mode=12;check(nullptr,{});assert(f.studio&&writes==1&&reportedMode==ModeUnknown);
+ mode=13;check(nullptr,{});assert(f.studio&&writes==1);
+ mode=14;check("C9",{});assert(writes==1&&!f.studio);
+ mode=15;check("C5",{});assert(!writes&&lookups==1);
+ mode=16;check(nullptr,{});assert(f.studio&&lookups==1&&writes==1);
+ outCh.fast=false;
+ puts("PASS: missing CCCD recovery, silent write recovered on same connection, C2 receipt, compact and interrupted info");
  puts("PASS: immediate info on either channel, one warm retry, no cache across address types, fresh identity required");
  mode=0;states=0;check(nullptr,{});assert(states==1&&device.target==a&&f.studio&&!strcmp(f.suffix,"1234"));
  puts("PASS: shared UUID and lookalikes excluded, late name, J15 required, J20/ACK only/truncated serial/bad CRC rejected");

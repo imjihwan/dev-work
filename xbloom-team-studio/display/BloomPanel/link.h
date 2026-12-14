@@ -28,9 +28,13 @@ static std::atomic<MachineMode> reportedMode{ModeUnknown};
 struct Receiver {
  uint8_t scratch[256];int used=0;
  void feed(uint8_t* bytes,size_t n){
+ // A truncated notification must not swallow the following intact reply.
+ // Only discard the partial frame for a new, independently verified frame.
+ if(used&&n>=12&&bytes[5]<=n&&notificationOK(bytes,bytes[5]))used=0;
  for(size_t i=0;i<n;i++){
    uint8_t c=bytes[i];if(!used&&c!=0x58)continue;
    scratch[used++]=c;
+   if((used==2&&c!=2)||(used==3&&c!=7)){used=c==0x58?1:0;continue;}
    if(used<9)continue;
    int size=scratch[5];
    if(size<12||scratch[6]||scratch[7]||scratch[8]){used=0;continue;}
@@ -39,13 +43,13 @@ struct Receiver {
    if(!notificationOK(scratch,size))continue;
    const uint16_t cmd=scratch[3]|(scratch[4]<<8);
    if(cmd==40521){
-     if(size>=67){
+     if(size>=25&&greeting!=0){
        const uint8_t *sn=scratch+10;
        if(!memcmp(sn,"J20",3))machineModel=20;
        if(!memcmp(sn,"J15",3)&&machineModel!=20){
          int len=3;
          while(len<13&&((sn[len]>='0'&&sn[len]<='9')||(sn[len]>='A'&&sn[len]<='Z')))len++;
-         if(len>=7&&(len==13||!sn[len]||sn[len]==' ')){
+         if(len==13||(size>=67&&len>=7&&(!sn[len]||sn[len]==' '))){
            uint32_t tail=0;memcpy(&tail,sn+len-4,4);
            serialTail=tail;machineModel=15;
          }
@@ -56,7 +60,7 @@ struct Receiver {
    }
    // 8100 is often an empty 12-byte ACK. 40521 is pushed after login on
    // Studio firmware. A scale reading or an unsolicited idle status is not an ACK.
-   if(cmd==8100||(cmd==40521&&size>=67)){
+   if(cmd==8100||(cmd==40521&&size>=25&&machineModel!=0)){
      int pending=1;greeting.compare_exchange_strong(pending,2);
    }
    if(size<13)continue;
@@ -150,6 +154,21 @@ static const char* scanForMachine(const Search &q,Found &found,NimBLEAddress &ad
  snprintf(found.name,sizeof found.name,"%s",candidates.name);
  return nullptr;
 }
+// NimBLE 2.6 subscribe() also returns true when it installed a local
+// callback but failed to find 0x2902. Require a descriptor on FFE2 and
+// an acknowledged enable write. Retry discovery once without a UUID filter.
+static bool listenStudio(NimBLERemoteCharacteristic* rx){
+ const NimBLEUUID cccd((uint16_t)0x2902);
+ if(!rx->getDescriptor(cccd)){
+   rx->getDescriptors(true);
+   if(!rx->getDescriptor(cccd))return false;
+ }
+ return rx->subscribe(true,eventBLE,true);
+}
+static bool sendGreeting(const Packet& hello,bool confirmed){
+ if(!peer->isConnected()||peer->getMTU()<hello.n+3)return false;
+ return tx->writeValue(hello.b,hello.n,!tx->canWriteNoResponse()||(confirmed&&tx->canWrite()));
+}
 static const char* discover(const Search &q,Found &found){
  // Only the immediately following recovery on the same address AND address
  // type may reuse discovery. Subscriptions and identity are always renewed.
@@ -214,17 +233,37 @@ static const char* discover(const Search &q,Found &found){
  if(!rx||!rx->canNotify())return "C4  상태 수신 채널 확인 실패";
  radioStep=5;
  primaryRx.used=auxRx.used=0;greeting=0;machineModel=0;serialTail=0;reportedMode=ModeUnknown;water=-1;overrun=false;xQueueReset(states);
- if(!rx->subscribe(true,eventBLE))return "C5  상태 알림 설정 실패";
- // Some firmware answers during the write itself on the second channel.
- if(aux&&aux->canNotify()&&peer->isConnected())aux->subscribe(true,eventAux);
+ if(!listenStudio(rx))return "C5  상태 알림 설정 실패";
+ // Start with the app's FFE2-only path. On a fresh recovery connection
+ // listen to both channels from the outset using the cached discovery.
+ if(fastSetup&&aux&&aux->canNotify()&&peer->isConnected())aux->subscribe(true,eventAux);
  radioStep=6;
  const Packet hello=Packet::handshake();
  const uint32_t sent=millis();
  greeting=1;
- if(!peer->isConnected()||peer->getMTU()<hello.n+3||
-    !tx->writeValue(hello.b,hello.n,!tx->canWriteNoResponse()))return "C6  등록 요청 전송 실패";
+ if(!sendGreeting(hello,false))return "C6  등록 요청 전송 실패";
  Serial.printf("BLE greeting after GATT connect: %lu ms\n",(unsigned long)(sent-connectedAt));
- while(peer->isConnected()&&(greeting!=2||!machineModel)&&millis()-sent<3500)delay(10);
+ uint32_t waitFrom=sent;
+ if(!fastSetup){
+   // A write command can be queued locally before the peripheral is ready.
+   // Keep this exact connection open. Never replay a recipe or brew command.
+   while(peer->isConnected()&&greeting==1&&millis()-sent<1200)delay(10);
+   if(peer->isConnected()&&machineModel==0){
+     if(aux&&aux->canNotify())aux->subscribe(true,eventAux);
+     if(greeting==1&&peer->isConnected()){
+       auto config=rx->getDescriptor(NimBLEUUID((uint16_t)0x2902));
+       if(!config)return "C5  상태 알림 설정 실패";
+       const auto flags=config->readValue();
+       if(greeting==1&&(flags.size()<2||!(flags.data()[0]&1))&&!listenStudio(rx))
+         return "C5  상태 알림 설정 실패";
+       if(greeting==1&&peer->isConnected()){
+         waitFrom=millis();
+         if(!sendGreeting(hello,true)&&greeting==1)waitFrom=sent;
+       }
+     }
+   }
+ }
+ while(peer->isConnected()&&(greeting!=2||!machineModel)&&millis()-waitFrom<3500)delay(10);
  if(machineModel==20)return "C8  Studio 모델이 아닙니다";
  if(!peer->isConnected()||greeting!=2||machineModel!=15){
    if(!q.alternate){lastSetup=address;warm=found.retrySetup=true;}

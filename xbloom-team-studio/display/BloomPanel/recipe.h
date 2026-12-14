@@ -100,7 +100,9 @@ struct Packet{
 };
 inline bool notificationOK(const uint8_t *b,int n){
  return n>=12&&n<256&&b[0]==0x58&&b[1]==2&&b[2]==7&&b[5]==n&&
-   !b[6]&&!b[7]&&!b[8]&&b[9]==0xc1&&checksum(b,n-2)==(b[n-2]|b[n-1]<<8);
+   !b[6]&&!b[7]&&!b[8]&&
+   (b[9]==0xc1||(b[9]==0xc2&&((b[3]==0xa4&&b[4]==0x1f)||(b[3]==0x49&&b[4]==0x9e))))&&
+   checksum(b,n-2)==(b[n-2]|b[n-1]<<8);
 }
 inline bool statusOK(const uint8_t *b,int n){return n>=13&&notificationOK(b,n);}
 enum MachineMode : uint8_t { ModeUnknown,ModePro,ModeAuto };
