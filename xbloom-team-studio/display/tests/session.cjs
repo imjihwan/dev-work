@@ -31,6 +31,8 @@ int states=1,results=2,requests=3,pdTRUE=1;
 int nowState=-1,water=0;uint32_t meterSeq=0;
 bool done=false,connected=false,searching=false,physical=false,overrun=false,storageOK=true;
 bool linked(){return connected&&physical&&!searching;}
+bool fits=true;
+bool recipeFitsLink(const Recipe&){return fits;}
 void dropPeer(){physical=false;}
 int xQueueReceive(int q,void*p,int){
  if(q==results&&done){done=false;*(Found*)p=found;return 1;}
@@ -59,6 +61,8 @@ void elapse(int n){now+=n;tickLink();}
 void foundPeer(const char* addr){
  assert(searching);found={};strcpy(found.mac,addr);found.type=1;found.matches=1;
  found.verified=*sent.mac!=0;
+ strcpy(found.name,"XBLOOM CAFE");
+ if(found.verified){found.studio=true;strcpy(found.suffix,"1234");}
  physical=found.verified;
  if(physical&&!strcmp(sent.mac,addr)&&page!=ADMIN)op[nw++]=0xa4;
  done=true;tickLink();
@@ -109,17 +113,33 @@ int main(){
  tapPanel(300,80);assert(page==IDENTIFY);tapPanel(520,80);
  assert(page==UNPAIR&&!candidateReady&&known.isEmpty()&&!session);
  tickLink();assert(searching&&sent.direct&&sent.type==1&&!strcmp(sent.mac,mac));
+ for(int i=0;i<2;i++){
+   found={};found.error="C1";found.failedConnect=true;found.reason=574;found.connectMs=123;
+   found.seen=-1;strcpy(found.mac,mac);found.type=1;done=true;tickLink();
+   assert(!session&&!nw&&known.isEmpty()&&strstr(linkHint.c_str(),"C1-574"));
+   if(!i){elapse(649);assert(!searching);elapse(1);assert(sent.direct&&sent.alternate);}
+   else {elapse(2999);assert(!searching);elapse(1);assert(!sent.direct&&!sent.alternate);}
+   assert(searching&&sent.type==1&&!strcmp(sent.mac,mac));
+ }
  found={};found.error="C7";found.seen=-1;done=true;tickLink();
  assert(!session&&known.isEmpty()&&!pendingPeer.isEmpty()&&page==UNPAIR);
  elapse(3100);assert(searching&&!sent.direct&&!strcmp(sent.mac,mac));
  tapPanel(40,80);assert(page==SETTINGS&&pendingPeer.isEmpty());
  foundPeer(mac);assert(!session&&!physical&&known.isEmpty());nw=0;
+ go(WELCOME);elapse(20000);foundPeer(mac);tapPanel(300,80);tapPanel(520,80);tickLink();
+ assert(searching&&!pendingPeer.isEmpty());
+ found={};found.error="C9  Studio";found.seen=-1;done=true;tickLink();
+ assert(!session&&known.isEmpty()&&pendingPeer.isEmpty()&&page==NOTICE&&!nw);
  go(WELCOME);elapse(20000);foundPeer(mac);assert(!physical&&candidateReady);
  tapPanel(300,80);elapse(15000);assert(page==IDENTIFY&&!searching&&!physical&&!nw);
  tapPanel(520,80);tickLink();assert(searching&&!session&&known.isEmpty());
  foundPeer(mac);assert(!strcmp(known.c_str(),mac));
  puts("PASS: no open BLE during human delay, direct connect after approval, silent peer retry, cancelled late result, verified save");
- assert(page==WELCOME&&session&&op[0]==0xa4&&nw==1);
+ assert(page==NOTICE&&registrationNotice&&session&&op[0]==0xa4&&nw==1);
+ assert(strstr(notice.c_str(),"Studio")&&strstr(noticeLine.c_str(),"1234")&&!strstr(deviceLabel.c_str(),mac));
+ now+=3000;expireScreen(now);assert(page==WELCOME&&!registrationNotice);
+ fits=false;go(REVIEW);beginLoad();assert(page==NOTICE&&nw==1&&!borrowedAuto);
+ fits=true;go(WELCOME);
  // Shared-machine interaction checks. Only this native harness can send to the mock.
  touchAt(320,132,550,650);assert(page==HOME&&nw==1);
  go(WELCOME);touchAt(320,63,550,3000);touchAt(385,108,300);assert(page==CLEAN);

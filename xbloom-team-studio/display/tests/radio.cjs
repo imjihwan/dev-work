@@ -13,6 +13,7 @@ console.log(`
 ${require('fs').readFileSync('BloomPanel/recipe.h','utf8').replace('#pragma once','')}
 #ifdef _WIN32
 #define strcasecmp _stricmp
+#define strncasecmp _strnicmp
 #endif
 struct String{
  char s[64];
@@ -27,13 +28,16 @@ struct NimBLEAddress{
  NimBLEAddress()=default;
  NimBLEAddress(const std::string& v,int t):type(t){snprintf(s,sizeof s,"%s",v.c_str());}
  uint8_t getType()const{return type;}
+ explicit operator uint64_t()const{uint64_t id=0;for(const char *p=s;*p;p++)id=id*131+*p;return id;}
  String toString()const{return s;}
  bool operator==(NimBLEAddress b)const{return type==b.type&&!strcmp(s,b.s);}
 };
 using NimBLEUUID=uint16_t;
 const NimBLEUUID svc=777;
 struct NimBLEAdvertisedDevice{
- NimBLEAddress a; const char *name;bool service;
+ NimBLEAddress a; const char *name;bool service;bool offers=true;
+ bool isConnectable()const{return offers;}
+ int getRSSI()const{return -56;}
  NimBLEAddress getAddress()const{return a;}
  String getName()const{return name;}
  bool isAdvertisingService(int u)const{return service&&u==svc;}
@@ -45,19 +49,24 @@ struct NimBLEScanCallbacks{
 static int now=0,connects=0,writes=0;bool started=true,wrong=false,full=false,refuse=false,reply=false;
 uint32_t millis(){return now;}
 struct Scan{
- NimBLEScanCallbacks *cb;NimBLEAdvertisedDevice ads[4];int n=0;
- void setScanCallbacks(NimBLEScanCallbacks *c,bool duplicates){cb=c;assert(duplicates);}
+ NimBLEScanCallbacks *cb;NimBLEAdvertisedDevice ads[4];int n=0,crowd=0;bool active=false;
+ void setScanCallbacks(NimBLEScanCallbacks *c,bool duplicates){cb=c;assert(!duplicates);}
+ void setMaxResults(int n){assert(!n);}
  void setLimitedOnly(bool b){assert(!b);}
- void setActiveScan(bool b){assert(b);}
+ void setActiveScan(bool b){active=b;}
  void setInterval(int){} void setWindow(int){}
- Scan getResults(int ms){
+ void getResults(int ms){
    if(started)now+=ms;
+   for(int i=0;i<crowd;i++){
+     char mac[18];snprintf(mac,sizeof mac,"00:00:00:00:%02x:%02x",i>>8,i&255);
+     NimBLEAdvertisedDevice d{{mac,0},"Desk",false};cb->onDiscovered(&d);cb->onResult(&d);
+   }
    for(int i=0;i<n;i++){
      cb->onDiscovered(&ads[i]);cb->onResult(&ads[i]);
      // Model a later advertisement replacing the name and service data.
      ads[i].name="";ads[i].service=false;
    }
-   return *this;
+   n=0;
  }
  int getCount(){return n;}
  NimBLEAdvertisedDevice* getDevice(int i){return &ads[i];}
@@ -79,9 +88,12 @@ struct NimBLERemoteCharacteristic{
  bool canNotify(){return notify;}
  bool subscribe(bool,Callback cb){
    if(id==0xffe2)mainCallback=cb;
-   else {extraCallback=cb;if(mode==5){
+   else {extraCallback=cb;if(mode==0||mode==5||mode==6||mode==8||mode==9){
      uint8_t info[67]={0x58,2,7,0x49,0x9e,67,0,0,0,0xc1};
+     memcpy(info+10,mode==6?"J20ABCDEF5678":"J15ABCDEF1234",13);
+     if(mode==8)memset(info+13,0,10);
      uint16_t crc=checksum(info,65);info[65]=crc;info[66]=crc>>8;
+     if(mode==9)info[66]^=1;
      cb(this,info,19,true);cb(this,info+19,48,true);
    }}
    return accept;
@@ -111,11 +123,15 @@ struct Service{
 struct Client{
  bool up=false;int mtu=185;NimBLEAddress target;Service *services[1]={&vendor};
  void setConnectTimeout(int){}
- void setConnectionParams(int,int,int,int){}
- bool connect(NimBLEAddress a){connects++;target=a;return up=!refuse;}
+ int interval=0,negotiations=0;bool mtuRefused=false;
+ void setConnectionParams(int interval,int,int,int){this->interval=interval;}
+ bool connect(NimBLEAddress a,bool clear,bool async,bool automaticMTU){
+   assert(clear&&!async&&!automaticMTU);connects++;target=a;now+=120;return up=!refuse;
+ }
+ bool exchangeMTU(){assert(up&&writes==1&&mtu==23);++negotiations;if(mtuRefused)return false;mtu=185;return true;}
  bool isConnected(){return up;}
  void disconnect(){up=false;}
- int getLastError(){return 0;}
+ int getLastError(){return refuse?574:2;}
  int getMTU(){return mtu;}
  Service* getService(int){return (wrong||full)?nullptr:&vendor;}
  auto& getServices(bool){return services;}
@@ -141,11 +157,33 @@ int main(){
    else assert(!err&&device.up&&f.verified&&writes==1);
  };
  started=false;check("S1",{});started=true;check("S2",{});check("S3",{other});
- check("S4",{named,serviceOnly});assert(!connects);
- check(nullptr,{named,named});assert(f.matches==1&&!strcmp(f.mac,a.s)&&f.type==1);
- check(nullptr,{serviceOnly});assert(!strcmp(f.mac,b.s)&&!connects);
- strcpy(q.mac,a.s);check("S3",{serviceOnly});check(nullptr,{serviceOnly,other});assert(device.target==a);
+ auto second=serviceOnly;second.name="XBLOOM CAFE";
+ check("S4",{named,second});assert(!connects);
+ auto closed=named;closed.offers=false;check("S5",{closed});assert(!connects);
+ scanner.crowd=184;check(nullptr,{named,named});
+ assert(f.seen==185&&f.matches==1&&f.rssi==-56&&scanner.active&&!connects);
+ scanner.crowd=300;check(nullptr,{named});assert(f.seen==256&&f.matches==1&&!connects);scanner.crowd=0;
+ check(nullptr,{named,named});assert(f.matches==1&&!strcmp(f.mac,a.s)&&f.type==1&&!strcmp(f.name,"xBloom 123456"));
+ check("S6",{serviceOnly});assert(!*f.mac&&!connects&&!*f.name);
+ auto addrName=serviceOnly;addrName.name=b.s;check("S3",{addrName});assert(!*f.name);
+ auto printer=serviceOnly;printer.name="Printer";check("S3",{printer});
+ auto similar=serviceOnly;similar.name="XBLOOMER";check("S3",{similar});
+ scanner.crowd=183;check(nullptr,{printer,named});scanner.crowd=0;
+ assert(f.seen==185&&f.matches==1&&!strcmp(f.mac,a.s)&&!connects&&!writes);
+ auto later=serviceOnly;later.name="XBLOOM CAFE";check(nullptr,{serviceOnly,later});assert(!strcmp(f.name,later.name));
+ strcpy(q.mac,a.s);check("S3",{serviceOnly});check("S3",{other,second});assert(!connects);
+ check(nullptr,{serviceOnly,named});assert(device.target==a);
+ assert(scanner.active&&device.interval==12&&device.negotiations==0);
  refuse=true;check("C1",{named});refuse=false;
+ assert(f.failedConnect&&f.reason==574&&f.connectMs==120&&!writes);
+ q.direct=q.alternate=true;q.type=1;device.mtu=23;check(nullptr,{});
+ assert(device.interval==24&&device.target==a&&device.negotiations==1&&device.mtu==185);
+ device.mtu=23;device.mtuRefused=true;check(nullptr,{});
+ assert(f.verified&&device.mtu==23&&device.negotiations==2);
+ connected=true;Recipe recipe={"House",7,15,62,100,3,{{45,93,30,2,35},{95,93,30,2,10},{100,91,30,2,0}}};
+ assert(!recipeFitsLink(recipe));device.mtu=185;assert(recipeFitsLink(recipe));
+ q.direct=q.alternate=false;device.mtuRefused=false;
+ puts("PASS: 185/301 devices, no connect for nonconnectable beacon, C1 reason, alternate timing, deferred MTU, no unfit recipe");
  wrong=true;check("C2",{named});wrong=false;
  full=true;outCh.fast=outCh.write=false;check("C3",{named});outCh.write=true;
  inCh.notify=false;check("C4",{named});inCh.notify=true;
@@ -153,8 +191,12 @@ int main(){
  q.direct=true;q.type=1;
  mode=1;check("C6",{});assert(writes==1);
  for(mode=2;mode<=4;mode++){check("C7",{});assert(writes==1);}
- mode=5;check(nullptr,{});assert(extraCallback&&device.target==a);
- mode=0;states=0;check(nullptr,{});assert(states==1&&device.target==a);
+ mode=5;check(nullptr,{});assert(extraCallback&&device.target==a&&f.studio&&!strcmp(f.suffix,"1234"));
+ mode=6;check("C8",{});assert(!f.studio);
+ for(mode=7;mode<=9;mode++){check("C9",{});assert(!f.studio&&!*f.suffix&&writes==1);}
+ mode=0;states=0;check(nullptr,{});assert(states==1&&device.target==a&&f.studio&&!strcmp(f.suffix,"1234"));
+ puts("PASS: shared UUID and lookalikes excluded, late name, J15 required, J20/ACK only/truncated serial/bad CRC rejected");
+ reportedMode=ModeUnknown;
  // Real payload offset. No update on a truncated or damaged notification.
  uint8_t autoInfo[67]={0x58,2,7,0x49,0x9e,67,0,0,0,0xc1};
  autoInfo[61]=0x91;autoInfo[62]=0x32;autoInfo[63]=0x78;autoInfo[64]=0x56;

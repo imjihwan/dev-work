@@ -13,6 +13,7 @@ static uint32_t retryDue=0,backoff=1000,opened=0;
 static uint32_t seenAt=0;
 static uint8_t addressType=0;
 static bool directNext=false;
+static bool alternateNext=false;
 static uint32_t signalAt=0,lastProbe=0,seenMeter=0;
 // Session-only ownership. Never restore a pre-existing Pro setting or replay
 // a mode command on a new BLE connection.
@@ -26,11 +27,12 @@ static void forgetMode(){
 }
 static bool flow(){return page>=LOADING&&page<=STOPPING;}
 static void go(Page p){
+ registrationNotice=false;
  if(p==MACHINE_BUSY)forgetMode();
  if((flow()||page==VERIFY)&&!(p>=LOADING&&p<=STOPPING)&&p!=VERIFY){
    setModeStep(borrowedAuto?ModeFinishing:ModeNormal);
  }
- if(p!=UNPAIR&&!pendingPeer.isEmpty()){pendingPeer="";directNext=false;}
+ if(p!=UNPAIR&&!pendingPeer.isEmpty()){pendingPeer="";directNext=alternateNext=false;}
  shortHold=false;prepSeconds=prepLimit/1000;
  checkingSignal=false;cleanContact=false;
  if(p==BREWING){signalAt=lastProbe=millis();seenMeter=meterSeq;}
@@ -74,6 +76,7 @@ static void resetRadio(const char* hint){
  // No pending command survives the session it came from.
  const bool checkAuto=borrowedAuto;
  forgetMode();
+ if(registrationNotice)go(WELCOME);
  if(page==STOPPING)verifyMachine("중지 확인 불가","즉시 본체에서 정지하세요");
  else if(flow()&&(page!=LOADING||phase==5))verifyMachine("신호 끊김");
  else if(page==LOADING)message("전송 중 연결 끊김");
@@ -91,32 +94,64 @@ static void serviceRadio(){
    if(step!=scanStep){scanStep=step;if(page==UNPAIR)redraw=true;}
    if(!xQueueReceive(results,&r,0))return;
    searching=false;scanStep=0;firstSearch=false;
-   if(r.seen>=0){scanSeen=r.seen;scanMatches=r.matches;}
+   if(r.seen>=0){scanSeen=r.seen;scanMatches=r.matches;scanRssi=r.rssi;}
    if(page==ADMIN){dropPeer();return;}
-   if(r.error){resetRadio(r.error);return;}
+   if(r.failedConnect){
+     char detail[80];
+     const char *hint=r.reason==13?"연결 시간 초과":r.reason==574?"무선 연결 실패":
+                      r.reason==15?"통신 장치 사용 중":r.reason==6?"메모리 부족":"머신 연결 실패";
+     snprintf(detail,sizeof detail,"C1-%d  %s",r.reason,hint);
+     lastConnectMs=r.connectMs;
+     resetRadio(detail);
+     // Only the same approved peer gets one quick retry. On the next
+     // failure re-check the advertisement and its address type.
+     const String& target=known.isEmpty()?pendingPeer:known;
+     if(!target.isEmpty()&&!strcmp(target.c_str(),r.mac)){
+       addressType=r.type;alternateNext=!alternateNext;
+       directNext=alternateNext;
+       if(directNext)retryDue=millis()+650;
+     }
+     return;
+   }
+   alternateNext=false;lastConnectMs=0;
+   if(r.error){
+     resetRadio(r.error);
+     if(!strncmp(r.error,"C8 ",3)&&!pendingPeer.isEmpty())message("등록할 수 없습니다","xBloom Studio를 선택하세요");
+     if(!strncmp(r.error,"C9 ",3)&&!pendingPeer.isEmpty())message("Studio 기종 미확인","C9  머신을 등록하지 않았습니다");
+     return;
+   }
    machine=r.mac;addressType=r.type;
    if(!r.verified){
-     if(machine.isEmpty()||!known.isEmpty()||!pendingPeer.isEmpty()){resetRadio("등록 주소 확인 필요");return;}
-     candidateReady=true;seenAt=millis();linkHint="";
+     if(machine.isEmpty()||!*r.name||!known.isEmpty()||!pendingPeer.isEmpty()){resetRadio("머신 다시 찾는 중");return;}
+     deviceName=r.name;candidateReady=true;seenAt=millis();linkHint="";
      if(page==UNPAIR||page==HOME||page==REVIEW){
        if(page==REVIEW)pairFromReview=true;
        go(IDENTIFY);
      }
      redraw=true;return;
    }
+   if(!r.studio){resetRadio("C9  Studio 기종 미확인");return;}
    connected=true;
    bool registering=known.isEmpty();
    if(!linked()||machine.isEmpty()||(registering?(page!=UNPAIR||pendingPeer!=machine):known!=machine)){
-     resetRadio("등록 주소 확인 필요");return;
+     resetRadio("머신 다시 찾는 중");return;
    }
    if(registering){
      if(nv.putString("peer",machine)!=machine.length()){
-       resetRadio("주소 저장 실패");message("주소 저장 실패");return;
+       resetRadio("머신 저장 실패");message("머신 저장 실패");return;
      }
      known=machine;neverPaired=false;pendingPeer="";
    }
+   char identity[72];
+   snprintf(identity,sizeof identity,"xBloom Studio  /  %s",r.suffix);
+   deviceLabel=identity;
    session=true;opened=millis();linkHint="";directNext=true;
-   if(page==UNPAIR&&(registering||pairFromReview))go(pairFromReview?REVIEW:WELCOME);
+   if(page==UNPAIR&&pairFromReview)go(REVIEW);
+   else if(registering){
+     char detail[96];
+     snprintf(detail,sizeof detail,"기기 번호 끝 네 자리  %s",r.suffix);
+     message("xBloom Studio 연결됨",detail);registrationNotice=true;
+   }
    redraw=true;
    return;
  }
@@ -132,7 +167,7 @@ static void serviceRadio(){
  }
  if(int32_t(millis()-retryDue)<0)return;
  Search q={};snprintf(q.mac,sizeof q.mac,"%s",known.isEmpty()?pendingPeer.c_str():known.c_str());
- q.direct=directNext&&*q.mac;q.type=addressType;
+ q.direct=directNext&&*q.mac;q.type=addressType;q.alternate=alternateNext;
  searching=xQueueSend(requests,&q,0)==pdTRUE;
  if(searching)directNext=false;
  if(searching&&page==UNPAIR){scanStep=1;redraw=true;}
@@ -151,6 +186,8 @@ static void beginLoad(){
     else message("자동 연결 중",linkHint.isEmpty()?String("연결 후 레시피를 다시 선택하세요"):linkHint);
     return;
  }
+ // Check the complete recipe before changing mode or sending any settings.
+ if(!recipeFitsLink(menu[selected])){message("전송 크기 제한","블루투스 연결을 확인하세요");return;}
  // Only a new idle response after stage 1 permits transmitting settings.
  setModeStep(ModeNormal);
   phase=1;lastTx=millis();water=-1;go(LOADING);
@@ -306,7 +343,7 @@ static void tapPanel(int x,uint32_t held,int y=100){
  case IDENTIFY:
    if(x<96)resetRadio("등록 취소");
    else if(x>=470&&candidateReady&&!machine.isEmpty()&&!searching){
-     pendingPeer=machine;candidateReady=false;directNext=true;retryDue=millis();
+     pendingPeer=machine;candidateReady=false;directNext=true;alternateNext=false;retryDue=millis();
      backoff=1000;linkHint="";go(UNPAIR);
    }break;
  case LOADING:if(x<83){if(phase==5)cancelBrew();else go(REVIEW);}break;
@@ -438,6 +475,7 @@ static void cleanTouch(int x,uint32_t now){
  firstX=-1;
 }
 static void expireScreen(uint32_t now){
+ if(registrationNotice&&page==NOTICE&&now-changed>=3000){go(WELCOME);return;}
  if(page==CLEAN){
    // A lost up-event must not strand a cased panel. Consume the tail of a wipe.
    if(now-changed>=cleanMs&&(!cleanContact||now-activity>=2500)){
@@ -552,8 +590,8 @@ static void panelLoop(){
  updateStandby();
  if(serialStatus()){
    auto stamp=time(nullptr);Serial.printf("kst_hour=%d clock_valid=%d backlight=%d\n",Night::hour(stamp),Night::valid(stamp),!asleep);
-   Serial.printf("BLE searching=%d step=%d seen=%d matches=%d registered=%d last=%s\n",searching,scanStep,scanSeen,scanMatches,!neverPaired,linkHint.c_str());
-   Serial.printf("CoffeeDesk v4.6.5 uptime=%lu psram=%lu touch=%d storage=%d recipes=%d page=%d ble=%d frame_ms=%lu\n",
+   Serial.printf("BLE searching=%d step=%d seen=%d matches=%d registered=%d rssi=%d connect_ms=%lu last=%s\n",searching,scanStep,scanSeen,scanMatches,!neverPaired,scanRssi,(unsigned long)lastConnectMs,linkHint.c_str());
+   Serial.printf("CoffeeDesk v4.6.6 uptime=%lu psram=%lu touch=%d storage=%d recipes=%d page=%d ble=%d frame_ms=%lu\n",
      (unsigned long)millis(),(unsigned long)ESP.getPsramSize(),touchReady,storageOK,qty,int(page),session,(unsigned long)lastFrameMs);
    if(qty==3)Serial.printf("menu Default=%d 15g check: %u/%u/%u %u/%u/%u %u/%u/%u\n",
      (!strcmp(menu[0].name,"Default Light Roast")&&!strcmp(menu[1].name,"Default Medium Roast")&&!strcmp(menu[2].name,"Default Dark Roast")),menu[0].dose,menu[0].grind,menu[0].total(),menu[1].dose,menu[1].grind,menu[1].total(),menu[2].dose,menu[2].grind,menu[2].total());

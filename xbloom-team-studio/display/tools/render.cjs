@@ -112,6 +112,8 @@ int main(){
  modeStep=ModeEntering;snap(LOADING,"mode-pro.rgb");modeStep=ModeNormal;phase=0;
  neverPaired=true;scanSeen=14;scanMatches=0;linkHint="S3  xBloom 신호 없음";snap(UNPAIR,"scan-empty.rgb");
  scanStep=2;scanMatches=1;linkHint="C3  명령 전송 채널 확인 실패";snap(UNPAIR,"scan-channel.rgb");
+ scanRssi=-66;lastConnectMs=5510;linkHint="C1-13  연결 시간 초과";snap(UNPAIR,"scan-timeout.rgb");
+ scanRssi=0;lastConnectMs=0;
  scanStep=0;linkHint="";neverPaired=false;firstSearch=true;
  snap(WELCOME,"search.rgb");assert(!memcmp(start,pixels,sizeof start));
  candidateReady=true;neverPaired=true;
@@ -175,7 +177,9 @@ int main(){
  }
  secondsLeft=0;prepSeconds=180;changed=activity=clockMs-1200;
  selected=0;
- machine=known="A1:B2:C3:D4:E5:F6";snap(IDENTIFY,"machine.rgb");snap(UNPAIR,"unpair.rgb");
+ machine=known="A1:B2:C3:D4:E5:F6";deviceName="XBLOOM ABC123";deviceLabel="xBloom Studio  /  C123";
+ snap(IDENTIFY,"machine.rgb");snap(UNPAIR,"unpair.rgb");
+ notice="xBloom Studio 연결됨";noticeLine="기기 번호 끝 네 자리  C123";snap(NOTICE,"machine-verified.rgb");
  neverPaired=true;firstSearch=true;scanStep=2;snap(UNPAIR,"help.rgb");scanStep=0;neverPaired=false;
  phoneMode=false;ssid="NCAX-1234";pass="AB123456";snap(ADMIN,"wifi.rgb");
  notice="머신 상태 확인";noticeLine="본체를 Pro 모드로 전환하세요";snap(NOTICE,"error.rgb");

@@ -7,10 +7,14 @@ static int phase=0;static uint8_t stateCode=0;
 enum ModeStep{ModeNormal,ModeChecking,ModeEntering,ModeFinishing,ModeReturning};
 static ModeStep modeStep=ModeNormal;
 static String notice,noticeLine,machine,known,linkHint;
+static String deviceName,deviceLabel;
+static bool registrationNotice=false;
 static bool candidateReady=false;
 static String pendingPeer;
 static bool redraw=true,session=false,firstSearch=true;
 static int scanSeen=0,scanMatches=0,scanStep=0;
+static int scanRssi=0;
+static uint32_t lastConnectMs=0;
 static const char* scanLabel(){
  switch(scanStep){
    case 1:return "블루투스 준비 중";
@@ -409,7 +413,7 @@ static void preparation(const Recipe& r){
    }else{
      tile(454,prepButtonY,177,112,card,lineColor,16);
      label(542,99,candidateReady?"머신 등록":"연결 확인",23,gold);
-     label(542,138,candidateReady?"주소 확인":"검색 상태 보기",17,cream,157);
+     label(542,138,candidateReady?"머신 연결하기":"검색 상태 보기",17,cream,157);
    }
  }else if(page==LOADING){
    tile(454,8,177,164);
@@ -697,20 +701,25 @@ static void showScreen(){
    break;
  case SETTINGS:showSettings();break;
  case IDENTIFY:
-   side(6,87,"취소");label(282,58,"머신 등록",24,cream);
-   label(282,101,machine,26,gold,342);label(282,143,"우리 머신의 주소를 확인하세요",20,dim,345);
-   side(473,158,"등록",gold);break;
+   side(6,87,"취소");label(282,51,"xBloom 후보 1대 발견",19,dim,343);
+   label(282,92,deviceName,27,cream,340);
+   label(282,136,"연결 후 기종을 자동 확인합니다",18,gold,345);
+   side(473,158,"연결",gold);break;
  case UNPAIR:
    side(6,87,"뒤로");
    if(neverPaired||pairFromReview){
      leftText(115,55,scanLabel(),23,gold,341);
-     leftText(115,97,linkHint.length()?linkHint:pendingPeer.length()?pendingPeer:String("머신 전원과 앱 연결을 확인하세요"),20,cream,342);
-     char info[80];snprintf(info,sizeof info,"최근 검색   주변 기기 %d   /   %s %d%s",scanSeen,neverPaired?"xBloom":"등록 머신",scanMatches,scanMatches>=2?"+":"");
+     leftText(115,97,linkHint.length()?linkHint:pendingPeer.length()?(deviceName.length()?deviceName:String("xBloom 기기 확인 중")):String("머신 전원과 앱 연결을 확인하세요"),20,cream,342);
+     char info[96];
+     if(scanMatches==1&&scanRssi<0){
+       if(lastConnectMs)snprintf(info,sizeof info,"신호 %d dBm   /   시도 %lu ms",scanRssi,(unsigned long)lastConnectMs);
+       else snprintf(info,sizeof info,"후보 1대   /   신호 %d dBm",scanRssi);
+     }else snprintf(info,sizeof info,"최근 검색   주변 기기 %d%s   /   %s %d%s",scanSeen,scanSeen>=256?"+":"",neverPaired?"후보":"등록 머신",scanMatches,scanMatches>=2?"+":"");
      leftText(115,139,firstSearch?"검색 결과를 기다리고 있습니다":info,17,dim,343);
      side(467,164,scanStep?"확인 중":"다시 검색",scanStep?card:gold);
    }else{
      label(278,58,"머신 등록 해제",24,cream);
-     label(278,102,known,26,gold,340);
+     label(278,102,deviceLabel.length()?deviceLabel:String("등록된 xBloom"),24,gold,340);
      label(278,143,session||!linkHint.length()?String("레시피는 유지됩니다"):linkHint,19,dim,343);
      int held=firstX>=463&&!invalidTap?int(millis()-downAt):0;
      tile(467,10,163,160,0x351e1e,0x763938);
