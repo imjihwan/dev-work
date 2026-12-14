@@ -10,15 +10,19 @@ static bool syncClock(uint32_t epoch){
 }
 #include "phone.h"
 static uint32_t retryDue=0,backoff=1000,opened=0;
+static uint32_t seenAt=0;
+static uint8_t addressType=0;
+static bool directNext=false;
 static uint32_t signalAt=0,lastProbe=0,seenMeter=0;
 static bool flow(){return page>=LOADING&&page<=STOPPING;}
 static void go(Page p){
+ if(p!=UNPAIR&&!pendingPeer.isEmpty()){pendingPeer="";directNext=false;}
  shortHold=false;prepSeconds=prepLimit/1000;
  checkingSignal=false;cleanContact=false;
  if(p==BREWING){signalAt=lastProbe=millis();seenMeter=meterSeq;}
  if(p==MACHINE_BUSY)lastProbe=millis();
  if(p!=BREWING)ringShown=ringTarget=ringFrom=-1;
- if(p==WELCOME)pairFromReview=false;page=p;activity=changed=millis();redraw=true;firstX=-1;ignoreUntil=millis()+(p==ARMED||p==IDENTIFY||p==STARTING?230:130);
+ if(p==WELCOME||p==REVIEW||p==SETTINGS)pairFromReview=false;page=p;activity=changed=millis();redraw=true;firstX=-1;ignoreUntil=millis()+(p==ARMED||p==IDENTIFY||p==STARTING?230:130);
  swiping=invalidTap=false;pageMotion=0;
  secondsLeft=0;if(p!=STOPPING)returning=false;
 }
@@ -57,44 +61,73 @@ static void resetRadio(const char* hint){
  else if(page==LOADING)message("전송 중 연결 끊김");
  else if(page==VERIFY)redraw=true;
  else if(page==IDENTIFY)go(pairFromReview?REVIEW:WELCOME);
- session=connected=false;phase=0;stateCode=0;water=-1;
+ candidateReady=session=connected=false;phase=0;stateCode=0;water=-1;
  dropPeer();xQueueReset(states);overrun=false;machine="";linkHint=hint;
- retryDue=millis()+backoff;backoff=min(uint32_t(15000),backoff*2);firstSearch=false;redraw=true;
-}
-static void openSession(){
- // A4 is the only automatic write. It subscribes a new link as an app
- // session; no recipe, execute, cancel or mode switch is sent on reconnect.
- Packet f;f.b[10]=185;f.b[14]=1;f.n=18;f.finish(0xa4);
- if(!sendPacket(f)){resetRadio("통신 재시도 중");return;}
- session=true;opened=millis();linkHint="";redraw=true;
+ retryDue=millis()+(page==UNPAIR?3000:backoff);backoff=min(uint32_t(15000),backoff*2);firstSearch=false;redraw=true;
 }
 static void serviceRadio(){
  Found r;
  if(searching){
+   int step=radioStep.load();
+   if(step!=scanStep){scanStep=step;if(page==UNPAIR)redraw=true;}
    if(!xQueueReceive(results,&r,0))return;
-   searching=false;
+   searching=false;scanStep=0;firstSearch=false;
+   if(r.seen>=0){scanSeen=r.seen;scanMatches=r.matches;}
    if(page==ADMIN){dropPeer();return;}
    if(r.error){resetRadio(r.error);return;}
-   connected=true;machine=r.mac;
-   if(!linked()||(!known.isEmpty()&&known!=machine)){resetRadio("등록 주소 확인 필요");return;}
-   if(!known.isEmpty())openSession();
+   machine=r.mac;addressType=r.type;
+   if(!r.verified){
+     if(machine.isEmpty()||!known.isEmpty()||!pendingPeer.isEmpty()){resetRadio("등록 주소 확인 필요");return;}
+     candidateReady=true;seenAt=millis();linkHint="";
+     if(page==UNPAIR||page==HOME||page==REVIEW){
+       if(page==REVIEW)pairFromReview=true;
+       go(IDENTIFY);
+     }
+     redraw=true;return;
+   }
+   connected=true;
+   bool registering=known.isEmpty();
+   if(!linked()||machine.isEmpty()||(registering?(page!=UNPAIR||pendingPeer!=machine):known!=machine)){
+     resetRadio("등록 주소 확인 필요");return;
+   }
+   if(registering){
+     if(nv.putString("peer",machine)!=machine.length()){
+       resetRadio("주소 저장 실패");message("주소 저장 실패");return;
+     }
+     known=machine;neverPaired=false;pendingPeer="";
+   }
+   session=true;opened=millis();linkHint="";directNext=true;
+   if(page==UNPAIR&&(registering||pairFromReview))go(pairFromReview?REVIEW:WELCOME);
    redraw=true;
    return;
  }
  if(page==ADMIN||!storageOK)return;
+ if(candidateReady){
+   if(page==IDENTIFY||millis()-seenAt<60000)return;
+   candidateReady=false;machine="";
+ }
  if(connected){
    if(!linked()||overrun){resetRadio("자동 재연결 중");return;}
    if(session&&millis()-opened>10000)backoff=1000;
    return;
  }
  if(int32_t(millis()-retryDue)<0)return;
- Search q={};snprintf(q.mac,sizeof q.mac,"%s",known.c_str());
+ Search q={};snprintf(q.mac,sizeof q.mac,"%s",known.isEmpty()?pendingPeer.c_str():known.c_str());
+ q.direct=directNext&&*q.mac;q.type=addressType;
  searching=xQueueSend(requests,&q,0)==pdTRUE;
+ if(searching)directNext=false;
+ if(searching&&page==UNPAIR){scanStep=1;redraw=true;}
+}
+static void inspectMachine(bool fromReview){
+ pairFromReview=fromReview;
+ if(candidateReady){go(IDENTIFY);return;}
+ if(!searching&&!connected)retryDue=millis();
+ go(UNPAIR);
 }
 static void beginLoad(){
  if(occupied){go(MACHINE_BUSY);return;}
  if(!session||!linked()){
-    if(connected&&known.isEmpty())go(IDENTIFY);
+    if(candidateReady)go(IDENTIFY);
     else message("자동 연결 중",linkHint.isEmpty()?String("연결 후 레시피를 다시 선택하세요"):linkHint);
     return;
  }
@@ -136,7 +169,7 @@ static void tapPanel(int x,uint32_t held,int y=100){
      if(held>=logoHoldMs&&onLogo(x,y))go(SETTINGS);
    }
    else if(occupied)go(MACHINE_BUSY);
-   else if(connected&&known.isEmpty())go(IDENTIFY);
+   else if(candidateReady)go(IDENTIFY);
    else if(!qty)message("첫 레시피를 등록하세요","로고를 3초간 눌러 관리");
    else go(HOME);
    break;
@@ -145,13 +178,15 @@ static void tapPanel(int x,uint32_t held,int y=100){
    if(x<160)enterDesk(true);
    else if(x<320)enterDesk(false);
    else if(x<480)go(CLEAN);
-   else go(UNPAIR);
+   else inspectMachine(false);
    break;
  case MACHINE_BUSY:if(x<106)go(WELCOME);break;
  case CLEAN:break;
  case UNPAIR:
-   if(x<98)go(SETTINGS);
-   else if(x>=463&&!neverPaired&&held>=3000){
+   if(x<98)go(pairFromReview?REVIEW:SETTINGS);
+   else if(neverPaired||pairFromReview){
+     if(x>=467&&!searching&&!connected)retryDue=millis();
+   }else if(x>=467&&held>=3000){
      if(nv.remove("peer"))ESP.restart();else message("등록 해제 실패");
    }
    break;
@@ -185,15 +220,15 @@ static void tapPanel(int x,uint32_t held,int y=100){
    else if(x>=453){
      if(y<prepButtonY){activity=millis();redraw=true;break;}
      if(session&&linked())beginLoad();
-     else if(connected&&known.isEmpty()){pairFromReview=true;go(IDENTIFY);}
+     else inspectMachine(true);
    }else if(y>=128)go(POURS);
    break;
  case POURS:go(REVIEW);break;
  case IDENTIFY:
-   if(x<96){resetRadio("등록 취소");go(pairFromReview?REVIEW:WELCOME);}
-   else if(x>=470&&linked()&&!machine.isEmpty()){
-     if(nv.putString("peer",machine)!=machine.length()){message("주소 저장 실패");break;}
-     known=machine;neverPaired=false;openSession();if(!session)message("등록 후 재연결 중");else go(pairFromReview?REVIEW:WELCOME);
+   if(x<96)resetRadio("등록 취소");
+   else if(x>=470&&candidateReady&&!machine.isEmpty()&&!searching){
+     pendingPeer=machine;candidateReady=false;directNext=true;retryDue=millis();
+     backoff=1000;linkHint="";go(UNPAIR);
    }break;
  case LOADING:if(x<83){if(phase==5)cancelBrew();else go(REVIEW);}break;
  case ARMED:
@@ -437,7 +472,8 @@ static void panelLoop(){
  updateStandby();
  if(serialStatus()){
    auto stamp=time(nullptr);Serial.printf("kst_hour=%d clock_valid=%d backlight=%d\n",Night::hour(stamp),Night::valid(stamp),!asleep);
-   Serial.printf("CoffeeDesk v4.6.2 uptime=%lu psram=%lu touch=%d storage=%d recipes=%d page=%d ble=%d frame_ms=%lu\n",
+   Serial.printf("BLE searching=%d step=%d seen=%d matches=%d registered=%d last=%s\n",searching,scanStep,scanSeen,scanMatches,!neverPaired,linkHint.c_str());
+   Serial.printf("CoffeeDesk v4.6.4 uptime=%lu psram=%lu touch=%d storage=%d recipes=%d page=%d ble=%d frame_ms=%lu\n",
      (unsigned long)millis(),(unsigned long)ESP.getPsramSize(),touchReady,storageOK,qty,int(page),session,(unsigned long)lastFrameMs);
    if(qty==3)Serial.printf("menu Default=%d 15g check: %u/%u/%u %u/%u/%u %u/%u/%u\n",
      (!strcmp(menu[0].name,"Default Light Roast")&&!strcmp(menu[1].name,"Default Medium Roast")&&!strcmp(menu[2].name,"Default Dark Roast")),menu[0].dose,menu[0].grind,menu[0].total(),menu[1].dose,menu[1].grind,menu[1].total(),menu[2].dose,menu[2].grind,menu[2].total());

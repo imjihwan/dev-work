@@ -16,7 +16,7 @@ const groups={m1:[0],m2:[1],m4:[2],m7:[0,1],m8:[2]};
 const names=['Default Light Roast','Default Medium Roast','Default Dark Roast'];
 let quick=false;let last='m2',timer,hold,idleTimer,recent=-1;
 function idle(s,k){
- const duration=k[0]==="r"?180000:["a","p","m"].includes(k[0])?30000:10000;
+ const duration=k==='help'?60000:k[0]==="r"?180000:["a","p","m"].includes(k[0])?30000:10000;
  let deadline=performance.now()+duration;
  const bar=document.createElement('canvas');
  bar.width=640;bar.height=180;
@@ -119,6 +119,7 @@ function go(k){
  start.onpointercancel=()=>{cancelled=true;t=0};
  start.onclick=e=>{const ms=t?performance.now()-t:0;t=0;if(!e.detail||(!cancelled&&ms<(logo?500:3000)))go('home');else if(!cancelled&&logo&&ms>=3000&&onLogo(e))go('settings')};start.oncontextmenu=e=>e.preventDefault()}
  else if(k==='settings'){tip('관리 설정','레시피 관리에서 연결 코드를 볼 수 있습니다. 화면 청소를 선택하면 30초간 터치가 잠깁니다.');btn(0,96,'닫기','welcome',false,0,46);btn(0,160,'레시피 관리','phone',false,46,134);btn(160,160,'직접 편집','wifi',false,46,134);btn(320,160,'화면 청소','clean46',false,46,134);btn(480,160,'머신','help',false,46,134)}
+ else if(k==='help'){tip('머신 검색 예시','실제 패널에서 주변 기기와 xBloom 신호를 확인합니다.');btn(0,98,'뒤로','settings')}
  else if(k==='clean46'){
   tip('화면 청소','잠금이 풀리면 자동으로 대기 화면으로 돌아갑니다.');
   const cv=document.createElement('canvas');cv.width=640;cv.height=180;cv.style.cssText='position:absolute;inset:0;width:100%;height:100%;touch-action:none';s.append(cv);

@@ -22,8 +22,8 @@ struct String {
 ${recipe.replace('#pragma once','')}
 static uint32_t now=100;
 uint32_t millis(){return now;}
-struct Search {char mac[18];};
-struct Found {char mac[18]; const char *error;};
+${read('link.h').match(/struct Search [^\n]+\r?\nstruct Found [^\n]+/)[0]}
+struct {int value=0;int load()const{return value;}} radioStep;
 Search sent={}; Found found={};
 int states=1,results=2,requests=3,pdTRUE=1;
 int nowState=-1,water=0;uint32_t meterSeq=0;
@@ -50,7 +50,11 @@ ${ui.slice(ui.indexOf('static uint32_t retryDue'),ui.indexOf('static void panelS
 void rx(int s){nowState=s;tickLink();}
 void elapse(int n){now+=n;tickLink();}
 void foundPeer(const char* addr){
- assert(searching);found={};strcpy(found.mac,addr);physical=done=true;tickLink();
+ assert(searching);found={};strcpy(found.mac,addr);found.type=1;found.matches=1;
+ found.verified=*sent.mac!=0;
+ physical=found.verified;
+ if(physical&&!strcmp(sent.mac,addr)&&page!=ADMIN)op[nw++]=0xa4;
+ done=true;tickLink();
 }
 void touchAt(int x,int y,int wait,int held=80,int dy=0){
  now+=wait;activity=now;beginTouch(x,y,now);dragPanel(x,y+dy);
@@ -76,8 +80,38 @@ int main(){
  assert(arcPercent(-1,350)==-1);
  puts("PASS: progress interpolation, downward corrections and unknown water");
  const char* mac="12:34:56:78:90:ab";
- tickLink();foundPeer(mac);assert(connected&&!session&&nw==0);
+ tickLink();assert(searching);radioStep.value=2;tickLink();assert(scanStep==2);
+ found={};found.error="S3";found.seen=23;done=true;tickLink();
+ assert(!searching&&!session&&scanSeen==23&&!scanMatches&&!strcmp(linkHint.c_str(),"S3"));
+ go(SETTINGS);tapPanel(530,80);assert(page==UNPAIR&&idleLimit(page)>=30000);
+ tickLink();assert(searching);found={};found.error="C1";found.seen=12;found.matches=1;done=true;tickLink();
+ assert(!connected&&!searching&&page==UNPAIR&&!strcmp(linkHint.c_str(),"C1"));
+ tapPanel(550,80);tickLink();assert(searching);beginTouch(540,90,now+500);
+ foundPeer(mac);assert(page==IDENTIFY&&firstX==-1&&!session&&nw==0);
+ tapPanel(40,80);assert(page==WELCOME&&!connected);
+ go(REVIEW);tapPanel(540,80);assert(page==UNPAIR&&pairFromReview);
+ tapPanel(40,80);assert(page==REVIEW&&!pairFromReview);
+ tapPanel(540,80);tickLink();foundPeer(mac);assert(page==IDENTIFY&&pairFromReview&&nw==0);
+ tapPanel(40,80);assert(page==REVIEW&&!connected&&!pairFromReview);
+ go(HOME);elapse(20000);foundPeer(mac);assert(page==IDENTIFY&&!session&&nw==0);
+ tapPanel(40,80);go(REVIEW);elapse(20000);foundPeer(mac);
+ assert(page==IDENTIFY&&pairFromReview&&!session&&nw==0);
+ tapPanel(40,80);assert(page==REVIEW);
+ go(WELCOME);elapse(20000);foundPeer(mac);assert(candidateReady&&!physical&&!session&&nw==0);
+ puts("PASS: failed scan and link, manual retry, no automatic registration, review and cancel");
  tapPanel(300,80);assert(page==IDENTIFY);tapPanel(520,80);
+ assert(page==UNPAIR&&!candidateReady&&known.isEmpty()&&!session);
+ tickLink();assert(searching&&sent.direct&&sent.type==1&&!strcmp(sent.mac,mac));
+ found={};found.error="C7";found.seen=-1;done=true;tickLink();
+ assert(!session&&known.isEmpty()&&!pendingPeer.isEmpty()&&page==UNPAIR);
+ elapse(3100);assert(searching&&!sent.direct&&!strcmp(sent.mac,mac));
+ tapPanel(40,80);assert(page==SETTINGS&&pendingPeer.isEmpty());
+ foundPeer(mac);assert(!session&&!physical&&known.isEmpty());nw=0;
+ go(WELCOME);elapse(20000);foundPeer(mac);assert(!physical&&candidateReady);
+ tapPanel(300,80);elapse(15000);assert(page==IDENTIFY&&!searching&&!physical&&!nw);
+ tapPanel(520,80);tickLink();assert(searching&&!session&&known.isEmpty());
+ foundPeer(mac);assert(!strcmp(known.c_str(),mac));
+ puts("PASS: no open BLE during human delay, direct connect after approval, silent peer retry, cancelled late result, verified save");
  assert(page==WELCOME&&session&&op[0]==0xa4&&nw==1);
  // Shared-machine interaction checks. Only this native harness can send to the mock.
  touchAt(320,132,550,650);assert(page==HOME&&nw==1);
@@ -228,7 +262,8 @@ int main(){
  tapPanel(320,60,134);assert(page==MENUS&&group==3&&itemN==1);
  tapPanel(230,90);assert(page==REVIEW&&nw==prevSend);
  physical=false;tickLink();assert(page==REVIEW&&!session&&!connected&&nw==prevSend);
- tapPanel(500,50);assert(page==REVIEW&&nw==prevSend);
+ tapPanel(500,50);assert(page==UNPAIR&&pairFromReview&&nw==prevSend);
+ tapPanel(540,3100);assert(page==UNPAIR&&!neverPaired&&nw==prevSend&&!known.isEmpty());
  elapse(3000);beginTouch(546,80,now);foundPeer(mac);assert(session&&page==REVIEW&&nw==prevSend+1);
  releasePanel(546,90);assert(page==REVIEW&&nw==prevSend+1);
  tapPanel(510,100);assert(page==LOADING);tapPanel(12,60);assert(page==REVIEW);

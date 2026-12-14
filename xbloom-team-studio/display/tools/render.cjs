@@ -107,10 +107,14 @@ int main(){
  snap(WELCOME,"welcome.rgb");memcpy(start,pixels,sizeof start);
  session=false;connected=false;firstSearch=false;
  snap(WELCOME,"lost.rgb");assert(!memcmp(start,pixels,sizeof start));
- snap(REVIEW,"offline.rgb");firstSearch=true;
+ snap(REVIEW,"offline.rgb");
+ neverPaired=true;scanSeen=14;scanMatches=0;linkHint="S3  xBloom 신호 없음";snap(UNPAIR,"scan-empty.rgb");
+ scanStep=2;scanMatches=1;linkHint="C3  명령 전송 채널 확인 실패";snap(UNPAIR,"scan-channel.rgb");
+ scanStep=0;linkHint="";neverPaired=false;firstSearch=true;
  snap(WELCOME,"search.rgb");assert(!memcmp(start,pixels,sizeof start));
- connected=true;neverPaired=true;
+ candidateReady=true;neverPaired=true;
  snap(WELCOME,"pair.rgb");assert(!memcmp(start,pixels,sizeof start));
+ candidateReady=false;connected=true;
  puts("PASS: identical standby while connected, searching, reconnecting and awaiting registration");
  neverPaired=false;session=true;firstX=320;firstY=60;downAt=clockMs-1600;snap(WELCOME,"hold.rgb");
  downAt=clockMs-3100;snap(WELCOME,"hold-done.rgb");firstX=581;firstY=28;snap(WELCOME,"corner.rgb");firstX=-1;
@@ -170,7 +174,7 @@ int main(){
  secondsLeft=0;prepSeconds=180;changed=activity=clockMs-1200;
  selected=0;
  machine=known="A1:B2:C3:D4:E5:F6";snap(IDENTIFY,"machine.rgb");snap(UNPAIR,"unpair.rgb");
- neverPaired=true;snap(UNPAIR,"help.rgb");neverPaired=false;
+ neverPaired=true;firstSearch=true;scanStep=2;snap(UNPAIR,"help.rgb");scanStep=0;neverPaired=false;
  phoneMode=false;ssid="NCAX-1234";pass="AB123456";snap(ADMIN,"wifi.rgb");
  notice="머신 상태 확인";noticeLine="본체를 Pro 모드로 전환하세요";snap(NOTICE,"error.rgb");
  session=true;firstX=-1;stateCode=0x22;water=-1;brewAt=clockMs-34000;

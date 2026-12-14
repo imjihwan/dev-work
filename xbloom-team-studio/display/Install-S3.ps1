@@ -35,6 +35,8 @@ if ($Update) {
     $thirdSeven = [BitConverter]::ToString($sha.ComputeHash($old,0x10000,6468720)).Replace('-','')
     $thirdNine = [BitConverter]::ToString($sha.ComputeHash($old,0x10000,6469744)).Replace('-','')
     $thirdEightOne = [BitConverter]::ToString($sha.ComputeHash($old,0x10000,6468896)).Replace('-','')
+    $fourSixThree = [BitConverter]::ToString($sha.ComputeHash($old,0x10000,6364384)).Replace('-','')
+    $fourSixTwo = [BitConverter]::ToString($sha.ComputeHash($old,0x10000,6362064)).Replace('-','')
     $fourSixOne = [BitConverter]::ToString($sha.ComputeHash($old,0x10000,6361200)).Replace('-','')
     $fourSix = [BitConverter]::ToString($sha.ComputeHash($old,0x10000,6361104)).Replace('-','')
     $fourFiveFour = [BitConverter]::ToString($sha.ComputeHash($old,0x10000,6335616)).Replace('-','')
@@ -61,6 +63,8 @@ if ($Update) {
         $thirdSeven -ne '4C8A212BBBE2863DD471739B623C0E11FF0A1BA2263123BE40321FEABB72FD35' -and
         $thirdSeven -ne 'D4EF87A98372EA3B71CAC39E3025BBCC7D11626D78671677D53990BFA46B420D' -and
         $thirdEightOne -ne '725CEE1B611B50461ED7F9388EDE40197D543A41F9C84E28DBE3B6D2AC60DC2B' -and
+        $fourSixThree -ne '2F444C4D62CBAF69A41D5C18E4BC22AD5BD617EA2520B182C04B65BD71F90DD1' -and
+        $fourSixTwo -ne '14A298883CAE78A49F71F7AA6E0D4AABC57D7A795629FFCB34208380D648A9D9' -and
         $fourSixOne -ne 'C9D2B1D171194A3E39224FC97ECD0E51F53E4082DA2CEAD6453A10E86A659E7D' -and
         $fourSix -ne 'E1B234546331A6239ABCB5FF63C1855F3F1E34D622D87EAF02A12B7ADFDB47A8' -and
         $fourFiveFour -ne '4F5114053961E0FC3D9FD6BBF4EF6CA33965DA30E2DC00749A441C68AF8CC77F' -and
@@ -74,7 +78,7 @@ if ($Update) {
         $fourTwo -ne '6D1CA899A5F0A3B600FB822CF622707FB203E26AAA89D0285F96DCAC41AFD24C' -and
         $four -ne '97845F45D01596EBF12DC03A4B7D9680757E18ACE02CD04DCAAE48A44E4C7A57' -and
         $thirdNine -ne 'A104395994BAC1790EC90C347B466A68E59AB5561C3BD0438FF8B139DD2A6BC3') {
-        throw 'Update requires a CoffeeDesk S3 Long v1 through v4.5.4 release. No write performed.'
+        throw 'Update requires a CoffeeDesk S3 Long v1 through v4.6.3 release. No write performed.'
     }
     for ($i=0x8000; $i -lt 0x8C00; $i++) {
         if ($old[$i] -ne $image[$i]) { throw 'Partition table mismatch. No write performed.' }

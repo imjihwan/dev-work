@@ -54,6 +54,9 @@ struct Packet{
    else if(cmd==0x9b)f.b[4]=0x11; // Active stop 4507, distinct from prepared cancel 40519.
    f.finish(cmd);return f;
  }
+ static Packet handshake(){
+   Packet f;f.b[10]=185;f.b[14]=1;f.n=18;f.finish(0xa4);return f;
+ }
  static Packet stage(int i,const Recipe &r){
    Packet f;
    // Persisted indices 0..4 retain their v3 wire meaning. Pattern and agitation are separate bytes.
@@ -62,7 +65,7 @@ struct Packet{
    static_assert(sizeof(f.b)>=15+9*12,"all pours with lead segments");
    if(!r.valid()) {f.n=0;return f;}
    switch(i){
-    case 0:f.b[10]=185;f.b[14]=1;f.n=18;f.finish(0xa4);break;
+    case 0:return handshake();
     case 1:f.finish(0x56);break;
     case 2:{float vol=r.bypass,t=r.bypass?r.bypassTemp*10:0;memcpy(f.b+10,&vol,4);memcpy(f.b+14,&t,4);}f.b[18]=r.dose;f.n=22;f.finish(0xa6);break;
     case 3:memcpy(f.b+10,&r.cupMax,4);memcpy(f.b+14,&r.cupMin,4);f.n=18;f.finish(0xa8);break;
@@ -87,7 +90,8 @@ struct Packet{
    return f;
  }
 };
-inline bool statusOK(const uint8_t *b,int n){
- return n>=13&&n<256&&b[0]==0x58&&b[1]==2&&b[2]==7&&b[5]==n&&
+inline bool notificationOK(const uint8_t *b,int n){
+ return n>=12&&n<256&&b[0]==0x58&&b[1]==2&&b[2]==7&&b[5]==n&&
    !b[6]&&!b[7]&&!b[8]&&b[9]==0xc1&&checksum(b,n-2)==(b[n-2]|b[n-1]<<8);
 }
+inline bool statusOK(const uint8_t *b,int n){return n>=13&&notificationOK(b,n);}

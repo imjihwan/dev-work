@@ -5,7 +5,21 @@ static int group=0,selected=0,offsetItem=0,items[24],itemN=0;
 static uint32_t changed=0,activity=0,painted=0,lastTx=0,brewAt=0;
 static int phase=0;static uint8_t stateCode=0;
 static String notice,noticeLine,machine,known,linkHint;
+static bool candidateReady=false;
+static String pendingPeer;
 static bool redraw=true,session=false,firstSearch=true;
+static int scanSeen=0,scanMatches=0,scanStep=0;
+static const char* scanLabel(){
+ switch(scanStep){
+   case 1:return "블루투스 준비 중";
+   case 2:return "주변 기기 검색 중";
+   case 3:return "머신 연결 중";
+   case 4:return "통신 규격 확인 중";
+   case 5:return "상태 알림 설정 중";
+   case 6:return "머신 응답 확인 중";
+   default:return "자동 재시도 대기";
+ }
+}
 static int firstX=-1;
 static uint32_t downAt,ignoreUntil;
 static bool invalidTap=false,shortHold=false;
@@ -52,7 +66,8 @@ static uint32_t idleLimit(Page p){
  switch(p){
    case REVIEW:return prepLimit;
    case MENUS:case POURS:case ARMED:return 30000;
-   case HOME:case DRINK:case NOTICE:case SETTINGS:case IDENTIFY:case UNPAIR:return 10000;
+   case UNPAIR:case IDENTIFY:return 60000;
+   case HOME:case DRINK:case NOTICE:case SETTINGS:return 10000;
    default:return 0;
  }
 }
@@ -95,7 +110,7 @@ static void iconAt(int sx,int sy,int x,int y,int r=19){
  crop(2,sx-r,sy-r,2*r,2*r,x-r,y-r);
 }
 static void statusBadge(){
- const char *s=session?"연결됨":connected?"등록 필요":(neverPaired||firstSearch)?"머신 찾는 중":"재연결 중";
+ const char *s=session?"연결됨":candidateReady?"등록 필요":firstSearch?"머신 찾는 중":neverPaired?"미등록":"재연결 중";
  int w=textWidth(s,18);
  box(609-w,19,7,7,session?mint:gold,4);leftText(624-w,22,s,18,session?mint:gold);
 }
@@ -391,8 +406,8 @@ static void preparation(const Recipe& r){
      label(542,141,"다음은 추출 시작",18,0x593814,158,MediumFace);
    }else{
      tile(454,prepButtonY,177,112,card,lineColor,16);
-     label(542,99,connected?"머신 등록":"자동 연결 중",23,connected?gold:dim);
-     label(542,138,connected?"주소 확인":"전원과 앱 연결 확인",17,cream,157);
+     label(542,99,candidateReady?"머신 등록":"연결 확인",23,gold);
+     label(542,138,candidateReady?"주소 확인":"검색 상태 보기",17,cream,157);
    }
  }else if(page==LOADING){
    tile(454,8,177,164);
@@ -583,7 +598,7 @@ static void showSettings(){
      stroke(x-9,95,x+9,95,color);
    }else cupMark(x,78);
    label(x,114,i==0?"레시피 관리":i==1?"직접 편집":i==2?"화면 청소":"머신",21,cream,137,SemiFace);
-   label(x,146,i==0?"블루투스":i==1?"패널 Wi-Fi":i==2?"30초 잠금":neverPaired?"등록 안내":"변경 / 해제",17,color,136);
+   label(x,146,i==0?"블루투스":i==1?"패널 Wi-Fi":i==2?"30초 잠금":neverPaired?"검색 / 등록":"변경 / 해제",17,color,136);
  }
 }
 static void showCleaning(){
@@ -685,14 +700,16 @@ static void showScreen(){
    side(473,158,"등록",gold);break;
  case UNPAIR:
    side(6,87,"뒤로");
-   if(neverPaired){
-     leftText(119,60,"머신 등록 방법",24,gold);
-     leftText(119,102,"머신 전원을 켜고 앱 연결을 끊으세요",21,cream,500);
-     leftText(119,141,"대기 화면을 짧게 눌러 등록하세요",21,cream,500);
+   if(neverPaired||pairFromReview){
+     leftText(115,55,scanLabel(),23,gold,341);
+     leftText(115,97,linkHint.length()?linkHint:pendingPeer.length()?pendingPeer:String("머신 전원과 앱 연결을 확인하세요"),20,cream,342);
+     char info[80];snprintf(info,sizeof info,"최근 검색   주변 기기 %d   /   %s %d%s",scanSeen,neverPaired?"xBloom":"등록 머신",scanMatches,scanMatches>=2?"+":"");
+     leftText(115,139,firstSearch?"검색 결과를 기다리고 있습니다":info,17,dim,343);
+     side(467,164,scanStep?"확인 중":"다시 검색",scanStep?card:gold);
    }else{
      label(278,58,"머신 등록 해제",24,cream);
      label(278,102,known,26,gold,340);
-     label(278,143,"레시피는 유지됩니다",20,dim);
+     label(278,143,session||!linkHint.length()?String("레시피는 유지됩니다"):linkHint,19,dim,343);
      int held=firstX>=463&&!invalidTap?int(millis()-downAt):0;
      tile(467,10,163,160,0x351e1e,0x763938);
      label(548,67,"등록 해제",24,red);
