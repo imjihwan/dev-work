@@ -1,6 +1,9 @@
 #pragma once
 #include "recipe.h"
 #include <atomic>
+#if !defined(NIMBLE_CPP_VERSION_MAJOR) || NIMBLE_CPP_VERSION_MAJOR != 2 || NIMBLE_CPP_VERSION_MINOR < 6
+#error "CoffeeDesk requires NimBLE-Arduino 2.6.0 (connection establishment retry and MTU handling)"
+#endif
 // Keep the controller's RAM reserved before initArduino() on ESP32 core 3.3.7.
 // The external NimBLE library only starts the controller after setup.
 #if __has_include("esp32-hal-bt-mem.h")
@@ -69,7 +72,7 @@ static Receiver primaryRx,auxRx;
 static void eventBLE(NimBLERemoteCharacteristic*,uint8_t* b,size_t n,bool){primaryRx.feed(b,n);}
 static void eventAux(NimBLERemoteCharacteristic*,uint8_t* b,size_t n,bool){auxRx.feed(b,n);}
 struct Search { char mac[18]; uint8_t type; bool direct,alternate; };
-struct Found { char mac[18]; const char *error; int seen,matches; uint8_t type; bool verified; int rssi,reason; uint32_t connectMs; bool failedConnect; char name[32],suffix[5]; bool studio; };
+struct Found { char mac[18]; const char *error; int seen,matches; uint8_t type; bool verified; int rssi,reason; uint32_t connectMs; bool failedConnect; char name[32],suffix[5]; bool studio,retrySetup; };
 static std::atomic<int> radioStep{0};
 // A later advertisement can overwrite a scan response before getResults()
 // returns. Keep positive matches from both events, never arbitrary BLE names.
@@ -148,12 +151,20 @@ static const char* scanForMachine(const Search &q,Found &found,NimBLEAddress &ad
  return nullptr;
 }
 static const char* discover(const Search &q,Found &found){
+ // Only the immediately following recovery on the same address AND address
+ // type may reuse discovery. Subscriptions and identity are always renewed.
+ static NimBLEAddress lastSetup;
+ static bool warm=false;
+ const bool recovering=warm&&q.direct&&q.alternate;
+ warm=false;
  radioStep=1;
  if(!peer){
    if(!NimBLEDevice::init("NC AX Coffee"))return "BLE 초기화 실패";
    NimBLEDevice::setMTU(185);
+   NimBLEDevice::setPower(9);
    peer=NimBLEDevice::createClient();if(!peer)return "BLE 초기화 실패";
-   peer->setConnectTimeout(5500);
+   peer->setConnectTimeout(4000);
+   peer->setConnectRetries(2);
  }
  if(peer->isConnected())return "연결 정리 중";
  NimBLEAddress address{};
@@ -167,18 +178,22 @@ static const char* discover(const Search &q,Found &found){
  if(!*q.mac)return nullptr;
  if(strcasecmp(q.mac,found.mac))return "머신 다시 찾는 중";
  radioStep=3;
- if(q.alternate)peer->setConnectionParams(24,40,0,500);
- else peer->setConnectionParams(12,12,0,400);
+ const bool fastSetup=recovering&&lastSetup==address;
+ // NimBLE 2.6 waits seven connection events to establish the link.
+ // Keep this short so the Studio gets its first write promptly.
+ if(q.alternate&&!fastSetup)peer->setConnectionParams(12,16,0,500,48,48);
+ else peer->setConnectionParams(6,8,0,400,24,24);
  const uint32_t attemptAt=millis();
- // NimBLE 2.3.7 can report connect() failure if the peripheral initiates
- // the MTU exchange first. Establish the link without its automatic exchange.
- if(!peer->connect(address,true,false,false)){
+ // On 2.6 the MTU event is independent of link completion. Start early
+ // for the 67/75-byte Studio response. Alternate path defers it until GATT.
+ if(!peer->connect(address,!fastSetup,false,!q.alternate)){
    found.failedConnect=true;found.reason=peer->getLastError();found.connectMs=millis()-attemptAt;
    Serial.printf("BLE connect rc=%d ms=%lu type=%u alt=%d\n",found.reason,(unsigned long)found.connectMs,found.type,q.alternate);
    return "C1  머신 연결 실패";
  }
  radioStep=4;
  const uint32_t connectedAt=millis();
+ if(q.alternate&&peer->getMTU()<=23)peer->exchangeMTU();
  auto service=peer->getService(svc);
  // Some peripherals only respond to full GATT discovery. Still require the
  // exact vendor service and both characteristics before allowing registration.
@@ -188,7 +203,7 @@ static const char* discover(const Search &q,Found &found){
  if(!service)return "C2  머신 서비스 확인 실패";
  tx=nullptr;
  NimBLERemoteCharacteristic *rx=nullptr,*aux=nullptr;
- for(auto c:service->getCharacteristics(true)){
+ for(auto c:service->getCharacteristics(!fastSetup)){
    if(c->getUUID()==NimBLEUUID((uint16_t)0xffe1))tx=c;
    if(c->getUUID()==NimBLEUUID((uint16_t)0xffe2))rx=c;
    if(c->getUUID()==NimBLEUUID((uint16_t)0xffe3))aux=c;
@@ -200,6 +215,8 @@ static const char* discover(const Search &q,Found &found){
  radioStep=5;
  primaryRx.used=auxRx.used=0;greeting=0;machineModel=0;serialTail=0;reportedMode=ModeUnknown;water=-1;overrun=false;xQueueReset(states);
  if(!rx->subscribe(true,eventBLE))return "C5  상태 알림 설정 실패";
+ // Some firmware answers during the write itself on the second channel.
+ if(aux&&aux->canNotify()&&peer->isConnected())aux->subscribe(true,eventAux);
  radioStep=6;
  const Packet hello=Packet::handshake();
  const uint32_t sent=millis();
@@ -207,19 +224,12 @@ static const char* discover(const Search &q,Found &found){
  if(!peer->isConnected()||peer->getMTU()<hello.n+3||
     !tx->writeValue(hello.b,hello.n,!tx->canWriteNoResponse()))return "C6  등록 요청 전송 실패";
  Serial.printf("BLE greeting after GATT connect: %lu ms\n",(unsigned long)(sent-connectedAt));
- if(aux&&aux->canNotify()&&peer->isConnected())aux->subscribe(true,eventAux);
- // The greeting fits exactly in the default 20-byte ATT payload. Request
- // more room only if the machine has not already negotiated it.
- if(peer->isConnected()&&peer->getMTU()<=23){
-   if(!peer->exchangeMTU())Serial.printf("BLE MTU request rc=%d\n",peer->getLastError());
- }
- while(peer->isConnected()&&greeting!=2&&millis()-sent<3500)delay(10);
- if(!peer->isConnected()||greeting!=2)return "C7  머신 응답 없음";
- // Some machines send a short ACK first and the identifying frame later.
- while(peer->isConnected()&&(!machineModel||peer->getMTU()<=23)&&millis()-sent<3500)delay(10);
- if(!peer->isConnected())return "C7  머신 응답 없음";
+ while(peer->isConnected()&&(greeting!=2||!machineModel)&&millis()-sent<3500)delay(10);
  if(machineModel==20)return "C8  Studio 모델이 아닙니다";
- if(machineModel!=15)return "C9  Studio 기종 미확인";
+ if(!peer->isConnected()||greeting!=2||machineModel!=15){
+   if(!q.alternate){lastSetup=address;warm=found.retrySetup=true;}
+   return peer->isConnected()&&greeting==2?"C9  Studio 기종 미확인":"C7  머신 응답 없음";
+ }
  found.studio=true;
  const uint32_t tail=serialTail.load();
  memcpy(found.suffix,&tail,4);found.suffix[4]=0;

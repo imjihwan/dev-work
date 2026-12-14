@@ -128,7 +128,10 @@ int main(){
  foundPeer(mac);assert(!session&&!physical&&known.isEmpty());nw=0;
  go(WELCOME);elapse(20000);foundPeer(mac);tapPanel(300,80);tapPanel(520,80);tickLink();
  assert(searching&&!pendingPeer.isEmpty());
- found={};found.error="C9  Studio";found.seen=-1;done=true;tickLink();
+ found={};found.error="C9  Studio";found.seen=-1;found.retrySetup=true;strcpy(found.mac,mac);found.type=1;done=true;tickLink();
+ assert(!session&&known.isEmpty()&&!pendingPeer.isEmpty()&&page==UNPAIR&&!nw);
+ elapse(650);assert(searching&&sent.direct&&sent.alternate&&sent.type==1&&!strcmp(sent.mac,mac));
+ found.retrySetup=false;done=true;tickLink();
  assert(!session&&known.isEmpty()&&pendingPeer.isEmpty()&&page==NOTICE&&!nw);
  go(WELCOME);elapse(20000);foundPeer(mac);assert(!physical&&candidateReady);
  tapPanel(300,80);elapse(15000);assert(page==IDENTIFY&&!searching&&!physical&&!nw);

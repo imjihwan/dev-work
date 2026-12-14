@@ -115,6 +115,12 @@ static void serviceRadio(){
    }
    alternateNext=false;lastConnectMs=0;
    if(r.error){
+     const String& target=known.isEmpty()?pendingPeer:known;
+     if(r.retrySetup&&!target.isEmpty()&&!strcmp(target.c_str(),r.mac)){
+       resetRadio("머신 연결 중");
+       addressType=r.type;alternateNext=directNext=true;retryDue=millis()+650;
+       return;
+     }
      resetRadio(r.error);
      if(!strncmp(r.error,"C8 ",3)&&!pendingPeer.isEmpty())message("등록할 수 없습니다","xBloom Studio를 선택하세요");
      if(!strncmp(r.error,"C9 ",3)&&!pendingPeer.isEmpty())message("Studio 기종 미확인","C9  머신을 등록하지 않았습니다");
@@ -145,7 +151,7 @@ static void serviceRadio(){
    char identity[72];
    snprintf(identity,sizeof identity,"xBloom Studio  /  %s",r.suffix);
    deviceLabel=identity;
-   session=true;opened=millis();linkHint="";directNext=true;
+   session=true;opened=millis();linkHint="";directNext=true;backoff=1000;
    if(page==UNPAIR&&pairFromReview)go(REVIEW);
    else if(registering){
      char detail[96];
@@ -591,7 +597,7 @@ static void panelLoop(){
  if(serialStatus()){
    auto stamp=time(nullptr);Serial.printf("kst_hour=%d clock_valid=%d backlight=%d\n",Night::hour(stamp),Night::valid(stamp),!asleep);
    Serial.printf("BLE searching=%d step=%d seen=%d matches=%d registered=%d rssi=%d connect_ms=%lu last=%s\n",searching,scanStep,scanSeen,scanMatches,!neverPaired,scanRssi,(unsigned long)lastConnectMs,linkHint.c_str());
-   Serial.printf("CoffeeDesk v4.6.6 uptime=%lu psram=%lu touch=%d storage=%d recipes=%d page=%d ble=%d frame_ms=%lu\n",
+   Serial.printf("CoffeeDesk v4.6.7 uptime=%lu psram=%lu touch=%d storage=%d recipes=%d page=%d ble=%d frame_ms=%lu\n",
      (unsigned long)millis(),(unsigned long)ESP.getPsramSize(),touchReady,storageOK,qty,int(page),session,(unsigned long)lastFrameMs);
    if(qty==3)Serial.printf("menu Default=%d 15g check: %u/%u/%u %u/%u/%u %u/%u/%u\n",
      (!strcmp(menu[0].name,"Default Light Roast")&&!strcmp(menu[1].name,"Default Medium Roast")&&!strcmp(menu[2].name,"Default Dark Roast")),menu[0].dose,menu[0].grind,menu[0].total(),menu[1].dose,menu[1].grind,menu[1].total(),menu[2].dose,menu[2].grind,menu[2].total());

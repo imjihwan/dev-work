@@ -88,21 +88,14 @@ struct NimBLERemoteCharacteristic{
  bool canNotify(){return notify;}
  bool subscribe(bool,Callback cb){
    if(id==0xffe2)mainCallback=cb;
-   else {extraCallback=cb;if(mode==0||mode==5||mode==6||mode==8||mode==9){
-     uint8_t info[67]={0x58,2,7,0x49,0x9e,67,0,0,0,0xc1};
-     memcpy(info+10,mode==6?"J20ABCDEF5678":"J15ABCDEF1234",13);
-     if(mode==8)memset(info+13,0,10);
-     uint16_t crc=checksum(info,65);info[65]=crc;info[66]=crc>>8;
-     if(mode==9)info[66]^=1;
-     cb(this,info,19,true);cb(this,info+19,48,true);
-   }}
+   else extraCallback=cb;
    return accept;
  }
  bool writeValue(const uint8_t* b,int len,bool response){
    writes++;reply=response;
    if(b[3]!=0xa4)return true;
    const uint8_t expected[]={0x58,1,1,0xa4,0x1f,20,0,0,0,1,185,0,0,0,1,0,0,0,0xbd,0xd1};
-   assert(len==20&&!memcmp(expected,b,20)&&mainCallback);
+   assert(len==20&&!memcmp(expected,b,20)&&mainCallback&&extraCallback);
    if(mode==1)return false;
    uint8_t ack[]={0x58,2,7,0xa4,0x1f,12,0,0,0,0xc1,0x90,0xb8,
                   0x58,2,7,0x57,0x1f,16,0,0,0,0xc1,1,0,0,0,0x2d,0x33};
@@ -111,6 +104,16 @@ struct NimBLERemoteCharacteristic{
    if(mode==4){mainCallback(this,ack+12,16,true);return true;}
    mainCallback(this,ack,7,true);
    if(mode!=5)mainCallback(this,ack+7,sizeof ack-7,true);
+   // A Studio can deliver its info synchronously, before the write returns.
+   if(mode==0||mode==5||mode==6||mode==8||mode==9){
+     uint8_t info[67]={0x58,2,7,0x49,0x9e,67,0,0,0,0xc1};
+     memcpy(info+10,mode==6?"J20ABCDEF5678":"J15ABCDEF1234",13);
+     if(mode==8)memset(info+13,0,10);
+     uint16_t crc=checksum(info,65);info[65]=crc;info[66]=crc>>8;
+     if(mode==9)info[66]^=1;
+     auto cb=mode==0?mainCallback:extraCallback;
+     cb(this,info,19,true);cb(this,info+19,48,true);
+   }
    return true;
  }
 } outCh{0xffe1,true,true,false,false},inCh{0xffe2,false,false,true,true},extra{0xffe3,false,false,true,true},*tx=nullptr;
@@ -118,17 +121,20 @@ struct Service{
  int getUUID(){return wrong?0:svc;}
  NimBLERemoteCharacteristic *chars[3]={&outCh,&inCh,&extra};
  NimBLERemoteCharacteristic* getCharacteristic(int id){return full?nullptr:id==0xffe1?&outCh:&inCh;}
- auto& getCharacteristics(bool){return chars;}
+ bool refreshed=false;
+ auto& getCharacteristics(bool refresh){refreshed=refresh;return chars;}
 } vendor;
 struct Client{
  bool up=false;int mtu=185;NimBLEAddress target;Service *services[1]={&vendor};
- void setConnectTimeout(int){}
+ void setConnectTimeout(int n){assert(n==4000);}
+ void setConnectRetries(int n){assert(n==2);}
  int interval=0,negotiations=0;bool mtuRefused=false;
- void setConnectionParams(int interval,int,int,int){this->interval=interval;}
+ bool autoExchange=false,cleared=false;
+ void setConnectionParams(int interval,int high,int,int,int scan,int window){assert(scan==window&&high>=interval);this->interval=interval;}
  bool connect(NimBLEAddress a,bool clear,bool async,bool automaticMTU){
-   assert(clear&&!async&&!automaticMTU);connects++;target=a;now+=120;return up=!refuse;
+   assert(!async);cleared=clear;autoExchange=automaticMTU;connects++;target=a;now+=120;return up=!refuse;
  }
- bool exchangeMTU(){assert(up&&writes==1&&mtu==23);++negotiations;if(mtuRefused)return false;mtu=185;return true;}
+ bool exchangeMTU(){assert(up&&writes==0&&mtu==23);++negotiations;if(mtuRefused)return false;mtu=185;return true;}
  bool isConnected(){return up;}
  void disconnect(){up=false;}
  int getLastError(){return refuse?574:2;}
@@ -139,6 +145,7 @@ struct Client{
 namespace NimBLEDevice{
  bool init(const char*){return true;}
  void setMTU(int){}
+ void setPower(int dbm){assert(dbm==9);}
  Client* createClient(){return &device;}
  Scan* getScan(){return &scanner;}
 }
@@ -173,11 +180,11 @@ int main(){
  auto later=serviceOnly;later.name="XBLOOM CAFE";check(nullptr,{serviceOnly,later});assert(!strcmp(f.name,later.name));
  strcpy(q.mac,a.s);check("S3",{serviceOnly});check("S3",{other,second});assert(!connects);
  check(nullptr,{serviceOnly,named});assert(device.target==a);
- assert(scanner.active&&device.interval==12&&device.negotiations==0);
+ assert(scanner.active&&device.interval==6&&device.negotiations==0&&device.autoExchange&&device.cleared);
  refuse=true;check("C1",{named});refuse=false;
  assert(f.failedConnect&&f.reason==574&&f.connectMs==120&&!writes);
  q.direct=q.alternate=true;q.type=1;device.mtu=23;check(nullptr,{});
- assert(device.interval==24&&device.target==a&&device.negotiations==1&&device.mtu==185);
+ assert(device.interval==12&&device.target==a&&device.negotiations==1&&device.mtu==185&&!device.autoExchange&&device.cleared);
  device.mtu=23;device.mtuRefused=true;check(nullptr,{});
  assert(f.verified&&device.mtu==23&&device.negotiations==2);
  connected=true;Recipe recipe={"House",7,15,62,100,3,{{45,93,30,2,35},{95,93,30,2,10},{100,91,30,2,0}}};
@@ -192,8 +199,16 @@ int main(){
  mode=1;check("C6",{});assert(writes==1);
  for(mode=2;mode<=4;mode++){check("C7",{});assert(writes==1);}
  mode=5;check(nullptr,{});assert(extraCallback&&device.target==a&&f.studio&&!strcmp(f.suffix,"1234"));
- mode=6;check("C8",{});assert(!f.studio);
+ mode=6;check("C8",{});assert(!f.studio&&!f.retrySetup);
  for(mode=7;mode<=9;mode++){check("C9",{});assert(!f.studio&&!*f.suffix&&writes==1);}
+ assert(f.retrySetup);q.alternate=true;mode=5;check(nullptr,{});
+ assert(!device.cleared&&!vendor.refreshed&&device.target==a&&f.studio);
+ q.alternate=false;mode=2;check("C7",{});assert(f.retrySetup&&device.cleared);
+ q.alternate=true;check("C7",{});assert(!f.retrySetup&&!device.cleared);
+ q.alternate=false;check("C7",{});q.alternate=true;q.type=0;mode=5;check(nullptr,{});
+ assert(device.cleared&&vendor.refreshed);
+ q.type=1;q.alternate=false;
+ puts("PASS: immediate info on either channel, one warm retry, no cache across address types, fresh identity required");
  mode=0;states=0;check(nullptr,{});assert(states==1&&device.target==a&&f.studio&&!strcmp(f.suffix,"1234"));
  puts("PASS: shared UUID and lookalikes excluded, late name, J15 required, J20/ACK only/truncated serial/bad CRC rejected");
  reportedMode=ModeUnknown;
