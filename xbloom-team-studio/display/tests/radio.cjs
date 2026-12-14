@@ -215,6 +215,10 @@ int main(){
  assert(f.verified&&device.mtu==23&&device.negotiations==2);
  connected=true;Recipe recipe={"House",7,15,62,100,3,{{45,93,30,2,35},{95,93,30,2,10},{100,91,30,2,0}}};
  assert(!recipeFitsLink(recipe));device.mtu=185;assert(recipeFitsLink(recipe));
+ recipe.count=1;recipe.p[0].ml=100;
+ assert(Packet::stage(4,recipe).n==23&&Packet::stage(2,recipe).n==24);
+ device.mtu=26;assert(!recipeFitsLink(recipe));
+ device.mtu=27;assert(recipeFitsLink(recipe));device.mtu=185;
  q.direct=q.alternate=false;device.mtuRefused=false;
  puts("PASS: 185/301 devices, no connect for nonconnectable beacon, C1 reason, alternate timing, deferred MTU, no unfit recipe");
  wrong=true;check("C2",{named});wrong=false;

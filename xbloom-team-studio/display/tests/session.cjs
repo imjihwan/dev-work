@@ -27,8 +27,11 @@ ${read('link.h').match(/struct Search [^\n]+\r?\nstruct Found [^\n]+/)[0]}
 struct {int value=0;int load()const{return value;}} radioStep;
 Search sent={}; Found found={};
 int states=1,results=2,requests=3,pdTRUE=1;
-int nowState=-1;
-int xQueueSend(int q,uint8_t *p,int){assert(q==states&&nowState==-1);nowState=*p;return pdTRUE;}
+uint8_t fifo[48];int depth=0,head=0;
+int xQueueSend(int q,uint8_t *p,int){
+ assert(q==states);if(depth==48)return 0;
+ fifo[(head+depth++)%48]=*p;return pdTRUE;
+}
 ${read('link.h').slice(read('link.h').indexOf('static std::atomic<int> water'),read('link.h').indexOf('static void eventBLE'))}
 bool done=false,connected=false,searching=false,physical=false,storageOK=true;
 bool linked(){return connected&&physical&&!searching;}
@@ -37,19 +40,20 @@ bool recipeFitsLink(const Recipe&){return fits;}
 void dropPeer(){physical=false;}
 int xQueueReceive(int q,void*p,int){
  if(q==results&&done){done=false;*(Found*)p=found;return 1;}
- if(q==states&&nowState>=0){*(uint8_t*)p=nowState;nowState=-1;return 1;}
+ if(q==states&&depth){*(uint8_t*)p=fifo[head];head=(head+1)%48;--depth;return 1;}
  return 0;
 }
 int xQueueSend(int,Search *q,int){sent=*q;return 1;}
-int uxQueueMessagesWaiting(int){return nowState>=0;}
-void xQueueReset(int){nowState=-1;}
+int uxQueueMessagesWaiting(int){return depth;}
+void xQueueReset(int){head=depth=0;}
 struct {void println(const char*){} void printf(const char*,...){} } Serial;
 bool openDesk(){return true;}
 struct {void restart(){}} ESP;
 struct {uint64_t saved=0;bool remove(const char*){return true;}int putULong64(const char*,uint64_t k){saved=k;return 8;}int putString(const char*,const String& v){return v.length();}} nv;
 int op[500],nw=0;bool toAuto[500]={};
 bool sendPacket(const Packet &p){
- if(!linked())return false;
+ if(!linked()||overrun)return false;
+ assert(nw<500&&p.n>=12&&p.b[3]!=0x46);
  assert(p.b[3]!=0xf6&&p.b[3]!=0x4e);
  toAuto[nw]=p.b[3]==0xf7&&p.b[10]==0x91;
  op[nw++]=p.b[3];return true;
@@ -57,7 +61,13 @@ bool sendPacket(const Packet &p){
 int qty=1;Recipe menu[24]={{"House",7,15,62,100,3,{{45,93,30,2,35},{95,93,30,2,10},{100,91,30,2,0}}}};
 ${screens.slice(screens.indexOf('enum Page'),screens.indexOf('static const uint32_t bg'))}
 ${ui.slice(ui.indexOf('static uint32_t retryDue'),ui.indexOf('static void panelSetup'))}
-void rx(int s){nowState=s;tickLink();}
+// Feed real, fragmented activity notifications, including multiple per UI tick.
+void enqueue(uint8_t s,int split=8,uint8_t high=0){
+ uint8_t b[]={0x58,2,7,0x57,0x1f,16,0,0,0,0xc1,s,high,0,0,0,0};
+ auto crc=checksum(b,14);b[14]=crc;b[15]=crc>>8;
+ primaryRx.feed(b,split);primaryRx.feed(b+split,16-split);
+}
+void rx(int s){enqueue(s);tickLink();}
 void elapse(int n){now+=n;tickLink();}
 // XBRW studio-qualification-latest.json, sections.info.statusProbeFrames,
 // 28-byte reply with its original checksum. No separate 8023 is required.
@@ -169,13 +179,13 @@ int main(){
    int before=nw;rx(state);assert(page==WELCOME&&occupied);
    touchAt(320,130,800);assert(page==MACHINE_BUSY);
    tapPanel(550,2000);beginLoad();assert(page==MACHINE_BUSY&&nw==before);
-   elapse(4100);assert(nw==before+1&&op[before]==0x56);
+   elapse(4100);elapse(30000);assert(nw==before);
    rx(1);assert(!occupied&&page==WELCOME);
  }
  go(REVIEW);rx(0x10);assert(page==MACHINE_BUSY);rx(0x24);assert(!recent&&page==WELCOME);
  selectCoffee();int prior=nw;rx(0x22);assert(page==MACHINE_BUSY&&nw==prior);rx(1);
  selectCoffee();elapse(600);int postQuery=nw;rx(0x23);elapse(5000);
- assert(page==MACHINE_BUSY&&op[postQuery-1]==0x56&&nw==postQuery+1&&op[postQuery]==0x56);rx(1);
+ assert(page==MACHINE_BUSY&&op[postQuery-1]==0x56&&nw==postQuery);rx(1);
  puts("PASS: active machine before and during transfer, status only, no recipe takeover");
  arm();int countBefore=nw;
  auto dragStart=[&](int x,int y,int xx,int yy){
@@ -287,7 +297,7 @@ int main(){
  puts("PASS: 10s roast/drink, 30s list and details, 180s preparation, extension, rollover, no implicit transmission");
  assert(!recent);
  for(int i=0;i<500;i++)rx(1);
- assert(nw==1&&nowState==-1);arm();tapPanel(550,1000);assert(page==ARMED&&shortHold&&op[nw-1]==0x41);
+ assert(nw==1&&!depth);arm();tapPanel(550,1000);assert(page==ARMED&&shortHold&&op[nw-1]==0x41);
  tapPanel(550,1700);assert(page==STARTING&&op[nw-1]==0x42);
  rx(0x22);rx(0x10);now+=30000;expireScreen(now);assert(page==BREWING&&!recent&&!secondsLeft);
  rx(0x24);assert(page==NOTICE&&linked()&&session&&recent==menu[0].key()&&nv.saved==recent);
@@ -377,6 +387,83 @@ int main(){
  rx(1);selectCoffee();elapse(600);homeResponse(1);tapPanel(12,60);
  stillWaiting=nw;elapse(4000);assert(nw==stillWaiting&&page==REVIEW);
  puts("PASS: stale, damaged, complete, busy, fault, cancelled responses blocked; silent session refreshed once");
+ {
+   for(int fault:{12,15}){
+     for(int stage=1;stage<=5;stage++){
+       rx(1);selectCoffee();
+       if(stage>=2)elapse(600);
+       if(stage>=3){rx(1);elapse(2000);}
+       if(stage>=4)elapse(400);
+       if(stage>=5)elapse(400);
+       assert(phase==stage);int count=nw;
+       enqueue(fault);enqueue(1);tickLink();elapse(3000);
+       assert(nw==count&&page==NOTICE&&!completed());
+     }
+   }
+   for(int split=1;split<16;split++){
+     rx(1);selectCoffee();elapse(600);int count=nw;
+     enqueue(0x1d,split);enqueue(1,16-split);tickLink();
+     elapse(1999);assert(page==LOADING&&nw==count);
+     elapse(1);assert(nw==count+1&&op[count]==0xa6);tapPanel(22,90);
+   }
+   rx(1);selectCoffee();elapse(600);rx(0x1d);homeResponse(1);
+   int count=nw;elapse(2000);assert(page==LOADING&&nw==count);
+   rx(1);assert(nw==count+1&&op[count]==0xa6);tapPanel(22,90);
+   rx(1);selectCoffee();elapse(600);rx(0x1d);count=nw;elapse(8600);
+   assert(page==NOTICE&&nw==count);
+   rx(1);selectCoffee();elapse(600);enqueue(1);enqueue(0x22);enqueue(1);
+   count=nw;elapse(2000);assert(page==WELCOME&&nw==count);
+   puts("PASS: water and bean faults at all 5 phases, 15 fragment boundaries, transitional and contradictory status bursts");
+   rx(1);arm();recent=nv.saved=0;tapPanel(550,1700);rx(0x24);
+   assert(page==NOTICE&&!completed()&&!recent&&!nv.saved);
+   rx(1);arm();count=nw;enqueue(12);tapPanel(550,1700);tickLink();
+   assert(page==VERIFY&&nw==count);rx(1);
+   arm();tapPanel(550,1700);enqueue(0x22);enqueue(0x1e);tickLink();
+   count=nw;tapPanel(540,80);tapPanel(540,80);
+   assert(page==STOPPING&&nw==count+1&&op[count]==0x9b);rx(1);
+   arm();rx(0x7e);count=nw;tapPanel(550,1800);
+   assert(page==VERIFY&&nw==count);rx(1);
+   uint8_t b[]={0x58,2,7,0x4b,0x1f,16,0,0,0,0xc1,0,0,0,0,0,0};
+   auto meter=[&](){auto crc=checksum(b,14);b[14]=crc;b[15]=crc>>8;auxRx.feed(b,16);};
+   auto seq=meterSeq.load();meter();assert(meterSeq==seq);
+   b[4]=0x9e;meter();assert(meterSeq==seq+1);
+   puts("PASS: no false completion or stale start, delayed confirmation, single stop, unknown state and exact meter opcode");
+   arm();count=nw;for(int j=0;j<49;++j)enqueue(31);
+   assert(depth==48&&overrun);tapPanel(550,1700);tickLink();
+   assert(page==VERIFY&&!session&&!depth&&!overrun&&nw==count);
+   elapse(20000);foundPeer(mac);rx(1);assert(nw==count+1&&op[count]==0xa4);
+   puts("PASS: full 48-event queue and overflow disconnect without commit or replay");
+   rx(1);selectCoffee();elapse(600);count=nw;
+   homeResponse(1);homeResponse(0x24);elapse(2000);
+   assert(nw==count+1&&op[count]==0xa4);tapPanel(22,90);
+   rx(1);selectCoffee();elapse(600);count=nw;
+   enqueue(1,8,1);elapse(2000);assert(page==NOTICE&&nw==count);
+   // Exhaustive single-byte activity domain at the point of sending dose.
+   int saved=nw;
+   for(int code=0;code<256;++code){
+     nw=0;rx(1);reportedMode=ModeUnknown;selectCoffee();elapse(600);
+     enqueue(code);elapse(2000);
+     assert(nw==1||(nw==2&&((code==1&&op[1]==0xa6)||(code==0x41&&op[1]==0xa4))));
+     assert((phase==3)==(code==1));
+     go(WELCOME);
+   }
+   nw=0;rx(1);arm();startTop=8;
+   // Replay one stationary, valid contact at every hold time, including
+   // the overlong contact rejection. No automatic commit or second write.
+   for(int held=0;held<=6001;++held){
+     nw=0;go(ARMED);touchAt(550,90,500,held);
+     bool yes=held>=1500&&held<=5500;
+     assert(nw==int(yes)&&(!yes||(op[0]==0x42&&page==STARTING)));
+   }
+   for(int x=0;x<640;++x)for(int y=0;y<180;++y){
+     nw=0;go(ARMED);touchAt(x,y,500,1700);
+     bool sent=nw&&op[0]==0x42;
+     assert(nw<=1&&sent==startInside(x,y));
+     if(sent)assert(x>=454&&x<=630&&y>=8&&y<=171);
+   }
+   nw=saved;go(WELCOME);rx(1);
+   puts("PASS: conflicting home, wide status, 256 activity codes, 6002 hold times and 115200 single-contact positions");
+ }
  auto startAuto=[&](){
    rx(0x41);reportedMode=ModeAuto;modeReportedAt=now;
    int i=nw;selectCoffee();elapse(600);rx(0x41);elapse(2000);

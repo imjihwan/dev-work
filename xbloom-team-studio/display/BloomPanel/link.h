@@ -71,17 +71,20 @@ struct Receiver {
      int pending=1;greeting.compare_exchange_strong(pending,2);
    }
    if(size<13)continue;
-   if(cmd==8022&&size==28&&homeReply==waitingHome){
+   if(cmd==8022&&size==28){
      const uint8_t state=scratch[25];
-     if(state==1||state==0x41){
+     uint8_t pending=homeReply.load();
+     if(pending==waitingHome&&(state==1||state==0x41)){
        homeReplyAt=millis();
-       uint8_t pending=waitingHome;
        homeReply.compare_exchange_strong(pending,state);
-     }
+     }else if(pending&&pending!=state)homeReply.compare_exchange_strong(pending,0);
    }else if(cmd==8023){
      homeReply=0;
-     if(xQueueSend(states,scratch+10,0)!=pdTRUE)overrun=true;
-   }else if(scratch[3]==0x4b&&size==16){
+     // Do not truncate a wider activity value to a known idle/armed code.
+     uint8_t state=scratch[10];
+     if(size==16&&(scratch[11]||scratch[12]||scratch[13]))state=0xff;
+     if(xQueueSend(states,&state,0)!=pdTRUE)overrun=true;
+   }else if(cmd==40523&&size==16){
      float v;memcpy(&v,scratch+10,4);if(v>=0&&v<=1000000){water=(int)(v/1000);++meterSeq;}
    }
  }
@@ -322,8 +325,13 @@ static void initRadio(){
 static bool searching=false,connected=false;
 static bool linked(){return !searching&&connected&&tx&&peer&&peer->isConnected();}
 static bool recipeFitsLink(const Recipe& r){
- const Packet settings=Packet::stage(4,r);
- return linked()&&settings.n&&peer->getMTU()>=settings.n+3;
+ if(!linked())return false;
+ const int mtu=peer->getMTU();
+ for(int stage=2;stage<=4;++stage){
+   const Packet packet=Packet::stage(stage,r);
+   if(!packet.n||mtu<packet.n+3)return false;
+ }
+ return true;
 }
 static bool sendPacket(const Packet& f){
  if(!linked()||!f.n||peer->getMTU()<f.n+3||overrun)return false;

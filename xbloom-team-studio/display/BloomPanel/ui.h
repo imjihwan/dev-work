@@ -287,7 +287,10 @@ static void finishMode(){
  }
 }
 static void cancelBrew(){
- if(sendPacket(Packet::control(activeState(stateCode)?0x9b:0x47)))go(STOPPING);
+ // A delayed confirmation must not downgrade an observed running brew
+ // to a pending recipe. Never retry a stop without confirmation.
+ const bool running=page==BREWING||activeState(stateCode);
+ if(sendPacket(Packet::control(running?0x9b:0x47)))go(STOPPING);
  else verifyMachine("중지 확인 불가","즉시 본체에서 정지하세요");
 }
 static void turnPage(int dir){
@@ -408,10 +411,9 @@ static void tickLink(){
    stateCode=v;
    if(page==BREWING&&activeState(v)){signalAt=millis();if(checkingSignal){checkingSignal=false;redraw=true;}}
    if(!flow()&&page!=VERIFY){observeOther(v);continue;}
-   // 8100 can start a brief 0x1d transition. Wait for explicit idle;
-   // neither a transition nor a session ACK grants permission to load.
-   if(page==LOADING&&phase==2&&v==0x1d&&
-      (loadProbe==LoadProbe::Refreshing||modeStep==ModeChecking||modeStep==ModeEntering))continue;
+   // The first home query can also be bracketed by 1d -> 01.
+   // Stay on the preparation screen but require a subsequent idle status.
+   if(page==LOADING&&phase==2&&v==0x1d)continue;
    if(page==LOADING&&(activeState(v)||otherFunction(v)||v==0x1e||((v==0x1d||v==0x1f)&&phase<=2))){
      observeOther(v);continue;
    }
@@ -428,7 +430,6 @@ static void tickLink(){
      }
      continue;
    }
-   if(page==LOADING&&phase==1)continue;
    if(v==12||v==15){
      const char* problem=v==12?"물 부족":"원두 확인 필요";
      const char* hint=v==12?"물통을 채우고 본체를 확인하세요":"원두 투입구와 본체를 확인하세요";
@@ -436,12 +437,13 @@ static void tickLink(){
      else verifyMachine(problem,hint);
      continue;
    }
+   if(page==LOADING&&phase==1)continue;
    if(page==LOADING){
      if(phase==2&&v==0x41)continue;
      if(v==0x1f&&phase==5)go(ARMED);
      else if(v!=1&&v!=0x1d)message("머신 상태 확인","본체 확인 후 다시 선택하세요");
    }else if(v==0x24){
-     if(page==STARTING||page==BREWING){
+     if(page==BREWING){
        uint64_t key=menu[selected].key();
        if(key!=recent){recent=key;if(!nv.putULong64("recent",key))Serial.println("recent save failed");}
        message("추출 완료","다음 분을 위해 필터 버리기, 드리퍼 씻기, 받침대 가루 털기를 부탁드려요");
@@ -451,21 +453,23 @@ static void tickLink(){
    else if(activeState(v)){
      if(page==ARMED)brewAt=millis();
      if(page!=BREWING)go(BREWING);
-   }else if(page==ARMED&&v!=0x1f){brewAt=millis();go(STARTING);}
+   }else if(page==ARMED&&v!=0x1f){
+     if(v==0x1e){brewAt=millis();go(STARTING);}
+     else verifyMachine("머신 상태 확인");
+   }
  }
  finishMode();
  const uint32_t dt=millis()-changed;
- if(page==MACHINE_BUSY){
-   if(!otherFunction(stateCode)&&session&&millis()-opened>=500&&millis()-lastProbe>=4000){
-     lastProbe=millis();sendPacket(Packet::control(0x56));
-   }
- }else if(page==VERIFY){
+ // 8022 is Back to Home. Do not poll another user's workflow with it.
+ if(page==MACHINE_BUSY)return;
+ if(page==VERIFY){
     if(millis()-verifiedAt>=4000)queryMachine();
  }else if(page==LOADING){
    if(dt>(borrowedAuto?30000u:18000u)){if(phase==5)verifyMachine("전송 결과 미확인");else message("전송 확인 실패");return;}
    if(phase==1&&millis()-opened<500)return;
    if(phase>=2&&phase<5&&millis()-lastTx<(phase==2?2000u:400u))return;
    if(phase<5){
+     if(overrun||uxQueueMessagesWaiting(states))return;
      if(phase==2&&!prepareMode())return;
      if(phase==1){
        if(!requestHome()){message("전송 실패");return;}
@@ -634,7 +638,7 @@ static void panelLoop(){
  if(serialStatus()){
    auto stamp=time(nullptr);Serial.printf("kst_hour=%d clock_valid=%d backlight=%d\n",Night::hour(stamp),Night::valid(stamp),!asleep);
    Serial.printf("BLE searching=%d step=%d seen=%d matches=%d registered=%d rssi=%d connect_ms=%lu last=%s\n",searching,scanStep,scanSeen,scanMatches,!neverPaired,scanRssi,(unsigned long)lastConnectMs,linkHint.c_str());
-   Serial.printf("CoffeeDesk v4.6.10 uptime=%lu psram=%lu touch=%d storage=%d recipes=%d page=%d ble=%d frame_ms=%lu\n",
+   Serial.printf("CoffeeDesk v4.6.11 uptime=%lu psram=%lu touch=%d storage=%d recipes=%d page=%d ble=%d frame_ms=%lu\n",
      (unsigned long)millis(),(unsigned long)ESP.getPsramSize(),touchReady,storageOK,qty,int(page),session,(unsigned long)lastFrameMs);
    if(qty==3)Serial.printf("menu Default=%d 15g check: %u/%u/%u %u/%u/%u %u/%u/%u\n",
      (!strcmp(menu[0].name,"Default Light Roast")&&!strcmp(menu[1].name,"Default Medium Roast")&&!strcmp(menu[2].name,"Default Dark Roast")),menu[0].dose,menu[0].grind,menu[0].total(),menu[1].dose,menu[1].grind,menu[1].total(),menu[2].dose,menu[2].grind,menu[2].total());
