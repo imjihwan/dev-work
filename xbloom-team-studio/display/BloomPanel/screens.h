@@ -4,6 +4,8 @@ static Page page=WELCOME;
 static int group=0,selected=0,offsetItem=0,items[24],itemN=0;
 static uint32_t changed=0,activity=0,painted=0,lastTx=0,brewAt=0;
 static int phase=0;static uint8_t stateCode=0;
+enum ModeStep{ModeNormal,ModeChecking,ModeEntering,ModeFinishing,ModeReturning};
+static ModeStep modeStep=ModeNormal;
 static String notice,noticeLine,machine,known,linkHint;
 static bool candidateReady=false;
 static String pendingPeer;
@@ -411,8 +413,8 @@ static void preparation(const Recipe& r){
    }
  }else if(page==LOADING){
    tile(454,8,177,164);
-   label(542,68,"머신 준비 중",24,cream);
-   label(542,108,"잠시만 기다리세요",18,dim,154);
+   label(542,68,modeStep==ModeEntering?"Pro 전환 중":modeStep==ModeChecking?"모드 확인 중":"머신 준비 중",23,cream,159);
+   label(542,108,modeStep==ModeEntering?"추출 후 Auto 복귀":"잠시만 기다리세요",18,dim,154);
    for(int j=0;j<4;j++)box(478+j*34,142,27,4,j<phase-1?gold:0x424549,2);
  }else holdButton();
 }

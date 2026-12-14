@@ -7,6 +7,14 @@ void expect(Packet a,const char* hex){
  assert(!strcmp(txt,hex));
 }
 int main(){
+ expect(Packet::setAuto(false),"580102f72c1000000001000000002a90");
+ expect(Packet::setAuto(true), "580102f72c100000000191327856ff58");
+ uint8_t info[75]={0x58,2,7,0x49,0x9e,75,0,0,0,0xc1};
+ assert(readMachineMode(info,66)==ModeUnknown&&readMachineMode(info,67)==ModePro);
+ memcpy(info+61,"\x91\x32\x78\x56",4);assert(readMachineMode(info,67)==ModeAuto);
+ memcpy(info+61,"91327856",8);assert(readMachineMode(info,75)==ModeAuto);
+ memcpy(info+61,"00000000",8);assert(readMachineMode(info,75)==ModePro);
+ info[61]=0xff;assert(readMachineMode(info,75)==ModeUnknown);
  Recipe r={"Classic",7,15,62,100,3,{{45,93,30,2,35},{95,93,30,2,10},{100,91,30,2,0}}};
  assert(r.valid());
  const char* frames[]={"580101a41f1400000001b900000001000000bdd1","580101561f0c00000001c015","580101a61f180000000100000000000000000f00000050fd","580101a81f14000000010000dc420000b44221a1","580101411f2700000001182d5d0200dd00641e5f5d0200f600001e645b02000000001e3ea04f34"};

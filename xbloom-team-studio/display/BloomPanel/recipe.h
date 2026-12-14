@@ -57,6 +57,14 @@ struct Packet{
  static Packet handshake(){
    Packet f;f.b[10]=185;f.b[14]=1;f.n=18;f.finish(0xa4);return f;
  }
+ // Type 2, command 11511. These four bytes select the interface only.
+ // Never send the preset-writing commands to switch modes.
+ static Packet setAuto(bool enable){
+   Packet f;f.b[2]=2;f.b[4]=0x2c;
+   const uint8_t selector[]={0x91,0x32,0x78,0x56};
+   if(enable)memcpy(f.b+10,selector,4);
+   f.n=14;f.finish(0xf7);return f;
+ }
  static Packet stage(int i,const Recipe &r){
    Packet f;
    // Persisted indices 0..4 retain their v3 wire meaning. Pattern and agitation are separate bytes.
@@ -95,3 +103,12 @@ inline bool notificationOK(const uint8_t *b,int n){
    !b[6]&&!b[7]&&!b[8]&&b[9]==0xc1&&checksum(b,n-2)==(b[n-2]|b[n-1]<<8);
 }
 inline bool statusOK(const uint8_t *b,int n){return n>=13&&notificationOK(b,n);}
+enum MachineMode : uint8_t { ModeUnknown,ModePro,ModeAuto };
+// Mode is at offset 51 in the validated 40521 payload, before the CRC.
+inline MachineMode readMachineMode(const uint8_t *b,int n){
+ if(n<67||b[3]!=0x49||b[4]!=0x9e)return ModeUnknown;
+ const uint8_t* p=b+10+51;
+ if(!memcmp(p,"\x91\x32\x78\x56",4)||(n>=71&&!memcmp(p,"91327856",8)))return ModeAuto;
+ if(!memcmp(p,"\0\0\0\0",4)||(n>=71&&!memcmp(p,"00000000",8)))return ModePro;
+ return ModeUnknown;
+}

@@ -108,6 +108,8 @@ int main(){
  session=false;connected=false;firstSearch=false;
  snap(WELCOME,"lost.rgb");assert(!memcmp(start,pixels,sizeof start));
  snap(REVIEW,"offline.rgb");
+ phase=2;modeStep=ModeChecking;snap(LOADING,"mode-check.rgb");
+ modeStep=ModeEntering;snap(LOADING,"mode-pro.rgb");modeStep=ModeNormal;phase=0;
  neverPaired=true;scanSeen=14;scanMatches=0;linkHint="S3  xBloom 신호 없음";snap(UNPAIR,"scan-empty.rgb");
  scanStep=2;scanMatches=1;linkHint="C3  명령 전송 채널 확인 실패";snap(UNPAIR,"scan-channel.rgb");
  scanStep=0;linkHint="";neverPaired=false;firstSearch=true;

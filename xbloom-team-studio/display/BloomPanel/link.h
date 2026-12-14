@@ -17,6 +17,8 @@ static std::atomic<int> water{-1};
 static std::atomic<uint32_t> meterSeq{0};
 static std::atomic<bool> overrun{false};
 static std::atomic<int> greeting{0}; // 0 closed, 1 sent, 2 confirmed
+static std::atomic<uint32_t> modeReportedAt{0};
+static std::atomic<MachineMode> reportedMode{ModeUnknown};
 struct Receiver {
  uint8_t scratch[256];int used=0;
  void feed(uint8_t* bytes,size_t n){
@@ -30,13 +32,17 @@ struct Receiver {
    used=0;
    if(!notificationOK(scratch,size))continue;
    const uint16_t cmd=scratch[3]|(scratch[4]<<8);
+   if(cmd==40521){
+     modeReportedAt=millis();
+     reportedMode=readMachineMode(scratch,size);
+   }
    // 8100 is often an empty 12-byte ACK. 40521 is pushed after login on
    // Studio firmware. A scale reading or an unsolicited idle status is not an ACK.
    if(cmd==8100||(cmd==40521&&size>=67)){
      int pending=1;greeting.compare_exchange_strong(pending,2);
    }
    if(size<13)continue;
-   if(scratch[3]==0x57){
+   if(cmd==8023){
      if(xQueueSend(states,scratch+10,0)!=pdTRUE)overrun=true;
    }else if(scratch[3]==0x4b&&size==16){
      float v;memcpy(&v,scratch+10,4);if(v>=0&&v<=1000000){water=(int)(v/1000);++meterSeq;}
@@ -146,7 +152,7 @@ static const char* discover(const Search &q,Found &found){
  if(!tx||(!tx->canWriteNoResponse()&&!tx->canWrite()))return "C3  명령 전송 채널 확인 실패";
  if(!rx||!rx->canNotify())return "C4  상태 수신 채널 확인 실패";
  radioStep=5;
- primaryRx.used=auxRx.used=0;greeting=0;water=-1;overrun=false;xQueueReset(states);
+ primaryRx.used=auxRx.used=0;greeting=0;reportedMode=ModeUnknown;water=-1;overrun=false;xQueueReset(states);
  if(!rx->subscribe(true,eventBLE))return "C5  상태 알림 설정 실패";
  radioStep=6;
  const Packet hello=Packet::handshake();

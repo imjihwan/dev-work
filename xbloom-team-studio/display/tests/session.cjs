@@ -21,6 +21,8 @@ struct String {
 };
 ${recipe.replace('#pragma once','')}
 static uint32_t now=100;
+static MachineMode reportedMode=ModeUnknown;
+static uint32_t modeReportedAt=0;
 uint32_t millis(){return now;}
 ${read('link.h').match(/struct Search [^\n]+\r?\nstruct Found [^\n]+/)[0]}
 struct {int value=0;int load()const{return value;}} radioStep;
@@ -42,8 +44,13 @@ struct {void println(const char*){} void printf(const char*,...){} } Serial;
 bool openDesk(){return true;}
 struct {void restart(){}} ESP;
 struct {uint64_t saved=0;bool remove(const char*){return true;}int putULong64(const char*,uint64_t k){saved=k;return 8;}int putString(const char*,const String& v){return v.length();}} nv;
-int op[500],nw=0;
-bool sendPacket(const Packet &p){if(!linked())return false;op[nw++]=p.b[3];return true;}
+int op[500],nw=0;bool toAuto[500]={};
+bool sendPacket(const Packet &p){
+ if(!linked())return false;
+ assert(p.b[3]!=0xf6&&p.b[3]!=0x4e);
+ toAuto[nw]=p.b[3]==0xf7&&p.b[10]==0x91;
+ op[nw++]=p.b[3];return true;
+}
 int qty=1;Recipe menu[24]={{"House",7,15,62,100,3,{{45,93,30,2,35},{95,93,30,2,10},{100,91,30,2,0}}}};
 ${screens.slice(screens.indexOf('enum Page'),screens.indexOf('static const uint32_t bg'))}
 ${ui.slice(ui.indexOf('static uint32_t retryDue'),ui.indexOf('static void panelSetup'))}
@@ -300,6 +307,51 @@ int main(){
    rx(1);assert(page==NOTICE);
  }
  puts("PASS: featured, fresh idle only, load timer, hold, active stop, sticky alerts, errors without restart");
+ auto startAuto=[&](){
+   rx(0x41);reportedMode=ModeAuto;modeReportedAt=now;
+   int i=nw;selectCoffee();elapse(600);rx(0x41);elapse(2000);
+   assert(nw==i+2&&op[i]==0x56&&op[i+1]==0xf7&&!toAuto[i+1]&&borrowedAuto);
+   assert(page==LOADING&&modeStep==ModeEntering&&phase==2);
+ };
+ auto armAuto=[&](){
+   startAuto();int i=nw;
+   rx(1);elapse(1999);assert(nw==i);elapse(1);elapse(400);elapse(400);
+   assert(nw==i+3&&op[i]==0xa6&&op[i+1]==0xa8&&op[i+2]==0x41);
+   rx(0x1f);assert(page==ARMED);
+ };
+ auto verifyAuto=[&](){
+   int i=nw;elapse(800);assert(nw==i+1&&toAuto[i]&&modeStep==ModeReturning);
+   rx(0x41);assert(!borrowedAuto&&modeStep==ModeNormal);
+   elapse(5000);assert(nw==i+1);
+ };
+ armAuto();tapPanel(550,1700);rx(0x22);rx(0x10);rx(0x24);
+ assert(completed()&&modeStep==ModeFinishing);verifyAuto();assert(completed());
+ armAuto();tapPanel(22,90);assert(page==STOPPING);
+ int stopped=nw;elapse(1000);assert(nw==stopped);rx(1);verifyAuto();
+ armAuto();now+=30000;expireScreen(now);assert(page==STOPPING);rx(1);
+ assert(page==WELCOME);verifyAuto();
+ startAuto();tapPanel(12,90);assert(page==REVIEW);rx(1);verifyAuto();
+ startAuto();rx(0x41);int beforeTimeout=nw;elapse(2100);elapse(6100);
+ assert(page==NOTICE&&nw==beforeTimeout+1&&op[beforeTimeout]==0x56);
+ rx(1);verifyAuto();
+ rx(0x41);reportedMode=ModeUnknown;selectCoffee();elapse(600);rx(0x41);elapse(2000);
+ assert(op[nw-1]==0xa4&&modeStep==ModeChecking);int waiting=nw;
+ reportedMode=ModePro;modeReportedAt=now;elapse(4600);
+ assert(page==NOTICE&&!borrowedAuto&&nw==waiting);
+ rx(0x41);reportedMode=ModeAuto;modeReportedAt=now-11000;
+ selectCoffee();elapse(600);rx(0x41);elapse(2000);assert(op[nw-1]==0xa4);
+ reportedMode=ModeAuto;modeReportedAt=now;elapse(2000);assert(op[nw-1]==0xf7&&borrowedAuto);
+ rx(3);assert(page==MACHINE_BUSY&&!borrowedAuto);waiting=nw;elapse(6000);rx(1);assert(nw==waiting);
+ armAuto();tapPanel(22,90);rx(1);elapse(800);waiting=nw;elapse(2000);
+ assert(nw==waiting+1&&op[waiting]==0xa4);
+ reportedMode=ModeAuto;modeReportedAt=now;elapse(100);
+ assert(!borrowedAuto&&page==NOTICE&&nw==waiting+1);
+ armAuto();tapPanel(22,90);rx(1);elapse(800);waiting=nw;elapse(6600);
+ assert(!borrowedAuto&&page==NOTICE&&nw==waiting);
+ startAuto();physical=false;tickLink();assert(!borrowedAuto&&!session);
+ waiting=nw;elapse(20000);foundPeer(mac);rx(1);elapse(10000);
+ assert(nw==waiting+1&&op[waiting]==0xa4&&!borrowedAuto);
+ puts("PASS: Auto to Pro after confirmed Auto, completion, back, stop, timeout, stale info, occupied machine, missing restore and no switch on reconnect");
  for(int target=0;target<4;target++){
    rx(1);if(!target)go(WELCOME);
    if(target==1)selectCoffee();

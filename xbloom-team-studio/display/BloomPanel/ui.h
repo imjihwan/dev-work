@@ -14,8 +14,22 @@ static uint32_t seenAt=0;
 static uint8_t addressType=0;
 static bool directNext=false;
 static uint32_t signalAt=0,lastProbe=0,seenMeter=0;
+// Session-only ownership. Never restore a pre-existing Pro setting or replay
+// a mode command on a new BLE connection.
+static bool borrowedAuto=false,modeProbe=false;
+static uint32_t modeAt=0;
+static void setModeStep(ModeStep step){
+ modeAt=millis();modeStep=step;modeProbe=false;redraw=true;
+}
+static void forgetMode(){
+ borrowedAuto=false;setModeStep(ModeNormal);
+}
 static bool flow(){return page>=LOADING&&page<=STOPPING;}
 static void go(Page p){
+ if(p==MACHINE_BUSY)forgetMode();
+ if((flow()||page==VERIFY)&&!(p>=LOADING&&p<=STOPPING)&&p!=VERIFY){
+   setModeStep(borrowedAuto?ModeFinishing:ModeNormal);
+ }
  if(p!=UNPAIR&&!pendingPeer.isEmpty()){pendingPeer="";directNext=false;}
  shortHold=false;prepSeconds=prepLimit/1000;
  checkingSignal=false;cleanContact=false;
@@ -33,7 +47,8 @@ static uint32_t verifiedAt=0;
 static bool activeState(uint8_t v){
  return v==0x22||v==0x10||v==0x23||v==0x3b;
 }
-static bool inUse(uint8_t v){return activeState(v)||v==0x1d||v==0x1e||v==0x1f;}
+static bool otherFunction(uint8_t v){return (v>=2&&v<=5)||v==0x20||v==0x43;}
+static bool inUse(uint8_t v){return activeState(v)||v==0x1d||v==0x1e||v==0x1f||otherFunction(v);}
 static bool releasedState(uint8_t v){return v==1||v==0x24||v==0x41;}
 // Passively track work that did not originate from this panel. A status query
 // can clear it, but the panel must never adopt, commit or stop another brew.
@@ -42,6 +57,7 @@ static void observeOther(uint8_t v){
    occupied=false;
    if(page==MACHINE_BUSY)go(WELCOME);
  }else if(session&&inUse(v)){
+   forgetMode();
    occupied=true;
    if(page==HOME||page==DRINK||page==MENUS||page==REVIEW||page==POURS||page==LOADING)go(MACHINE_BUSY);
  }
@@ -56,11 +72,14 @@ static void queryMachine(){
 }
 static void resetRadio(const char* hint){
  // No pending command survives the session it came from.
+ const bool checkAuto=borrowedAuto;
+ forgetMode();
  if(page==STOPPING)verifyMachine("중지 확인 불가","즉시 본체에서 정지하세요");
  else if(flow()&&(page!=LOADING||phase==5))verifyMachine("신호 끊김");
  else if(page==LOADING)message("전송 중 연결 끊김");
  else if(page==VERIFY)redraw=true;
  else if(page==IDENTIFY)go(pairFromReview?REVIEW:WELCOME);
+ if(checkAuto&&page!=VERIFY)message("연결 끊김","본체에서 Auto 모드를 확인하세요");
  candidateReady=session=connected=false;phase=0;stateCode=0;water=-1;
  dropPeer();xQueueReset(states);overrun=false;machine="";linkHint=hint;
  retryDue=millis()+(page==UNPAIR?3000:backoff);backoff=min(uint32_t(15000),backoff*2);firstSearch=false;redraw=true;
@@ -126,13 +145,72 @@ static void inspectMachine(bool fromReview){
 }
 static void beginLoad(){
  if(occupied){go(MACHINE_BUSY);return;}
+ if(borrowedAuto){message("Auto 복귀 중","잠시 후 다시 선택하세요");return;}
  if(!session||!linked()){
     if(candidateReady)go(IDENTIFY);
     else message("자동 연결 중",linkHint.isEmpty()?String("연결 후 레시피를 다시 선택하세요"):linkHint);
     return;
  }
  // Only a new idle response after stage 1 permits transmitting settings.
+ setModeStep(ModeNormal);
   phase=1;lastTx=millis();water=-1;go(LOADING);
+}
+// 0x41 can also mean a completed brew. Require positive Auto-mode evidence
+// before borrowing the machine. Re-read stale/missing info once via 8100.
+static bool prepareMode(){
+ uint32_t now=millis();
+ if(stateCode==1){
+   if(modeStep!=ModeNormal)setModeStep(ModeNormal);
+   return true;
+ }
+ if(modeStep==ModeEntering){
+   if(now-modeAt>=8000){message("Pro 전환 미확인","레시피 전송을 중단했습니다");return false;}
+   if(!modeProbe&&now-modeAt>=2000){
+     modeProbe=true;lastTx=now;
+     if(!sendPacket(Packet::control(0x56)))message("모드 확인 실패");
+   }
+   return false;
+ }
+ if(stateCode!=0x41){
+   if(now-changed>8500)message("대기 응답 없음","머신 상태를 확인하세요");
+   return false;
+ }
+ if(modeStep!=ModeChecking)setModeStep(ModeChecking);
+ if(!modeProbe&&(reportedMode!=ModeAuto||now-modeReportedAt>10000)){
+   reportedMode=ModeUnknown;modeProbe=true;lastTx=now;
+   if(!sendPacket(Packet::handshake()))message("모드 확인 실패");
+   return false;
+ }
+ if(reportedMode!=ModeAuto){
+   if(now-modeAt>=4500)message("Auto 확인 불가","본체 모드를 확인하세요");
+   return false;
+ }
+ if(occupied||overrun||uxQueueMessagesWaiting(states))return false;
+ reportedMode=ModeUnknown;stateCode=0;
+ if(!sendPacket(Packet::setAuto(false))){message("Pro 전환 실패");return false;}
+ borrowedAuto=true;lastTx=now;setModeStep(ModeEntering);
+ return false;
+}
+// Completion and cleanup remain visible while restoring the physical A/B/C
+// selector. A timed-out stop is not a release. Never repeat a switch blindly.
+static void finishMode(){
+ if(!borrowedAuto||flow()||page==VERIFY||!session||!linked())return;
+ if(occupied||inUse(stateCode)||overrun){forgetMode();return;}
+ uint32_t elapsed=millis()-modeAt;
+ if(modeStep==ModeFinishing){
+   if(elapsed>=10000){forgetMode();message("Auto 복귀 미확인","본체 모드를 확인하세요");return;}
+   if(!releasedState(stateCode)||elapsed<800||millis()-lastTx<800||uxQueueMessagesWaiting(states))return;
+   if(stateCode==0x41&&reportedMode==ModeAuto){forgetMode();return;}
+   reportedMode=ModeUnknown;stateCode=0;
+   if(!sendPacket(Packet::setAuto(true))){forgetMode();message("Auto 복귀 실패");return;}
+   setModeStep(ModeReturning);
+ }else if(modeStep==ModeReturning){
+   if(stateCode==0x41||reportedMode==ModeAuto){forgetMode();return;}
+   if(elapsed>=6500){forgetMode();message("Auto 복귀 미확인","본체 모드를 확인하세요");return;}
+   if(!modeProbe&&elapsed>=2000&&(!stateCode||releasedState(stateCode))){
+     modeProbe=true;sendPacket(Packet::handshake());
+   }
+ }
 }
 static void cancelBrew(){
  if(sendPacket(Packet::control(activeState(stateCode)?0x9b:0x47)))go(STOPPING);
@@ -151,6 +229,7 @@ static void recipesFor(bool cold){
  go(MENUS);
 }
 static void enterDesk(bool bluetooth){
+ if(borrowedAuto){message("Auto 복귀 중","잠시 후 다시 시도하세요");return;}
  if(!searching){dropPeer();session=connected=false;stateCode=0;}
  phoneMode=bluetooth;
  if(bluetooth||openDesk())go(ADMIN);else message("Wi-Fi 시작 실패");
@@ -254,12 +333,11 @@ static void tickLink(){
    stateCode=v;
    if(page==BREWING&&activeState(v)){signalAt=millis();if(checkingSignal){checkingSignal=false;redraw=true;}}
    if(!flow()&&page!=VERIFY){observeOther(v);continue;}
-   if(page==LOADING&&(activeState(v)||v==0x1e||((v==0x1d||v==0x1f)&&phase<=2))){
+   if(page==LOADING&&(activeState(v)||otherFunction(v)||v==0x1e||((v==0x1d||v==0x1f)&&phase<=2))){
      observeOther(v);continue;
    }
    if(page==VERIFY){
-     if(v==1||v==0x24)message("작동 종료 확인","필터와 드리퍼를 확인하세요");
-     else if(v==0x41)message("본체 모드 확인","Pro 모드로 변경 후 다시 선택하세요");
+     if(releasedState(v))message("작동 종료 확인","필터와 드리퍼를 확인하세요");
      else if(activeState(v)){notice="머신 작동 중";noticeLine="중지하려면 본체에서 정지하세요";redraw=true;}
      continue;
    }
@@ -280,8 +358,9 @@ static void tickLink(){
      continue;
    }
    if(page==LOADING){
+     if(phase==2&&v==0x41)continue;
      if(v==0x1f&&phase==5)go(ARMED);
-     else if(v!=1&&v!=0x1d)message("머신 상태 확인",v==0x41?"본체를 Pro 모드로 전환하세요":"본체 확인 후 다시 선택하세요");
+     else if(v!=1&&v!=0x1d)message("머신 상태 확인","본체 확인 후 다시 선택하세요");
    }else if(v==0x24){
      if(page==STARTING||page==BREWING){
        uint64_t key=menu[selected].key();
@@ -295,19 +374,20 @@ static void tickLink(){
      if(page!=BREWING)go(BREWING);
    }else if(page==ARMED&&v!=0x1f){brewAt=millis();go(STARTING);}
  }
+ finishMode();
  const uint32_t dt=millis()-changed;
  if(page==MACHINE_BUSY){
-   if(session&&millis()-opened>=500&&millis()-lastProbe>=4000){
+   if(!otherFunction(stateCode)&&session&&millis()-opened>=500&&millis()-lastProbe>=4000){
      lastProbe=millis();sendPacket(Packet::control(0x56));
    }
  }else if(page==VERIFY){
     if(millis()-verifiedAt>=4000)queryMachine();
  }else if(page==LOADING){
-    if(dt>18000){if(phase==5)verifyMachine("전송 결과 미확인");else message("전송 확인 실패");return;}
+   if(dt>(borrowedAuto?30000u:18000u)){if(phase==5)verifyMachine("전송 결과 미확인");else message("전송 확인 실패");return;}
    if(phase==1&&millis()-opened<500)return;
    if(phase>=2&&phase<5&&millis()-lastTx<(phase==2?2000u:400u))return;
    if(phase<5){
-     if(phase==2&&stateCode!=1){if(dt>8500)message("대기 응답 없음","Pro 모드와 본체를 확인하세요");return;}
+     if(phase==2&&!prepareMode())return;
      if(phase==1)stateCode=0;
      if(!sendPacket(Packet::stage(phase,menu[selected]))){message("전송 실패");return;}
      lastTx=millis();phase++;redraw=true;
@@ -473,7 +553,7 @@ static void panelLoop(){
  if(serialStatus()){
    auto stamp=time(nullptr);Serial.printf("kst_hour=%d clock_valid=%d backlight=%d\n",Night::hour(stamp),Night::valid(stamp),!asleep);
    Serial.printf("BLE searching=%d step=%d seen=%d matches=%d registered=%d last=%s\n",searching,scanStep,scanSeen,scanMatches,!neverPaired,linkHint.c_str());
-   Serial.printf("CoffeeDesk v4.6.4 uptime=%lu psram=%lu touch=%d storage=%d recipes=%d page=%d ble=%d frame_ms=%lu\n",
+   Serial.printf("CoffeeDesk v4.6.5 uptime=%lu psram=%lu touch=%d storage=%d recipes=%d page=%d ble=%d frame_ms=%lu\n",
      (unsigned long)millis(),(unsigned long)ESP.getPsramSize(),touchReady,storageOK,qty,int(page),session,(unsigned long)lastFrameMs);
    if(qty==3)Serial.printf("menu Default=%d 15g check: %u/%u/%u %u/%u/%u %u/%u/%u\n",
      (!strcmp(menu[0].name,"Default Light Roast")&&!strcmp(menu[1].name,"Default Medium Roast")&&!strcmp(menu[2].name,"Default Dark Roast")),menu[0].dose,menu[0].grind,menu[0].total(),menu[1].dose,menu[1].grind,menu[1].total(),menu[2].dose,menu[2].grind,menu[2].total());

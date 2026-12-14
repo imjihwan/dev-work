@@ -155,6 +155,13 @@ int main(){
  for(mode=2;mode<=4;mode++){check("C7",{});assert(writes==1);}
  mode=5;check(nullptr,{});assert(extraCallback&&device.target==a);
  mode=0;states=0;check(nullptr,{});assert(states==1&&device.target==a);
+ // Real payload offset. No update on a truncated or damaged notification.
+ uint8_t autoInfo[67]={0x58,2,7,0x49,0x9e,67,0,0,0,0xc1};
+ autoInfo[61]=0x91;autoInfo[62]=0x32;autoInfo[63]=0x78;autoInfo[64]=0x56;
+ auto crc=checksum(autoInfo,65);autoInfo[65]=crc;autoInfo[66]=(crc>>8)^1;
+ mainCallback(&inCh,autoInfo,67,true);assert(reportedMode==ModeUnknown);
+ autoInfo[66]^=1;mainCallback(&inCh,autoInfo,64,true);assert(reportedMode==ModeUnknown);
+ mainCallback(&inCh,autoInfo+64,3,true);assert(reportedMode==ModeAuto&&modeReportedAt==millis());
  connected=true;Packet p=Packet::control(0x56);
  assert(sendPacket(p)&&reply&&writes==2);
  outCh.fast=true;assert(sendPacket(p)&&!reply&&writes==3);
