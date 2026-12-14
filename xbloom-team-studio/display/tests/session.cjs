@@ -9,6 +9,7 @@ console.log(`
 #include <string.h>
 #include <assert.h>
 #include <stdlib.h>
+#include <atomic>
 #define max(a,b) ((a)>(b)?(a):(b))
 #define min(a,b) ((a)<(b)?(a):(b))
 struct String {
@@ -21,16 +22,15 @@ struct String {
 };
 ${recipe.replace('#pragma once','')}
 static uint32_t now=100;
-static MachineMode reportedMode=ModeUnknown;
-bool setupCanceled=false;
-static uint32_t modeReportedAt=0;
 uint32_t millis(){return now;}
 ${read('link.h').match(/struct Search [^\n]+\r?\nstruct Found [^\n]+/)[0]}
 struct {int value=0;int load()const{return value;}} radioStep;
 Search sent={}; Found found={};
 int states=1,results=2,requests=3,pdTRUE=1;
-int nowState=-1,water=0;uint32_t meterSeq=0;
-bool done=false,connected=false,searching=false,physical=false,overrun=false,storageOK=true;
+int nowState=-1;
+int xQueueSend(int q,uint8_t *p,int){assert(q==states&&nowState==-1);nowState=*p;return pdTRUE;}
+${read('link.h').slice(read('link.h').indexOf('static std::atomic<int> water'),read('link.h').indexOf('static void eventBLE'))}
+bool done=false,connected=false,searching=false,physical=false,storageOK=true;
 bool linked(){return connected&&physical&&!searching;}
 bool fits=true;
 bool recipeFitsLink(const Recipe&){return fits;}
@@ -59,6 +59,15 @@ ${screens.slice(screens.indexOf('enum Page'),screens.indexOf('static const uint3
 ${ui.slice(ui.indexOf('static uint32_t retryDue'),ui.indexOf('static void panelSetup'))}
 void rx(int s){nowState=s;tickLink();}
 void elapse(int n){now+=n;tickLink();}
+// XBRW studio-qualification-latest.json, sections.info.statusProbeFrames,
+// 28-byte reply with its original checksum. No separate 8023 is required.
+void homeResponse(uint8_t code=0x41,bool corrupt=false){
+ uint8_t b[]={0x58,2,7,0x56,0x1f,28,0,0,0,0xc1,0,0,0,0,0,0,0,0,0,0,0,0,0,0x10,0,0x41,3,0x73};
+ if(code!=0x41){b[25]=code;auto crc=checksum(b,26);b[26]=crc;b[27]=crc>>8;}
+ assert(notificationOK(b,sizeof b));
+ if(corrupt)b[27]^=1;
+ primaryRx.feed(b,13);primaryRx.feed(b+13,15);tickLink();
+}
 void foundPeer(const char* addr){
  assert(searching);found={};strcpy(found.mac,addr);found.type=1;found.matches=1;
  found.verified=*sent.mac!=0;
@@ -331,6 +340,43 @@ int main(){
    rx(1);assert(page==NOTICE);
  }
  puts("PASS: featured, fresh idle only, load timer, hold, active stop, sticky alerts, errors without restart");
+ // Reproduce the missing 0x57 on an already idle Studio. Exercise the
+ // actual BLE frame decoder AND the preparation state machine together.
+ rx(0x41);reportedMode=ModeAuto;modeReportedAt=now;
+ int probeStart=nw;selectCoffee();elapse(600);
+ assert(nw==probeStart+1&&op[probeStart]==0x56);
+ homeResponse();elapse(2000);
+ assert(page==LOADING&&borrowedAuto&&modeStep==ModeEntering&&op[nw-1]==0xf7);
+ elapse(2000);assert(op[nw-1]==0x56);homeResponse(1);elapse(2000);
+ assert(op[nw-1]==0xa6&&phase==3);
+ elapse(400);elapse(400);rx(31);
+ assert(page==ARMED&&nw==probeStart+6&&op[nw-1]==0x41);
+ homeResponse(1);assert(page==ARMED&&nw==probeStart+6);
+ tapPanel(22,90);rx(1);elapse(800);rx(0x41);assert(!borrowedAuto);
+ puts("PASS: captured 28-byte 8022 alone confirms Auto home, Pro reply permits one load, no automatic start");
+
+ // Do not use a stale, malformed or ambiguous reply. If the link has
+ // gone quiet only one 8100 and a fresh 8022 are allowed before timeout.
+ for(int bad=0;bad<3;bad++){
+   rx(1);homeResponse(1);selectCoffee();int first=nw;elapse(600);
+   if(bad==1)homeResponse(1,true);
+   if(bad==2)homeResponse(0x24);
+   elapse(2000);assert(op[nw-1]==0xa4);
+   elapse(2000);assert(op[nw-1]==0x56);
+   elapse(2100);elapse(2100);
+   assert(page==NOTICE&&nw==first+3);
+ }
+ rx(1);selectCoffee();elapse(600);elapse(2000);assert(op[nw-1]==0xa4);
+ rx(0x1d);elapse(2000);assert(op[nw-1]==0x56&&page==LOADING);
+ homeResponse(1);elapse(2000);assert(op[nw-1]==0xa6);tapPanel(12,60);
+ rx(1);selectCoffee();elapse(600);elapse(1850);homeResponse(1);
+ int stillWaiting=nw;elapse(799);assert(nw==stillWaiting);
+ rx(0x22);homeResponse(1);assert(page==MACHINE_BUSY&&nw==stillWaiting);rx(1);
+ selectCoffee();elapse(600);homeResponse(1);rx(12);
+ assert(page==NOTICE&&op[nw-1]==0x56);
+ rx(1);selectCoffee();elapse(600);homeResponse(1);tapPanel(12,60);
+ stillWaiting=nw;elapse(4000);assert(nw==stillWaiting&&page==REVIEW);
+ puts("PASS: stale, damaged, complete, busy, fault, cancelled responses blocked; silent session refreshed once");
  auto startAuto=[&](){
    rx(0x41);reportedMode=ModeAuto;modeReportedAt=now;
    int i=nw;selectCoffee();elapse(600);rx(0x41);elapse(2000);

@@ -26,6 +26,12 @@ static std::atomic<int> machineModel{0};
 static std::atomic<uint32_t> serialTail{0};
 static std::atomic<uint32_t> modeReportedAt{0};
 static std::atomic<MachineMode> reportedMode{ModeUnknown};
+// The 28-byte 8022 reply can carry the home state by itself. Only an
+// outstanding preparation query may consume it. Never put it in the
+// general status queue (where it could be mistaken for a brew event).
+static constexpr uint8_t waitingHome=0xff;
+static std::atomic<uint8_t> homeReply{0};
+static std::atomic<uint32_t> homeReplyAt{0};
 struct Receiver {
  uint8_t scratch[256];int used=0;
  void feed(uint8_t* bytes,size_t n){
@@ -65,7 +71,15 @@ struct Receiver {
      int pending=1;greeting.compare_exchange_strong(pending,2);
    }
    if(size<13)continue;
-   if(cmd==8023){
+   if(cmd==8022&&size==28&&homeReply==waitingHome){
+     const uint8_t state=scratch[25];
+     if(state==1||state==0x41){
+       homeReplyAt=millis();
+       uint8_t pending=waitingHome;
+       homeReply.compare_exchange_strong(pending,state);
+     }
+   }else if(cmd==8023){
+     homeReply=0;
      if(xQueueSend(states,scratch+10,0)!=pdTRUE)overrun=true;
    }else if(scratch[3]==0x4b&&size==16){
      float v;memcpy(&v,scratch+10,4);if(v>=0&&v<=1000000){water=(int)(v/1000);++meterSeq;}
@@ -124,6 +138,7 @@ class MachineScan : public NimBLEScanCallbacks {
 };
 static MachineScan candidates;
 static void dropPeer(){
+ homeReply=0;
  greeting=0;
  tx=nullptr;
  if(peer&&peer->isConnected())peer->disconnect();

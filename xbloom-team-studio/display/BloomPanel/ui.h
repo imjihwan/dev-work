@@ -18,6 +18,8 @@ static uint32_t signalAt=0,lastProbe=0,seenMeter=0;
 // Session-only ownership. Never restore a pre-existing Pro setting or replay
 // a mode command on a new BLE connection.
 static bool borrowedAuto=false,modeProbe=false;
+enum class LoadProbe { Initial, Refreshing, Retried };
+static LoadProbe loadProbe=LoadProbe::Initial;
 static uint32_t modeAt=0;
 static void setModeStep(ModeStep step){
  modeAt=millis();modeStep=step;modeProbe=false;redraw=true;
@@ -27,6 +29,7 @@ static void forgetMode(){
 }
 static bool flow(){return page>=LOADING&&page<=STOPPING;}
 static void go(Page p){
+ homeReply=0;
  registrationNotice=false;
  if(p==MACHINE_BUSY)forgetMode();
  if((flow()||page==VERIFY)&&!(p>=LOADING&&p<=STOPPING)&&p!=VERIFY){
@@ -200,13 +203,28 @@ static void beginLoad(){
  if(!recipeFitsLink(menu[selected])){message("전송 크기 제한","블루투스 연결을 확인하세요");return;}
  // Only a new idle response after stage 1 permits transmitting settings.
  setModeStep(ModeNormal);
-  phase=1;lastTx=millis();water=-1;go(LOADING);
+ loadProbe=LoadProbe::Initial;
+ phase=1;lastTx=millis();water=-1;go(LOADING);
+}
+static bool requestHome(){
+ stateCode=0;homeReply=waitingHome;
+ if(sendPacket(Packet::control(0x56)))return true;
+ homeReply=0;return false;
 }
 // 0x41 can also mean a completed brew. Require positive Auto-mode evidence
 // before borrowing the machine. Re-read stale/missing info once via 8100.
 static bool prepareMode(){
  uint32_t now=millis();
+ if(occupied||overrun||uxQueueMessagesWaiting(states))return false;
+ uint8_t carried=homeReply.load();
+ if(!stateCode&&(carried==1||carried==0x41)){
+   // Let a real status (especially a busy or fault report) take priority.
+   if(int32_t(now-homeReplyAt.load())<800)return false;
+   if(!homeReply.compare_exchange_strong(carried,0))return false;
+   stateCode=carried;
+ }
  if(stateCode==1){
+   homeReply=0;
    if(modeStep!=ModeNormal)setModeStep(ModeNormal);
    return true;
  }
@@ -214,12 +232,21 @@ static bool prepareMode(){
    if(now-modeAt>=8000){message("Pro 전환 미확인","레시피 전송을 중단했습니다");return false;}
    if(!modeProbe&&now-modeAt>=2000){
      modeProbe=true;lastTx=now;
-     if(!sendPacket(Packet::control(0x56)))message("모드 확인 실패");
+     if(!requestHome())message("모드 확인 실패");
    }
    return false;
  }
  if(stateCode!=0x41){
-   if(now-changed>8500)message("대기 응답 없음","머신 상태를 확인하세요");
+   if(now-changed>8500){message("대기 응답 없음","머신 상태를 확인하세요");return false;}
+   // A long-lived BLE link can outlast the Studio application session.
+   // Renew once, only for an explicit preparation, never replay a recipe.
+   if(modeStep==ModeNormal&&!stateCode&&loadProbe==LoadProbe::Initial){
+     homeReply=0;loadProbe=LoadProbe::Refreshing;lastTx=now;
+     if(!sendPacket(Packet::handshake()))message("모드 확인 실패");
+   }else if(modeStep==ModeNormal&&loadProbe==LoadProbe::Refreshing&&(!stateCode||stateCode==0x1d)){
+     loadProbe=LoadProbe::Retried;lastTx=now;
+     if(!requestHome())message("모드 확인 실패");
+   }
    return false;
  }
  if(modeStep!=ModeChecking)setModeStep(ModeChecking);
@@ -233,7 +260,7 @@ static bool prepareMode(){
    return false;
  }
  if(occupied||overrun||uxQueueMessagesWaiting(states))return false;
- reportedMode=ModeUnknown;stateCode=0;
+ reportedMode=ModeUnknown;stateCode=0;homeReply=0;
  if(!sendPacket(Packet::setAuto(false))){message("Pro 전환 실패");return false;}
  borrowedAuto=true;lastTx=now;setModeStep(ModeEntering);
  return false;
@@ -376,10 +403,15 @@ static void tickLink(){
  uint8_t v;
  // Consume status even between brews, so idle frames cannot build up.
  while(xQueueReceive(states,&v,0)==pdTRUE){
+   homeReply=0;
    if(v!=stateCode)Serial.printf("RX state %02X\n",v);
    stateCode=v;
    if(page==BREWING&&activeState(v)){signalAt=millis();if(checkingSignal){checkingSignal=false;redraw=true;}}
    if(!flow()&&page!=VERIFY){observeOther(v);continue;}
+   // 8100 can start a brief 0x1d transition. Wait for explicit idle;
+   // neither a transition nor a session ACK grants permission to load.
+   if(page==LOADING&&phase==2&&v==0x1d&&
+      (loadProbe==LoadProbe::Refreshing||modeStep==ModeChecking||modeStep==ModeEntering))continue;
    if(page==LOADING&&(activeState(v)||otherFunction(v)||v==0x1e||((v==0x1d||v==0x1f)&&phase<=2))){
      observeOther(v);continue;
    }
@@ -435,8 +467,9 @@ static void tickLink(){
    if(phase>=2&&phase<5&&millis()-lastTx<(phase==2?2000u:400u))return;
    if(phase<5){
      if(phase==2&&!prepareMode())return;
-     if(phase==1)stateCode=0;
-     if(!sendPacket(Packet::stage(phase,menu[selected]))){message("전송 실패");return;}
+     if(phase==1){
+       if(!requestHome()){message("전송 실패");return;}
+     }else if(!sendPacket(Packet::stage(phase,menu[selected]))){message("전송 실패");return;}
      lastTx=millis();phase++;redraw=true;
    }
  }else if(page==STOPPING&&dt>5000)verifyMachine("중지 확인 불가","즉시 본체에서 정지하세요");
@@ -601,7 +634,7 @@ static void panelLoop(){
  if(serialStatus()){
    auto stamp=time(nullptr);Serial.printf("kst_hour=%d clock_valid=%d backlight=%d\n",Night::hour(stamp),Night::valid(stamp),!asleep);
    Serial.printf("BLE searching=%d step=%d seen=%d matches=%d registered=%d rssi=%d connect_ms=%lu last=%s\n",searching,scanStep,scanSeen,scanMatches,!neverPaired,scanRssi,(unsigned long)lastConnectMs,linkHint.c_str());
-   Serial.printf("CoffeeDesk v4.6.9 uptime=%lu psram=%lu touch=%d storage=%d recipes=%d page=%d ble=%d frame_ms=%lu\n",
+   Serial.printf("CoffeeDesk v4.6.10 uptime=%lu psram=%lu touch=%d storage=%d recipes=%d page=%d ble=%d frame_ms=%lu\n",
      (unsigned long)millis(),(unsigned long)ESP.getPsramSize(),touchReady,storageOK,qty,int(page),session,(unsigned long)lastFrameMs);
    if(qty==3)Serial.printf("menu Default=%d 15g check: %u/%u/%u %u/%u/%u %u/%u/%u\n",
      (!strcmp(menu[0].name,"Default Light Roast")&&!strcmp(menu[1].name,"Default Medium Roast")&&!strcmp(menu[2].name,"Default Dark Roast")),menu[0].dose,menu[0].grind,menu[0].total(),menu[1].dose,menu[1].grind,menu[1].total(),menu[2].dose,menu[2].grind,menu[2].total());
