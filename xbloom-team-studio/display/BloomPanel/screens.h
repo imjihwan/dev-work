@@ -28,7 +28,7 @@ static const char* scanLabel(){
 }
 static int firstX=-1;
 static uint32_t downAt,ignoreUntil;
-static bool invalidTap=false,slidePassed=false;
+static bool invalidTap=false,startTap=false;
 static constexpr uint32_t logoHintMs=500,logoHoldMs=3000;
 static bool onLogo(int x,int y){return x>=224&&x<416&&y>=26&&y<114;}
 
@@ -39,9 +39,13 @@ static uint64_t recent=0;
 static int secondsLeft=0;
 static bool occupied=false,checkingSignal=false,cleanContact=false;
 static constexpr uint32_t cleanMs=30000;
-// Only a contact beginning on the thumb can traverse the start track.
-static bool slideOrigin(int x,int y){return x>=96&&x<=197&&y>=78&&y<=174;}
-static bool slideReady(){return slidePassed&&!invalidTap&&lastX>=535;}
+static bool startInside(int x,int y){
+ if(x<96||x>=631||y<82||y>=172)return false;
+ int dx=max(0,15-min(x-96,630-x)),dy=max(0,15-min(y-82,171-y));
+ return dx*dx+dy*dy<=225;
+}
+static bool pourStarted=false;
+static uint32_t brewElapsed(uint32_t now){return pourStarted?now-brewAt:0;}
 static bool completed(){return page==NOTICE&&!strcmp(notice.c_str(),"추출 완료");}
 static int pourNumber(const Recipe& r,int g){
  if(g<=0||!r.count)return 0;
@@ -348,10 +352,8 @@ static void menuContent(){
    if(flagged)label(x+w-pad-17,152,a.featured?"추천":"최근",17,gold,36,SemiFace);
  }
 }
-static void startSlider(const Recipe& r){
- const bool moving=slideOrigin(firstX,firstY)&&!invalidTap;
- const bool ready=moving&&slideReady();
- int x=ready?584:moving?min(530,max(143,lastX)):143;
+static void startButton(const Recipe& r){
+ const bool pressed=startTap&&firstX>=0&&!invalidTap;
  badge(96,23,r.ice>0);
  RecipeTitle(r).draw(159,23,secondsLeft?278:468,24);
  beanMark(108,59);
@@ -361,21 +363,10 @@ static void startSlider(const Recipe& r){
  if(r.bypass)waterText=waterText+String(" + ")+r.bypass+" ml";
  leftText(245,59,waterText,21,cream,192,SemiFace);
  if(r.ice)leftText(460,secondsLeft?65:59,String("얼음 ")+r.ice+" g",20,blue,160,SemiFace);
- tile(96,82,535,90,ready?0x133329:0x241f1b,ready?0x558f78:0x715637,44);
- if(!ready){
-   if(x>155)box(103,89,x-65,76,0x4a3621,37);
-   arcIcon(584,127,32,2,0x796044);
-   arrow(578,127,1,0xad8353);arrow(589,127,1,gold);
-   if(x<235)label(365,127,"밀어서 추출 시작",26,cream,260);
-   else if(x>=363)label(217,127,"끝까지",22,gold,100,SemiFace);
- }else label(324,127,"손을 떼면 추출 시작",25,mint,350);
- tintTile(x-38,89,76,76,37,ready?0xb3f5d6:0xffdfa7,ready?0x74d2ae:0xf4b369);
- if(ready){
-   stroke(x-13,126,x-4,135,0x123a2d,2.1f);stroke(x-4,135,x+14,117,0x123a2d,2.1f);
- }else{
-   stroke(x-14,127,x+13,127,ink,1.8f);
-   stroke(x+2,116,x+13,127,ink,1.8f);stroke(x+2,138,x+13,127,ink,1.8f);
- }
+ primary(96,82,535,90,pressed);
+ // The whole gold area is a single button.
+ for(int j=-10;j<=10;++j)box(284,127+j,1+(10-abs(j))*16/10,1,ink);
+ label(383,127,"추출 시작",30,ink,205,BoldFace);
 }
 static void preparation(const Recipe& r){
  box(0,0,640,180,bg);
@@ -385,7 +376,7 @@ static void preparation(const Recipe& r){
  if(checking)arrow(43,73,-1,cream);
  else{stroke(35,65,51,81,dim,1.15f);stroke(35,81,51,65,dim,1.15f);}
  label(43,108,checking?"뒤로":"취소",18,dim);
- if(page==ARMED){startSlider(r);return;}
+ if(page==ARMED){startButton(r);return;}
  badge(96,26,r.ice>0);
  RecipeTitle(r).draw(157,26,281,23);
  rule(96,51,340);
@@ -627,15 +618,15 @@ static void showCleaning(){
 static void liveBrew(const Recipe &r){
  baseArt(4);
  bool stop=page==STOPPING;
- int g=water;
+ int g=pourStarted?int(water):-1;
  if(stop){box(507,0,133,180,bg);label(571,90,"확인 중",20,dim);}
  bool starting=page==STARTING;
- bool grinding=stateCode==0x22&&r.grind;
+ bool grinding=!pourStarted&&stateCode==0x22&&r.grind;
  int portion=pourNumber(r,g);
- bool measured=page==BREWING&&portion&&!checkingSignal&&stateCode!=0x22;
+ bool measured=page==BREWING&&portion&&!checkingSignal&&pourStarted;
  String step=stop?"중지 확인 중":starting?"시작 확인 중":checkingSignal?"응답 확인 중":
-    stateCode==0x22?(grinding?"분쇄 단계":"추출 준비 중"):"추출 중";
- if(!stop&&stateCode==0x1e)step="본체 확인 필요";
+    grinding?"분쇄 중":pourStarted?"추출 중":"추출 준비 중";
+ if(!stop&&!pourStarted&&stateCode==0x1e)step="본체 확인 필요";
  else if(measured){
    if(g>=r.total())step="마무리 중";
    else if(portion==1&&r.count>1&&r.p[0].wait)step="뜸 들이기";
@@ -643,7 +634,7 @@ static void liveBrew(const Recipe &r){
  }
  dial(checkingSignal||g<0?-1:min(100,(g*100)/r.total()));
  RecipeTitle(r).draw(193,34,294,25);
- unsigned long elapsed=(millis()-brewAt)/1000;
+ unsigned long elapsed=brewElapsed(millis())/1000;
  char time[24];snprintf(time,sizeof time,"%02lu:%02lu",elapsed/60,elapsed%60);
  leftText(233,88,time,28,gold,90);
  leftText(332,88,step,23,checkingSignal?gold:cream,158);

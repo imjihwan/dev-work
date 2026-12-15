@@ -39,8 +39,9 @@ static void go(Page p){
    if(searching)setupCanceled=true;
    pendingPeer="";directNext=alternateNext=false;
  }
- slidePassed=false;prepSeconds=prepLimit/1000;
+ startTap=false;prepSeconds=prepLimit/1000;
  checkingSignal=false;cleanContact=false;
+ if(p==LOADING||p==ARMED){pourStarted=false;brewAt=0;}
  if(p==BREWING){signalAt=lastProbe=millis();seenMeter=meterSeq;}
  if(p==MACHINE_BUSY)lastProbe=millis();
  if(p!=BREWING)ringShown=ringTarget=ringFrom=-1;
@@ -52,8 +53,9 @@ static void message(String s,String line="머신 상태를 확인하세요"){
  notice=s;noticeLine=line;go(NOTICE);
 }
 static uint32_t verifiedAt=0;
+static bool pourState(uint8_t v){return v==0x10||v==0x23||v==0x3b;}
 static bool activeState(uint8_t v){
- return v==0x22||v==0x10||v==0x23||v==0x3b;
+ return v==0x22||pourState(v);
 }
 static bool otherFunction(uint8_t v){return (v>=2&&v<=5)||v==0x20||v==0x43;}
 static bool inUse(uint8_t v){return activeState(v)||v==0x1d||v==0x1e||v==0x1f||otherFunction(v);}
@@ -447,10 +449,12 @@ static void tickLink(){
    }
    else if(v==1||v==0x41)message("대기 상태로 복귀");
    else if(activeState(v)){
-     if(page==ARMED)brewAt=millis();
+     // Start once on an actual pour status. Grinding, confirmations and
+     // idle scale notifications are not evidence of a running pour.
+     if(!pourStarted&&pourState(v)){brewAt=millis();pourStarted=true;redraw=true;}
      if(page!=BREWING)go(BREWING);
    }else if(page==ARMED&&v!=0x1f){
-     if(v==0x1e){brewAt=millis();go(STARTING);}
+     if(v==0x1e)go(STARTING);
      else verifyMachine("머신 상태 확인");
    }
  }
@@ -488,7 +492,7 @@ static void tickLink(){
        if(!sendPacket(Packet::control(0x56)))resetRadio("응답 확인 실패");
      }
    }
-   int g=water;
+   int g=pourStarted?int(water):-1;
    int target=g<0?-1:min(100,g*100/menu[selected].total());
    if(millis()-painted>=((ringShown!=ringTarget||target!=ringTarget)?45u:500u))redraw=true;
  }
@@ -496,10 +500,8 @@ static void tickLink(){
 static void dragPanel(int x,int y){
  lastX=x;lastY=y;
  if(abs(firstY-y)>45)invalidTap=true;
- if(page==ARMED&&slideOrigin(firstX,firstY)){
-   if(y<70||y>179||x<88)invalidTap=true;
-   if(!invalidTap&&x>=210&&x<=510)slidePassed=true;
-   return;
+ if(page==ARMED&&startTap&&(!startInside(x,y)||abs(firstX-x)>25||abs(firstY-y)>25)){
+   invalidTap=true;startTap=false;redraw=true;
  }
  if(page==WELCOME&&onLogo(firstX,firstY)&&!onLogo(x,y))invalidTap=true;
  if(page==REVIEW&&firstX>=453&&((firstY<prepButtonY)!=(y<prepButtonY)))invalidTap=true;
@@ -510,11 +512,11 @@ static void dragPanel(int x,int y){
 }
 static void releasePanel(int origin,uint32_t held){
  if(invalidTap||(held>=6000&&page!=WELCOME)||(page==REVIEW&&origin>=453&&session&&!sendEnabledAtPress))return;
- if(page==ARMED&&slideOrigin(origin,firstY)){
-   const bool ready=slideReady();
-   slidePassed=false;redraw=true;
-   if(ready&&stateCode==0x1f&&session&&linked()&&!overrun&&!uxQueueMessagesWaiting(states)){
-     brewAt=millis();water=-1;
+ if(page==ARMED&&startInside(origin,firstY)){
+   const bool tapped=startTap&&held<=900&&startInside(lastX,lastY);
+   startTap=false;redraw=true;
+   if(tapped&&stateCode==0x1f&&session&&linked()&&!overrun&&!uxQueueMessagesWaiting(states)){
+     water=-1;
      if(sendPacket(Packet::control(0x42)))go(STARTING);else verifyMachine("시작 확인 불가");
    }
    return;
@@ -562,10 +564,14 @@ static void beginTouch(int x,int y,uint32_t now){
  if(dismiss){secondsLeft=0;redraw=true;}
  sendEnabledAtPress=session;firstX=x;firstY=y;swiping=false;downAt=now;
  // Do not pass a tap on the timer through to the control it replaced.
- slidePassed=false;
+ startTap=false;
  // A double tap on a right-hand recipe card must not also load it into the machine.
  bool repeat=page==REVIEW&&x>=453&&y>=prepButtonY&&now-changed<400;
  invalidTap=repeat||(dismiss&&timerHit(x,y))||int32_t(now-ignoreUntil)<0;
+ if(page==ARMED&&!invalidTap&&startInside(x,y)){
+   startTap=stateCode==0x1f&&session&&linked()&&!overrun&&!uxQueueMessagesWaiting(states);
+   redraw=true;
+ }
  if(page==HOME||page==MENUS||page==DRINK||page==SETTINGS||page==REVIEW)redraw=true;
 }
 static void panelSetup(){
@@ -640,7 +646,7 @@ static void panelLoop(){
    }
    redraw=true;
  }else if(firstX>=0&&now-lastSample>6000){firstX=-1;redraw=true;}
- if(page==ARMED&&slideOrigin(firstX,firstY)&&millis()-painted>=30)redraw=true;
+ if(page==ARMED&&startTap&&now-downAt>900){startTap=false;redraw=true;}
  if(page==UNPAIR&&firstX>=453&&millis()-painted>=45)redraw=true;
  if(page==WELCOME&&millis()-painted>=40)redraw=true;
  expireScreen(millis());
@@ -648,7 +654,7 @@ static void panelLoop(){
  if(serialStatus()){
    auto stamp=time(nullptr);Serial.printf("kst_hour=%d clock_valid=%d backlight=%d\n",Night::hour(stamp),Night::valid(stamp),!asleep);
    Serial.printf("BLE searching=%d step=%d seen=%d matches=%d registered=%d rssi=%d connect_ms=%lu last=%s\n",searching,scanStep,scanSeen,scanMatches,!neverPaired,scanRssi,(unsigned long)lastConnectMs,linkHint.c_str());
-   Serial.printf("CoffeeDesk v4.6.12 uptime=%lu psram=%lu touch=%d storage=%d recipes=%d page=%d ble=%d frame_ms=%lu\n",
+   Serial.printf("CoffeeDesk v4.6.13 uptime=%lu psram=%lu touch=%d storage=%d recipes=%d page=%d ble=%d frame_ms=%lu\n",
      (unsigned long)millis(),(unsigned long)ESP.getPsramSize(),touchReady,storageOK,qty,int(page),session,(unsigned long)lastFrameMs);
    if(qty==3)Serial.printf("menu Default=%d 15g check: %u/%u/%u %u/%u/%u %u/%u/%u\n",
      (!strcmp(menu[0].name,"Default Light Roast")&&!strcmp(menu[1].name,"Default Medium Roast")&&!strcmp(menu[2].name,"Default Dark Roast")),menu[0].dose,menu[0].grind,menu[0].total(),menu[1].dose,menu[1].grind,menu[1].total(),menu[2].dose,menu[2].grind,menu[2].total());

@@ -141,7 +141,7 @@ int main(){
  Recipe saved=menu[0];menu[0].ice=100;menu[0].grind=0;menu[0].bypass=60;menu[0].bypassTemp=90;snap(ARMED,"prep.rgb");snap(REVIEW,"iced-review.rgb");snap(POURS,"iced-pours.rgb");
  menu[0]=saved;menu[0].featured=false;menu[0].taste[0]=0;recent=0;
  snap(ARMED,"short.rgb");
- firstX=143;firstY=127;slidePassed=true;lastX=330;snap(ARMED,"holding.rgb");lastX=572;snap(ARMED,"release.rgb");firstX=-1;slidePassed=false;
+ firstX=363;firstY=127;startTap=true;snap(ARMED,"pressed.rgb");firstX=-1;startTap=false;
  secondsLeft=4;snap(ARMED,"cancel-timer.rgb");secondsLeft=0;
  menu[1].ice=100;snap(DRINK,"drink.rgb");menu[1].ice=0;
  notice="중지 확인 불가";noticeLine="즉시 본체에서 정지하세요";snap(VERIFY,"verify.rgb");
@@ -161,7 +161,14 @@ int main(){
      }
    }
  }
- ${menu.map((r,i)=>`selected=${i};snap(REVIEW,"r${i}.rgb");snap(POURS,"p${i}.rgb");phase=3;snap(LOADING,"c${i}.rgb");snap(ARMED,"a${i}.rgb");firstX=143;firstY=127;slidePassed=true;for(int step=1;step<=10;step++){char name[24];snprintf(name,sizeof name,"press${i}-%d.rgb",step);lastX=143+step*40;snap(ARMED,name);}firstX=-1;recent=menu[${i}].key();snap(HOME,"recent${i}.rgb");recent=0;snap(BREWING,"b${i}.rgb");`).join('\n')}
+ ${menu.map((r,i)=>`selected=${i};snap(REVIEW,"r${i}.rgb");snap(POURS,"p${i}.rgb");phase=3;snap(LOADING,"c${i}.rgb");snap(ARMED,"a${i}.rgb");firstX=363;firstY=127;startTap=true;snap(ARMED,"press${i}.rgb");firstX=-1;startTap=false;recent=menu[${i}].key();snap(HOME,"recent${i}.rgb");recent=0;
+ pourStarted=false;stateCode=0x22;water=-1;ringShown=ringTarget=ringFrom=-1;snap(BREWING,"grind${i}.rgb");
+ pourStarted=true;stateCode=0x10;
+ for(int sec=0;sec<4;sec++){
+   char filename[24];snprintf(filename,sizeof filename,"pour${i}-%d.rgb",sec);
+   brewAt=clockMs-1000*sec;water=sec*3;snap(BREWING,filename);
+ }
+ brewAt=clockMs-34000;water=96;snap(BREWING,"b${i}.rgb");`).join('\n')}
  selected=0;water=24;snap(BREWING,"low.rgb");water=144;snap(BREWING,"next.rgb");clockMs+=120;snap(BREWING,"gauge.rgb");clockMs+=120;snap(BREWING,"gauge-end.rgb");
  notice="추출 완료";noticeLine="다음 분을 위해 필터 버리기, 드리퍼 씻기, 받침대 가루 털기를 부탁드려요";activity=millis();selected=0;snap(NOTICE,"end.rgb");
  secondsLeft=3;activity=clockMs-7300;snap(NOTICE,"end-timer.rgb");
@@ -183,9 +190,9 @@ int main(){
  neverPaired=true;firstSearch=true;scanStep=2;snap(UNPAIR,"help.rgb");scanStep=0;neverPaired=false;
  phoneMode=false;ssid="NCAX-1234";pass="AB123456";snap(ADMIN,"wifi.rgb");
  notice="머신 상태 확인";noticeLine="본체를 Pro 모드로 전환하세요";snap(NOTICE,"error.rgb");
- session=true;firstX=-1;stateCode=0x22;water=-1;brewAt=clockMs-34000;
- snap(BREWING,"grind46.rgb");stateCode=0x10;water=24;snap(BREWING,"bloom46.rgb");
- water=105;ringShown=-1;snap(BREWING,"pour46.rgb");checkingSignal=true;snap(BREWING,"quiet46.rgb");checkingSignal=false;
+ session=true;firstX=-1;stateCode=0x22;water=-1;pourStarted=false;brewAt=clockMs-34000;
+ snap(BREWING,"grind46.rgb");stateCode=0x10;pourStarted=true;brewAt=clockMs-8000;water=24;snap(BREWING,"bloom46.rgb");
+ brewAt=clockMs-34000;water=105;ringShown=-1;snap(BREWING,"pour46.rgb");checkingSignal=true;snap(BREWING,"quiet46.rgb");checkingSignal=false;
  snap(MACHINE_BUSY,"busy46.rgb");changed=clockMs-7300;snap(CLEAN,"clean46.rgb");
  notice="추출 완료";changed=clockMs-220;snap(NOTICE,"mark46.rgb");changed=clockMs-1150;snap(NOTICE,"end.rgb");
  group=0;itemN=0;offsetItem=0;snap(MENUS,"empty.rgb");itemN=1;items[0]=0;iced=false;snap(MENUS,"single.rgb");return 0;

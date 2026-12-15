@@ -1,8 +1,8 @@
 // Run from preview/build after executing the native screens renderer.
 const fs=require('fs'),{PNG}=require('pngjs'),out='../',{chromium}=require('playwright'),path=require('path'),{pathToFileURL}=require('url');
 let frames={};
-for(let file of fs.readdirSync('.').filter(f=>/^(press[012]-[0-9]+|recent[012]|home|settings|clean46|phone|again|iceend|wifi|help|machine|offline|welcome|lost|end|countdown|[dmabcirp]\d[LR]?)\.rgb$/.test(f))){
- if(!/^(press[012]-[0-9]+|recent[012]|home|again|settings|clean46|phone|welcome|lost|wifi|help|end|countdown|m[12478][LR]?|[abcrp][012])\.rgb$/.test(file))continue; const rgb=fs.readFileSync(file),im=new PNG({width:640,height:180});for(let i=0;i<640*180;i++){im.data.set(rgb.subarray(i*3,i*3+3),4*i);im.data[i*4+3]=255}
+for(let file of fs.readdirSync('.').filter(f=>/^(press[012]|grind[012]|pour[012]-[0-3]|recent[012]|home|settings|clean46|phone|again|iceend|wifi|help|machine|offline|welcome|lost|end|countdown|[dmabcirp]\d[LR]?)\.rgb$/.test(f))){
+ if(!/^(press[012]|grind[012]|pour[012]-[0-3]|recent[012]|home|again|settings|clean46|phone|welcome|lost|wifi|help|end|countdown|m[12478][LR]?|[abcrp][012])\.rgb$/.test(file))continue; const rgb=fs.readFileSync(file),im=new PNG({width:640,height:180});for(let i=0;i<640*180;i++){im.data.set(rgb.subarray(i*3,i*3+3),4*i);im.data[i*4+3]=255}
  const png=PNG.sync.write(im),key=file.slice(0,-4);frames[key]='data:image/png;base64,'+png.toString('base64');fs.writeFileSync(out+key+'.png',png)
 }
 const css=`*{box-sizing:border-box}body{margin:0;font-family:"Malgun Gothic",sans-serif;background:#f5f0e8;color:#32241a}main{margin:auto;width:min(100%,720px);padding:25px 24px}header,footer{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}h1{font-size:23px;letter-spacing:-.8px;margin:0}small{font-size:13px;color:#825735;font-weight:bold}h2{font-size:17px;margin:23px 0 8px}h2 b{color:#a06836;font-size:15px;margin-right:12px}.panel{padding:12px 16px;background:#100d0a;border-radius:17px;box-shadow:inset 0 0 0 2px #2a211a,0 2px 3px #14201920}img{display:block;width:100%}section{position:relative;touch-action:none;user-select:none}section button{position:absolute;top:0;height:100%;opacity:0;cursor:pointer}section button:focus-visible{opacity:1;background:#fff1;outline:2px solid #ffc77e}footer{margin-top:18px}footer button{background:#55351f;color:white;border:0;border-radius:9px;padding:10px 16px;font:inherit;cursor:pointer}p{font-size:14px;line-height:1.6} @media(max-width:500px){main{padding:16px 8px}.panel{padding:7px;border-radius:11px}}`;
@@ -84,35 +84,31 @@ function go(k){
  if(k==='home'&&recent>=0)s.firstChild.src=frames['recent'+recent];
  if(k==='welcome'){s.innerHTML='<video style="display:block;width:100%;aspect-ratio:640/180" muted playsinline loop autoplay poster="'+frames.welcome+'" src="'+film+'"></video>'}
  const tip=(title,hint)=>{document.querySelector('#step').textContent=title;document.querySelector('#hint').textContent=hint}
- const btn=(x,w,label,dest,long=false,y=0,h=180)=>{
+ const btn=(x,w,label,dest,start=false,y=0,h=180)=>{
  const b=document.createElement('button');b.style.top=y/1.8+'%';b.style.height=h/1.8+'%';b.style.left=x/6.4+'%';b.style.width=w/6.4+'%';b.setAttribute('aria-label',label);
- if(!long)b.onclick=()=>go(dest);else{
- let gesture=null;
- b.style.touchAction='none';
- const pos=e=>{const r=s.getBoundingClientRect();return [Math.floor(640*(e.clientX-r.left)/r.width),Math.floor(180*(e.clientY-r.top)/r.height)]};
- const cancel=()=>{gesture=null;if(s.contains(b))s.firstChild.src=frames[k]};
+ if(!start)b.onclick=()=>go(dest);else{
+ let tap=null;
+ const pos=e=>{const r=s.getBoundingClientRect();return [640*(e.clientX-r.left)/r.width,180*(e.clientY-r.top)/r.height]};
+ const inside=(x,y)=>x>=96&&x<631&&y>=82&&y<172&&Math.hypot(Math.max(0,111-x,x-615),Math.max(0,97-y,y-156))<=15;
+ const reset=()=>{tap=null;if(s.contains(b))s.firstChild.src=frames[k]};
  b.onpointerdown=e=>{
-   if(gesture||!e.isPrimary||e.button!==0){cancel();return}
    const [x,y]=pos(e);
-   if(x<96||x>197||y<78||y>174)return;
-   gesture={id:e.pointerId,y,start:performance.now(),via:false};
-   b.setPointerCapture(e.pointerId);
+   if(tap||!e.isPrimary||e.button!==0||!inside(x,y)){reset();return}
+   tap={x,y,id:e.pointerId,at:performance.now()};b.setPointerCapture(e.pointerId);s.firstChild.src=frames['press'+i];
  };
  b.onpointermove=e=>{
-   if(!gesture||gesture.id!==e.pointerId)return;
+   if(!tap||tap.id!==e.pointerId)return;
    const [x,y]=pos(e);
-   if(y<70||y>179||Math.abs(y-gesture.y)>45||x<88||x>=640){cancel();return}
-   if(x>=210&&x<=510)gesture.via=true;
-   const step=x>=535&&gesture.via?10:Math.max(0,Math.min(9,Math.round((x-143)/40)));
-   s.firstChild.src=frames[step?'press'+i+'-'+step:k];
+   if(!inside(x,y)||Math.abs(x-tap.x)>25||Math.abs(y-tap.y)>25)reset();
  };
  b.onpointerup=e=>{
-   if(!gesture||gesture.id!==e.pointerId)return;
-   const [x,y]=pos(e);
-   const ok=gesture.via&&x>=535&&x<640&&y>=70&&y<=179&&Math.abs(y-gesture.y)<=45&&performance.now()-gesture.start<6000;
-   cancel();if(ok)go(dest);
+   b.onpointermove(e);
+   if(!tap||tap.id!==e.pointerId)return;
+   const ok=performance.now()-tap.at<=900;reset();if(ok)go(dest);
  };
- b.onpointercancel=b.onlostpointercapture=cancel;b.oncontextmenu=e=>e.preventDefault();b.onblur=cancel;
+ b.onpointercancel=b.onlostpointercapture=b.onblur=reset;
+ b.onclick=e=>{if(!e.detail)go(dest)};
+
  }s.append(b)};
  const i=+k.slice(1);s.onpointerdown=s.onpointerup=s.onpointermove=null;s.onclick=null;
 
@@ -159,8 +155,16 @@ function go(k){
  else if(k[0]==='r'){tip('추출 준비','상세 보기에서 주입 단계를 확인하세요. 준비 완료를 누르면 레시피가 전송됩니다.');btn(0,83,'뒤로',quick?'home':last);btn(83,370,'단계별 보기','p'+i,false,128,52);btn(453,187,'시간 연장',k,false,0,60);btn(453,187,'준비 완료','c'+i,false,60,120)}
  else if(k[0]==='p'){tip('단계별 보기','화면을 터치하면 레시피로 돌아갑니다.');btn(0,640,'뒤로','r'+i)}
  else if(k[0]==='c'){tip('레시피 전송 중','머신의 응답을 기다리는 단계입니다.');btn(0,83,'취소','r'+i);timer=setTimeout(()=>go('a'+i),1100)}
- else if(k[0]==='a'){tip('추출 시작','금색 화살표를 오른쪽 끝까지 밀고 초록색 체크가 보이면 손을 떼세요.');btn(0,83,'취소','r'+i);btn(96,535,'밀어서 추출 시작','b'+i,true,78,97)}
- else if(k[0]==='b'){tip('추출 중','주입량과 시간은 예시 값입니다. 4초 후 완료 화면으로 이동합니다.');btn(507,133,'중지','welcome');timer=setTimeout(()=>{recent=i;go('end')},4000)}
+ else if(k[0]==='a'){tip('추출 시작','금색 추출 시작 버튼을 한 번 누르세요.');btn(0,83,'취소','r'+i);btn(96,535,'추출 시작','b'+i,true,82,90)}
+ else if(k[0]==='b'){
+   tip('분쇄 중','첫 주입 전까지 추출 시간은 00:00입니다.');
+   s.firstChild.src=frames['grind'+i];btn(507,133,'중지','welcome');
+   timer=setTimeout(()=>{
+     tip('추출 중','첫 주입부터 시간을 셉니다. 모의 추출은 4초 후 완료됩니다.');
+     let sec=0;s.firstChild.src=frames['pour'+i+'-0'];
+     hold=setInterval(()=>{if(++sec===4){recent=i;go('end')}else s.firstChild.src=frames['pour'+i+'-'+sec]},1000);
+   },1600);
+ }
  else{tip('추출 완료','다음 분을 위해 사용한 필터를 버리고 드리퍼를 씻은 뒤 받침대에 남은 가루도 털어 주세요. 10초 동안 입력이 없으면 로고로 돌아갑니다.');btn(490,150,'처음','welcome');}
  if(k==='home'||k==='end'||k==='settings'||k==='help'||['a','m','d','i','p','r'].includes(k[0]))idle(s,k);
 
@@ -168,15 +172,13 @@ function go(k){
 go('welcome')
 </script></html>`;
 fs.writeFileSync(out+'S3-Long.html',demo);
-(async()=>{const b=await chromium.launch({channel:'chrome',headless:true});try{const page=await b.newPage({viewport:{width:720,height:500}});page.setDefaultTimeout(7000);await page.setContent(sheet);await page.screenshot({path:out+'flow.png',fullPage:true});await page.goto(pathToFileURL(path.resolve(out+'S3-Long.html')).href);for(let n of ['화면 터치','미디엄','Default Medium Roast','단계별 보기','뒤로','준비 완료'])await page.getByRole('button',{name:n,exact:true}).click();const slider=page.getByRole('button',{name:'밀어서 추출 시작'});
-await slider.waitFor();const panel=await page.locator('#screen').boundingBox();
-const move=(x,steps=1)=>page.mouse.move(panel.x+x*panel.width/640,panel.y+127*panel.height/180,{steps});
-await move(143);await page.mouse.down();await page.waitForTimeout(1650);await page.mouse.up();await slider.waitFor();
-for(const end of [375,585]){
- await move(143);await page.mouse.down();await move(582,12);await move(end,6);await slider.waitFor();await page.mouse.up();
- if(end===375)await slider.waitFor();
-}
-console.log('PASS: stationary hold, backing out, full slide with release');console.log(await page.innerText('#step'));await page.getByRole('button',{name:'중지'}).click();console.log(await page.innerText('#step'));await page.getByRole('button',{name:'재연결 체험'}).click();await page.getByText('재연결 중',{exact:true}).waitFor();await page.getByRole('button',{name:'화면 터치'}).waitFor({timeout:4000});console.log('reconnect preview passed');
+(async()=>{const b=await chromium.launch({channel:'chrome',headless:true});try{const page=await b.newPage({viewport:{width:720,height:500}});page.setDefaultTimeout(7000);await page.setContent(sheet);await page.screenshot({path:out+'flow.png',fullPage:true});await page.goto(pathToFileURL(path.resolve(out+'S3-Long.html')).href);for(let n of ['화면 터치','미디엄','Default Medium Roast','단계별 보기','뒤로','준비 완료'])await page.getByRole('button',{name:n,exact:true}).click();const start=page.getByRole('button',{name:'추출 시작',exact:true});
+await start.waitFor();const screen=await page.locator('#screen').boundingBox();
+const move=(x,steps=1)=>page.mouse.move(screen.x+x*screen.width/640,screen.y+127*screen.height/180,{steps});
+await move(143);await page.mouse.down();await move(582,12);await page.mouse.up();await start.waitFor();
+await start.click();await page.getByText('분쇄 중',{exact:true}).waitFor();
+await page.getByText('추출 중',{exact:true}).waitFor();
+console.log('PASS: slide ignored, tap starts, grind before pour');console.log(await page.innerText('#step'));await page.getByRole('button',{name:'중지'}).click();console.log(await page.innerText('#step'));await page.getByRole('button',{name:'재연결 체험'}).click();await page.getByText('재연결 중',{exact:true}).waitFor();await page.getByRole('button',{name:'화면 터치'}).waitFor({timeout:4000});console.log('reconnect preview passed');
 for(let n of ['화면 터치','전체'])await page.getByRole('button',{name:n,exact:true}).click();
 let r=await page.locator('#screen').boundingBox();await page.mouse.move(r.x+475,r.y+85);await page.mouse.down();await page.mouse.move(r.x+185,r.y+90,{steps:10});await page.mouse.up();await page.getByRole('button',{name:'Default Dark Roast'}).waitFor();await page.waitForTimeout(220);await page.getByRole('button',{name:'이전'}).click();await page.getByRole('button',{name:'Default Light Roast'}).waitFor();console.log('swipe and previous passed');
 await page.evaluate(()=>{recent=1;go('home')});await page.getByRole('button',{name:'최근 레시피'}).click();await page.getByRole('button',{name:'단계별 보기'}).click();await page.getByRole('button',{name:'뒤로'}).click();await page.getByRole('button',{name:'뒤로'}).click();await page.getByRole('button',{name:'최근 레시피'}).waitFor();console.log('quick access and details passed'); await page.evaluate(()=>{recent=-1;go('welcome')});

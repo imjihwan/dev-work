@@ -91,13 +91,7 @@ void touchAt(int x,int y,int wait,int held=80,int dy=0){
  now+=wait;activity=now;beginTouch(x,y,now);dragPanel(x,y+dy);
  now+=held;activity=now;firstX=-1;releasePanel(x,held);expireScreen(now);
 }
-void slideStart(int end=585,int y=127,int held=350,int x=143,bool via=true,bool back=false){
- now+=500;int before=nw;activity=now;beginTouch(x,127,now);dragPanel(x,127);
- if(via)dragPanel(332,y);
- if(back)dragPanel(585,127);
- dragPanel(end,127);assert(nw==before);
- now+=held;activity=now;firstX=-1;releasePanel(x,held);
-}
+void tapStart(){touchAt(363,127,500,90);}
 void selectCoffee(){
  go(WELCOME);tapPanel(320,60);assert(page==HOME);
  int pre=nw;tapPanel(200,60);assert(page==MENUS&&itemN==1&&nw==pre);tapPanel(556,100);assert(page==REVIEW&&nw==pre);tapPanel(550,75);assert(page==LOADING);
@@ -201,7 +195,7 @@ int main(){
  };
  dragStart(458,108,436,108);dragStart(621,112,635,112);dragStart(542,13,542,2);
  dragStart(552,165,552,179);dragStart(455,9,455,9);
- slideStart();assert(page==STARTING&&nw==countBefore+1&&op[nw-1]==0x42);
+ tapStart();assert(page==STARTING&&nw==countBefore+1&&op[nw-1]==0x42);
  rx(0x22);elapse(22000);assert(page==BREWING&&!checkingSignal);
  meterSeq++;elapse(14500);elapse(34000);assert(!checkingSignal&&nw==countBefore+1);
  elapse(1010);assert(page==BREWING&&checkingSignal&&op[nw-1]==0x56&&nw==countBefore+2);
@@ -305,7 +299,7 @@ int main(){
  assert(!recent);
  for(int i=0;i<500;i++)rx(1);
  assert(nw==1&&!depth);arm();tapPanel(550,1000);assert(page==ARMED&&op[nw-1]==0x41);
- slideStart();assert(page==STARTING&&op[nw-1]==0x42);
+ tapStart();assert(page==STARTING&&op[nw-1]==0x42);
  rx(0x22);rx(0x10);now+=30000;expireScreen(now);assert(page==BREWING&&!recent&&!secondsLeft);
  rx(0x24);assert(page==NOTICE&&linked()&&session&&recent==menu[0].key()&&nv.saved==recent);
  assert(strstr(noticeLine.c_str(),"드리퍼")&&strstr(noticeLine.c_str(),"받침대")&&strstr(noticeLine.c_str(),"다음 분"));
@@ -344,19 +338,19 @@ int main(){
  rx(1);selectCoffee();elapse(600);rx(1);elapse(2000);elapse(400);elapse(400);elapse(7000);
  expireScreen(now);assert(page==LOADING&&!secondsLeft);
  rx(31);assert(page==ARMED&&activity==now);now+=24999;expireScreen(now);assert(!secondsLeft);
- now++;expireScreen(now);assert(secondsLeft==5);slideStart();
+ now++;expireScreen(now);assert(secondsLeft==5);tapStart();
  assert(page==STARTING&&op[nw-1]==0x42);
  rx(16);tapPanel(554,90);assert(page==STOPPING&&op[nw-1]==0x9b);
  elapse(5001);assert(page==VERIFY);elapse(20000);expireScreen(now);
  assert(page==VERIFY&&op[nw-1]==0x56);tapPanel(530,50);assert(page==VERIFY);rx(1);assert(page==NOTICE);
  for(int code=0;code<4;code++){
-   rx(1);arm();slideStart();int started=nw;
+   rx(1);arm();tapStart();int started=nw;
    if(code)rx(code==1?30:code==2?12:15);
    elapse(8100);expireScreen(now);assert(page==VERIFY);
    for(int j=started;j<nw;j++)assert(op[j]==0x56);
    rx(1);assert(page==NOTICE);
  }
- puts("PASS: featured, fresh idle only, load timer, slider, active stop, sticky alerts, errors without restart");
+ puts("PASS: featured, fresh idle only, load timer, tap, active stop, sticky alerts, errors without restart");
  // Reproduce the missing 0x57 on an already idle Studio. Exercise the
  // actual BLE frame decoder AND the preparation state machine together.
  rx(0x41);reportedMode=ModeAuto;modeReportedAt=now;
@@ -421,11 +415,11 @@ int main(){
    rx(1);selectCoffee();elapse(600);enqueue(1);enqueue(0x22);enqueue(1);
    count=nw;elapse(2000);assert(page==WELCOME&&nw==count);
    puts("PASS: water and bean faults at all 5 phases, 15 fragment boundaries, transitional and contradictory status bursts");
-   rx(1);arm();recent=nv.saved=0;slideStart();rx(0x24);
+   rx(1);arm();recent=nv.saved=0;tapStart();rx(0x24);
    assert(page==NOTICE&&!completed()&&!recent&&!nv.saved);
-   rx(1);arm();count=nw;enqueue(12);slideStart();tickLink();
+   rx(1);arm();count=nw;enqueue(12);tapStart();tickLink();
    assert(page==VERIFY&&nw==count);rx(1);
-   arm();slideStart();enqueue(0x22);enqueue(0x1e);tickLink();
+   arm();tapStart();enqueue(0x22);enqueue(0x1e);tickLink();
    count=nw;tapPanel(540,80);tapPanel(540,80);
    assert(page==STOPPING&&nw==count+1&&op[count]==0x9b);rx(1);
    arm();rx(0x7e);count=nw;tapPanel(550,1800);
@@ -436,7 +430,7 @@ int main(){
    b[4]=0x9e;meter();assert(meterSeq==seq+1);
    puts("PASS: no false completion or stale start, delayed confirmation, single stop, unknown state and exact meter opcode");
    arm();count=nw;for(int j=0;j<49;++j)enqueue(31);
-   assert(depth==48&&overrun);slideStart();tickLink();
+   assert(depth==48&&overrun);tapStart();tickLink();
    assert(page==VERIFY&&!session&&!depth&&!overrun&&nw==count);
    elapse(20000);foundPeer(mac);rx(1);assert(nw==count+1&&op[count]==0xa4);
    puts("PASS: full 48-event queue and overflow disconnect without commit or replay");
@@ -456,30 +450,44 @@ int main(){
    }
    nw=0;rx(1);arm();
    for(int held=0;held<=6001;++held){
-     nw=0;go(ARMED);touchAt(143,127,500,held);assert(nw==0&&page==ARMED);
+     nw=0;go(ARMED);touchAt(363,127,500,held);
+     assert(nw==int(held<=900)&&(!nw||(page==STARTING&&op[0]==0x42)));
    }
    for(int x=0;x<640;++x)for(int y=0;y<180;++y){
-     nw=0;go(ARMED);touchAt(x,y,500,1700);
-     assert(nw<=1&&(!nw||op[0]==0x47));
+     nw=0;go(ARMED);touchAt(x,y,500,80);
+     bool sent=nw&&op[0]==0x42;
+     assert(nw<=1&&sent==startInside(x,y));
+     if(sent)assert(x>=96&&x<=630&&y>=82&&y<=171);
+     else assert(!nw||(x<83&&op[0]==0x47));
    }
-   // Missing middle sample, vertical escape, release before target,
-   // backing out, backwards swipe, old hold and lost contact all fail closed.
-   nw=0;go(ARMED);slideStart(585,127,350,143,false);
-   slideStart(585,61);slideStart(534);slideStart(420,127,450,143,true,true);
-   slideStart(135,127,350,580);slideStart(585,127,6000);
-   touchAt(540,101,500,1650);assert(page==ARMED&&!nw);
-   for(int x=0;x<640;++x){
-     go(ARMED);nw=0;slideStart(580,127,320,x);
-     assert(nw==int(x>=96&&x<=197)&&(!nw||op[0]==0x42));
-     go(ARMED);nw=0;slideStart(x);
-     assert(nw==int(x>=535)&&(!nw||op[0]==0x42));
+   nw=0;go(ARMED);touchAt(363,127,40);assert(!nw);
+   touchAt(360,90,500,125,-12);assert(!nw);
+   now+=500;beginTouch(143,127,now);dragPanel(585,127);dragPanel(143,127);
+   firstX=-1;releasePanel(143,250);assert(!nw);
+   now+=500;beginTouch(363,127,now);dragPanel(370,132);
+   assert(startTap&&!nw);physical=false;firstX=-1;releasePanel(363,100);physical=true;assert(!nw);
+   go(ARMED);now+=500;beginTouch(363,127,now);dragPanel(373,129);enqueue(12);
+   firstX=-1;releasePanel(363,100);tickLink();assert(!nw&&page==VERIFY);rx(1);
+   arm();nw=0;touchAt(550,127,500,110,6);assert(page==STARTING&&nw==1&&op[0]==0x42);
+   touchAt(550,127,80,90);assert(page==STARTING&&nw==1);
+   puts("PASS: one tap on release, no swipe, edge escape, lost link, queued fault or duplicate action");
+   elapse(1500);rx(0x1e);elapse(2000);
+   assert(!pourStarted&&brewElapsed(now)==0);
+   rx(0x22);water=87;meterSeq++;elapse(28000);rx(0x22);elapse(5000);
+   assert(page==BREWING&&!pourStarted&&!brewElapsed(now));
+   rx(0x10);assert(pourStarted&&brewAt==now&&!brewElapsed(now));
+   elapse(9000);rx(0x23);elapse(21000);rx(0x10);
+   assert(brewElapsed(now)==30000);
+   rx(0x24);assert(completed());
+   for(int pouring:{0x10,0x23,0x3b}){
+     rx(1);arm();assert(!pourStarted&&!brewElapsed(now));tapStart();
+     rx(pouring);assert(pourStarted&&!brewElapsed(now));elapse(3000);rx(pouring);
+     assert(brewElapsed(now)==3000);rx(0x24);
    }
-   go(ARMED);nw=0;now+=500;beginTouch(143,127,now);
-   dragPanel(325,125);dragPanel(585,123);assert(slideReady()&&!nw);
-   physical=false;releasePanel(143,450);physical=true;assert(!nw);
-   go(ARMED);slideStart(535,110,190);assert(page==STARTING&&nw==1&&op[0]==0x42);
-   releasePanel(143,190);assert(nw==1);
-   puts("PASS: slider origin and release at all 640 x positions, no jump, reversal, off-track or duplicate start");
+   rx(1);arm();now=0xfffffff0u;rx(0x10);elapse(2020);assert(brewElapsed(now)==2020);
+   rx(0x24);rx(1);arm();now=0;rx(0x23);elapse(1500);rx(0x3b);assert(brewElapsed(now)==1500);
+   rx(0x24);
+   puts("PASS: zero during confirm and 33s grind, first pour only, bloom wait, repeated events, no grinder phase, new cup and clock wrap");
    nw=saved;go(WELCOME);rx(1);
    puts("PASS: conflicting home, wide status, 256 activity codes, 6002 hold times and 115200 single-contact positions");
  }
@@ -500,7 +508,7 @@ int main(){
    rx(0x41);assert(!borrowedAuto&&modeStep==ModeNormal);
    elapse(5000);assert(nw==i+1);
  };
- armAuto();slideStart();rx(0x22);rx(0x10);rx(0x24);
+ armAuto();tapStart();rx(0x22);rx(0x10);rx(0x24);
  assert(completed()&&modeStep==ModeFinishing);verifyAuto();assert(completed());
  armAuto();tapPanel(22,90);assert(page==STOPPING);
  int stopped=nw;elapse(1000);assert(nw==stopped);rx(1);verifyAuto();
@@ -532,7 +540,7 @@ int main(){
    rx(1);if(!target)go(WELCOME);
    if(target==1)selectCoffee();
    if(target>1)arm();
-   if(target==3){slideStart();rx(0x10);assert(page==BREWING);}
+   if(target==3){tapStart();rx(0x10);assert(page==BREWING);}
    int before=nw;physical=false;tickLink();assert(!connected&&!session);
    if(target)assert(page==(target==1?NOTICE:VERIFY));
    elapse(20000);assert(searching&&!strcmp(sent.mac,mac));foundPeer(mac);

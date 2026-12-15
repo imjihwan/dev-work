@@ -35,6 +35,7 @@ if ($Update) {
     $thirdSeven = [BitConverter]::ToString($sha.ComputeHash($old,0x10000,6468720)).Replace('-','')
     $thirdNine = [BitConverter]::ToString($sha.ComputeHash($old,0x10000,6469744)).Replace('-','')
     $thirdEightOne = [BitConverter]::ToString($sha.ComputeHash($old,0x10000,6468896)).Replace('-','')
+    $fourSixTwelve = [BitConverter]::ToString($sha.ComputeHash($old,0x10000,6381696)).Replace('-','')
     $fourSixEleven = [BitConverter]::ToString($sha.ComputeHash($old,0x10000,6380912)).Replace('-','')
     $fourSixTen = [BitConverter]::ToString($sha.ComputeHash($old,0x10000,6380848)).Replace('-','')
     $fourSixNine = [BitConverter]::ToString($sha.ComputeHash($old,0x10000,6380048)).Replace('-','')
@@ -71,6 +72,7 @@ if ($Update) {
         $thirdSeven -ne '4C8A212BBBE2863DD471739B623C0E11FF0A1BA2263123BE40321FEABB72FD35' -and
         $thirdSeven -ne 'D4EF87A98372EA3B71CAC39E3025BBCC7D11626D78671677D53990BFA46B420D' -and
         $thirdEightOne -ne '725CEE1B611B50461ED7F9388EDE40197D543A41F9C84E28DBE3B6D2AC60DC2B' -and
+        $fourSixTwelve -ne '67C350DBCA70E77D4F62BA50DF747CF478AF473CEE644AD08887C6BE35DF6049' -and
         $fourSixEleven -ne 'CC913AF1D8B9EBB01A9D9B010D902110F3710AF3B994CAC9B4017B07E9D1A966' -and
         $fourSixTen -ne 'C0CF3608D2CE313AB417814AD879F1E3720DE1AAC59319947B55CC568F4C85D5' -and
         $fourSixNine -ne '37B76E7F72E6A95C43379602042081319F2D813A552DFC8D620899300F60F8E8' -and
@@ -94,7 +96,7 @@ if ($Update) {
         $fourTwo -ne '6D1CA899A5F0A3B600FB822CF622707FB203E26AAA89D0285F96DCAC41AFD24C' -and
         $four -ne '97845F45D01596EBF12DC03A4B7D9680757E18ACE02CD04DCAAE48A44E4C7A57' -and
         $thirdNine -ne 'A104395994BAC1790EC90C347B466A68E59AB5561C3BD0438FF8B139DD2A6BC3') {
-        throw 'Update requires a CoffeeDesk S3 Long v1 through v4.6.11 release. No write performed.'
+        throw 'Update requires a CoffeeDesk S3 Long v1 through v4.6.12 release. No write performed.'
     }
     for ($i=0x8000; $i -lt 0x8C00; $i++) {
         if ($old[$i] -ne $image[$i]) { throw 'Partition table mismatch. No write performed.' }
