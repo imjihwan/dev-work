@@ -1,0 +1,423 @@
+'use strict'
+const root=document.getElementById('root'), native=typeof Desk!=='undefined', preview=!native&&window.sampleMenu
+const paths={
+ tray:'M3 13h18l-2 6H5zM7 5h.1M13 7h.1M17 4h.1M9 9h.1',history:'M3 12a9 9 0 1 0 2-6L3 8M3 3v5h5M12 7v5l3 2',alert:'M12 8v5m0 3h.01M12 2a10 10 0 1 1 0 20 10 10 0 0 1 0-20',ice:'M12 2v20M3 7l18 10M3 17L21 7M9 4l3 3 3-3M9 20l3-3 3 3M3 10l4-1-1-4M18 19l-1-4 4-1M3 14l4 1-1 4M18 5l-1 4 4 1',
+ back:'M15 5l-7 7 7 7', next:'M9 5l7 7-7 7', arrow:'M3 12h18m-7-7 7 7-7 7', home:'M3 10l9-7 9 7v11h-7v-7h-4v7H3z',
+ bean:'M5 6C14-4 27 6 18 17S-4 17 5 6ZM4 19C4 10 18 15 19 5',cup:'M2 6h16v8a7 7 0 0 1-7 7H9a7 7 0 0 1-7-7zM18 7h2a3 3 0 0 1 0 6h-2M6 1v2m5-2v2',
+ filter:'M2 4h20L14 16h-4zM7 20h10M8 8l3 4',drop:'M12 2C8 8 5 10 5 15a7 7 0 1 0 14 0c0-5-3-7-7-13Z',
+ play:'M6 4v16l14-8z',stop:'M5 5h14v14H5z',check:'M4 12l5 5L20 6',close:'M5 5l14 14M5 19L19 5'
+}
+const icon=k=>'<svg viewBox="0 0 24 24" aria-hidden="true" fill="'+(['play','stop'].includes(k)?'currentColor':'none')+'" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="'+paths[k]+'"/></svg>'
+const esc=v=>String(v??'').replace(/[&<>"']/g,s=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[s]))
+const btn=(action,text,cl='secondary',extra='')=>'<button data-do="'+action+'" class="'+cl+'" '+extra+'>'+text+'</button>'
+const pic=(k,beans=false)=>'<div class="photo pic'+k+'"><img draggable="false" src="'+(beans?beansImg:drinksImg)+'" alt=""></div>'
+const badge=()=>preview?'<div class="preview">미리보기</div>':''
+let cardTimer
+window.hideCardTap=()=>{
+ clearTimeout(cardTimer)
+ const modal=document.getElementById('cardTap')
+ if(!modal)return
+ modal.close()
+ modal.remove()
+}
+window.cardTap=()=>{
+ if(s.phase||s.restore||view==='manage'||document.hidden||document.getElementById('cardTap'))return false
+ cancelPress()
+ lastInput=Date.now()
+ document.getElementById('idleAlert')?.remove()
+ const modal=document.createElement('dialog')
+ modal.id='cardTap'
+ modal.setAttribute('aria-labelledby','cardMessage')
+ modal.innerHTML='<button type="button" aria-label="닫기"><span class="cardSeal" aria-hidden="true">'+icon('check')+'</span>'+
+  '<strong id="cardMessage">1,000원 결제 완료</strong></button>'
+ document.body.appendChild(modal)
+ modal.addEventListener('cancel',e=>{e.preventDefault();hideCardTap()})
+ modal.onclick=hideCardTap
+ modal.showModal()
+ cardTimer=setTimeout(hideCardTap,4000)
+ return modal.open
+}
+document.addEventListener('visibilitychange',()=>{if(document.hidden)hideCardTap()})
+const pad=v=>String(v).padStart(2,'0'), clock=t=>pad(Math.floor(t/60))+':'+pad(t%60)
+const title=(t,p='')=>'<div class="title"><div><h1>'+t+'</h1>'+(p?'<p>'+p+'</p>':'')+'</div></div>'
+const water=r=>r.p.reduce((a,p)=>a+p[0],0)
+const kind=r=>r.ice?'ICE':'HOT'
+const tag=r=>'<span class="tag '+(r.ice?'ice':'')+'">'+kind(r)+'</span>'
+const clean=r=>r.n.replace(/\s*\((?:가수|얼음)\s*\d+\s*g(?:이상)?\)\s*$/i,'').replace(/\s+(HOT|ICE)\s+\d+\s*g$/i,'').trim()||r.n
+const label=['라이트','미디엄','다크','전체'],en=['LIGHT','MEDIUM','DARK','ALL']
+let menu=[],s={phase:0},view='home',selected=0,roast=3,cold=false,returnTo='list',historyView='roast',lastInput=Date.now(),showForget=false
+let lastToken=-1,holdUntil=0
+function send(op,v=''){
+ if(native)Desk.act(op,String(v))
+ else if(preview)demo(op,v)
+}
+const link=()=>'<div class="status '+(s.online&&!s.busy?'ok':'')+'"><i class="dot"></i>'+(s.online?(s.busy?'머신 사용 중':'연결됨'):s.saved?'연결 확인 중':'머신 미등록')+'</div>'
+const page=(body,back='뒤로',side=link(),cls='')=>{
+ const mark='<img class="brand" src="'+brandImg+'" alt="NC AX" draggable="false">'
+ const canManage=back&&cls!=='settings'&&!s.phase
+ const center=canManage?btn('logo',mark+'<span class="invitation"></span>','navLogo','aria-label="NC AX 로고, 짧게 누르면 대기 화면, 3초간 눌렀다 떼면 관리 설정"'):''
+ return '<section class="page '+cls+'"><header>'+(back?btn('back',icon('back')+back,'back'):mark)+center+(canManage&&preview?badge():badge()+side)+'</header>'+body+'</section>'
+}
+const actionRow=v=>'<div class="actions">'+v+'</div>'
+const mini=(k,text)=>'<div class="check">'+icon(k)+'<span>'+text+'</span></div>'
+const filtered=()=>menu.map((r,i)=>({r,i})).filter(({r})=>roast===3||(r.m&(1<<roast)))
+function hero(){
+ const photo='<img class="winterPhoto" draggable="false" src="'+sceneImg+'" alt="">'
+ const scene='<span class="forest">'+photo+'</span><span class="lights">'+photo+'</span><span class="outdoors">'+photo+'</span><span class="tabletop">'+photo+'<canvas class="vapour" width="104" height="72"></canvas></span><canvas class="snow"></canvas>'
+ const mark='<span class="lockup"><span class="emblem"><img draggable="false" src="'+brandImg+'" alt="NC AX"><span class="glint"></span></span><span class="group">커피콩 그룹</span></span>'
+ return '<section class="hero">'+btn('roast',scene+mark+'<span class="invitation">화면을 터치해 시작</span>','welcome','aria-label="NC AX 커피콩 그룹, 화면을 터치해 시작"')+badge()+'</section>'
+}
+const extra=r=>[r.ice?'얼음 '+r.ice+' g':'',r.b?'자동 가수 '+r.b[0]+' ml':''].filter(Boolean).join(' · ')
+function amounts(r){
+ const items=[['원두',r.d,'g'],['주입량',water(r),'ml']]
+ if(r.ice)items.push(['얼음',r.ice,'g'])
+ if(r.b)items.push(['자동 가수',r.b[0],'ml'])
+ return '<dl class="amounts">'+items.map(([label,value,unit])=>'<div><dt>'+label+'</dt><dd>'+value+' <small>'+unit+'</small></dd></div>').join('')+'</dl>'
+}
+const flavor=r=>r.ice?'iced':'hot'
+const nameOf=r=>esc(menu.some(o=>o!==r&&kind(o)===kind(r)&&clean(o)===clean(r)&&o.d===r.d&&water(o)===water(r))?r.n:clean(r))
+function recentButton(){
+ const i=menu.findIndex(r=>r.n===s.recent)
+ if(i<0)return ''
+ const r=menu[i]
+ return btn('recent:'+i,icon('history')+'<span>최근 추출</span><b>'+nameOf(r)+'</b>'+tag(r)+'<span>'+r.d+' g</span>'+icon('next'),'recent')
+}
+function roasts(){
+ const names=['약배전','중배전','강배전','배전도를 모를 때']
+ return page(title('어떤 원두를 쓰시나요?','원두 봉투에서 배전도를 확인해 주세요.')+
+ '<div class="grid">'+label.map((l,i)=>{
+  const available=menu.some(r=>i===3||r.m&(1<<i))
+  return btn('roast:'+i,pic(i,true)+'<span class="roastCopy"><span class="eyebrow">'+en[i]+'</span><strong>'+(i===3?'전체 보기':l)+'</strong><span>'+(available?names[i]:'등록된 레시피 없음')+'</span></span><span class="goArrow">'+icon('arrow')+'</span>','choice tone'+i,available?'':'disabled')
+ }).join('')+'</div>'+recentButton(),'처음으로',link(),'roasts')
+}
+let dose=0,listTop=0
+function recipes(){
+ const all=filtered(),group=all.filter(({r})=>!!r.ice===cold)
+ const sizes=[...new Set(group.map(({r})=>r.d))].sort((a,b)=>a-b)
+ const show=group.length>5&&sizes.length>1
+ if(!show||!sizes.includes(dose))dose=0
+ const visible=dose?group.filter(({r})=>r.d===dose):group
+ const tabs=['핫','아이스'].map((n,i)=>{
+  const count=all.filter(({r})=>!!r.ice===!!i).length
+  if(!count)return ''
+  return btn('drink:'+i,pic(i)+'<strong>'+n+'</strong><small>'+count+'개</small>'+(cold===!!i?icon('check'):''),'drinkTab '+(i?'iced':'hot'),'aria-pressed="'+(cold===!!i)+'"')
+ }).join('')
+ const filter=show?'<div class="doses">'+[0,...sizes].map(n=>btn('dose:'+n,n?n+' g':'전체','dose','aria-pressed="'+(n===dose)+'"')).join('')+'</div>':''
+ const single=visible.length===1
+ return page('<div class="menuBody"><div class="menuTop">'+title(label[roast]+' 레시피')+'<div class="tabs">'+tabs+'</div></div><div>'+filter+
+ '<div class="list">'+visible.map(({r,i})=>{
+   if(single)return btn('recipe:'+i,'<h3>'+nameOf(r)+'</h3><div class="facts">원두 '+r.d+' g'+(r.ice?' · 얼음 '+r.ice+' g':'')+'</div>'+chart(r)+'<div class="split continue">추출 준비하기'+icon('arrow')+'</div>','single '+flavor(r))
+   const max=Math.max(...r.p.map(p=>p[0]))
+   const profile=r.p.map(p=>'<i style="height:'+Math.max(10,p[0]/max*100)+'%"></i>').join('')
+   return btn('recipe:'+i,'<span class="weight">'+icon('bean')+'<b>'+r.d+'</b> g</span><div class="grow">'+(s.recent===r.n?'<em class="lastCup">'+icon('history')+'최근 추출</em>':'')+'<h3>'+nameOf(r)+'</h3><div class="facts"><span>물 '+water(r)+' ml</span>'+(extra(r)?'<span>'+extra(r)+'</span>':'')+'</div></div><div class="profile"><div aria-hidden="true">'+profile+'</div>'+r.p.length+'회 주입</div>'+icon('next'),'entry '+flavor(r))
+ }).join('')+'</div></div></div>'+(single?'':listGuide()),'원두 선택',link(),'catalog')
+}
+function prepSteps(r){
+ return '<div class="steps"><h2>추출 전 준비</h2>'+
+ mini('bean',(r.g?'원두 넣기':'필터에 분쇄 원두 넣기')+'<b>'+r.d+' g</b>')+
+ mini('filter','필터와 드리퍼 장착하기')+
+ mini(r.ice?'ice':'cup',r.ice?'컵에 얼음 담아 놓기<b>'+r.ice+' g</b>':'받침대에 컵 놓기')+'</div>'
+}
+function chart(r){
+ const max=Math.max(...r.p.map(p=>p[0]))
+ const bars=r.p.map(p=>'<div><div class="column"><b>'+p[0]+'</b><i style="height:'+Math.max(5,Math.round(68*p[0]/max))+'%"></i></div><span>'+(p[1]===98?'끓는점':p[1]===20?'상온':p[1]+'°')+'</span><span>'+p[4]+'초</span></div>').join('')
+ return '<div class="pane chart"><div class="split"><h2>물 주입 '+r.p.length+'회</h2><strong>'+water(r)+' ml</strong></div><div class="bars">'+bars+'</div><div class="spec"><span>'+(r.g?'분쇄도 '+r.g+' · '+r.r+' RPM':'분쇄 안 함')+'</span><span>비율 1 : '+Number((water(r)/r.d).toFixed(2))+'</span></div>'+(r.b?'<div class="bypass">'+icon('drop')+' 추출 후 자동 가수 '+r.b[0]+' ml · '+(r.b[1]===20?'상온':r.b[1]+'°C')+'</div>':'')+'</div>'
+}
+function review(){
+ const r=menu[selected]
+ return page('<div class="recipeHead">'+pic(r.ice?1:0)+'<div class="grow">'+tag(r)+'<h1>'+nameOf(r)+'</h1></div></div>'+
+ '<div class="pair">'+prepSteps(r)+chart(r)+'</div>'+
+ actionRow(s.restore?btn('','Auto 복귀 중','secondary','disabled'):s.busy?btn('','머신 사용 중','secondary','disabled'):s.online?btn('prepare','준비 완료 '+icon('arrow'),'primary'):'<p class="offline">'+(s.saved?'머신과 연결을 확인하고 있어요.':'머신 미등록 · 상단 로고를 3초간 눌러 설정')+'</p>'),'뒤로',link(),'review '+flavor(r))
+}
+function running(r,p){
+ const w=water(r),g=s.grams,elapsed=s.elapsed,valid=elapsed>=0&&g>=0
+ let text=p===7?'시작 확인 중':elapsed<0?(r.g?'분쇄 중':'추출 준비 중'):'추출 중'
+ let acc=0,idx=valid?r.p.findIndex(a=>(acc+=a[0])>=g):-1
+ if(valid&&g>0)text=g>=w?'마무리 중':idx===0&&r.p[0][4]?'뜸 들이기':'주입 '+(idx+1)+' / '+r.p.length
+ if(s.stage===30)text='본체 확인 필요'
+ const pct=valid?Math.min(100,g*100/w):0
+ let passed=0
+ const tracks=r.p.map(([ml])=>{
+  const fill=valid?Math.max(0,Math.min(100,(g-passed)*100/ml)):0
+  passed+=ml
+  return '<i style="flex-grow:'+ml+';--fill:'+fill+'%"></i>'
+ }).join('')
+ const guide=s.quiet?'응답이 늦습니다. 본체를 확인하세요.':s.stage===30?'머신 본체의 안내를 확인하세요.':elapsed<0?'첫 물 주입부터 시간을 셉니다.':'추출이 끝날 때까지 컵을 두세요.'
+ return page('<div class="pair"><div class="dial" style="--pct:'+pct+'%"><div><small>추출 시간</small><b>'+clock(Math.max(0,elapsed))+'</b><span>'+text+'</span></div></div>'+
+ '<div class="readout">'+tag(r)+'<h2>'+nameOf(r)+'</h2><div class="tracks">'+tracks+'</div><div class="split"><span>현재 무게 <b>'+(valid?g+' g':'–')+'</b></span><span>주입 설정 <b>'+w+' ml</b></span></div><p class="'+(s.quiet||s.stage===30?'attention':'')+'">'+guide+'</p></div></div>'+
+ actionRow(btn('cancel',icon('stop')+' 추출 중지','danger')),'',link(),'running '+flavor(r))
+}
+function live(){
+ const r=menu[s.selected]||menu[selected]||menu[0],p=s.phase
+ let line=esc(s.reason),heading='머신 준비 중',acts='',body='<div class="loader"></div>'
+ if(p===6){
+  return page('<div class="center">'+pic(r.ice?1:0)+'<div class="readyTitle">'+tag(r)+'<h1>'+nameOf(r)+'</h1></div>'+amounts(r)+'<h2>컵과 드리퍼를 확인해 주세요</h2></div>'+
+    actionRow(btn('cancel','취소')+btn('start',icon('play')+' 추출 시작','primary','data-token="'+s.token+'"')),'','<div class="small" id="timer"></div>','ready '+flavor(r))
+ }else if(p===7||p===8)return running(r,p)
+ else if(p===9){heading='중지 확인 중';line='머신이 멈출 때까지 기다려 주세요.'}
+ else if(p===11){
+  return page('<div class="pair"><div class="served">'+pic(r.ice?1:0)+'<h1>추출 완료</h1><p>'+nameOf(r)+'</p></div><div class="steps"><h2>다음 분을 위해 정리해 주세요</h2>'+mini('filter','사용한 필터 버리기')+mini('drop','드리퍼 헹구기')+mini('tray','받침대에 남은 가루 털기')+'</div></div>'+
+   actionRow(btn('dismiss',icon('home')+' 처음으로','primary')),'','<div class="small" id="doneTimer"></div>','done')
+ }else if(p>=10){
+  heading=p===10?'본체 확인 필요':'머신 안내';body='<div class="alertIcon">'+icon('alert')+'</div>'
+  acts=p===10?btn('settings','Android 설정')+btn('recheck','머신 다시 확인','primary'):btn('dismiss','처음으로','primary')
+ }else{
+  line=['','대기 상태 확인 중','Pro 모드 확인 중','원두량 전송 중','컵 설정 전송 중','레시피 확인 중'][p]
+  acts=btn('cancel','준비 취소')
+ }
+ return page('<div class="center">'+body+'<h1>'+heading+'</h1><p>'+line+'</p></div>'+actionRow(acts),'',link())
+}
+function settings(){
+ const controls=preview?'<p>미리보기는 실제 머신에 연결되지 않습니다.</p>':''
+ let choices=Object.keys(s.choices||{}).map(addr=>btn('choose:'+addr,esc(s.choices[addr])+' '+icon('next'),'secondary')).join('')
+ return page(title('관리 설정')+controls+'<div class="pair"><div class="stack">'+
+ '<div class="pane"><h2>xBloom Studio</h2><p>'+esc(s.label||'')+' '+esc(s.line)+'</p>'+
+ (s.saved?(showForget?'<p>저장된 머신을 해제할까요?</p><div class="row">'+btn('stay','유지')+btn('forget','해제','danger')+'</div>':btn('ask','머신 등록 해제')):
+ choices+btn('scan',s.scanning?'검색 중…':'머신 찾기','primary',s.scanning?'disabled':''))+
+ btn('bluetooth','블루투스 설정')+btn('appInfo','앱 권한 설정')+'</div></div><div class="stack">'+
+ '<div class="pane"><h2>홈 화면</h2>'+btn('homeRole',s.home?'기본 홈 앱 변경':'기본 런처로 설정')+btn('settings','Android 설정')+'</div>'+
+ '<div class="pane"><h2>레시피 '+menu.length+'개</h2>'+
+ (s.pending?'<p>'+esc(s.first)+' 등 '+s.pending+'개로 현재 목록을 교체할까요?</p>'+btn('discard','취소')+btn('replace','목록 교체','primary'):btn('import','JSON 불러오기')+btn('export','목록 백업'))+'</div></div></div><p class="small">CoffeeDesk Front 1.8.0 · 한국 시간 06:00–18:00 상시 표시 · 야간 대기 시 화면 꺼짐</p>','돌아가기',link(),'settings')
+}
+function render(){
+ document.getElementById('idleAlert')?.remove()
+ if(!menu.length)return
+ if(native&&Desk.preparing)Desk.preparing(!s.phase&&view==='review')
+ let old=root.scrollTop
+ if(s.phase)root.innerHTML=live()
+ else if(view==='home'){root.innerHTML=hero();animateWinter(root.querySelector('.hero'))}
+ else if(view==='roast')root.innerHTML=roasts()
+ else if(view==='list')root.innerHTML=recipes()
+ else if(view==='review')root.innerHTML=review()
+ else root.innerHTML=settings()
+ listResize.disconnect()
+ const catalog=root.querySelector('.catalog')
+ if(catalog){
+  listResize.observe(catalog.querySelector('.menuBody'));listResize.observe(catalog.querySelector('header'))
+  updateGuide()
+ }
+ root.scrollTop=old
+ if(catalog)scheduleGuide()
+ updateTime()
+}
+function go(dest){
+ hideCardTap()
+ const from=view
+ view=dest;lastInput=Date.now();root.scrollTop=0;showForget=false;render()
+ // Scope animation to this render. Rapid taps cannot cancel the next screen.
+ const returning=from==='manage'||from==='review'&&dest!=='manage'||from==='list'&&dest==='roast'
+ if(!s.phase)root.firstElementChild?.classList.add(from===dest?'switching':returning?'returning':'enter')
+}
+window.applyState=json=>{
+ const q=typeof json==='string'?JSON.parse(json):json
+ if(q.phase||q.restore)hideCardTap()
+ if(q.menu){menu=q.menu;delete q.menu;if(selected>=menu.length)selected=0}
+ if(q.token!==lastToken){
+  if(q.phase===6)holdUntil=performance.now()+350
+  if((q.phase===11||q.phase===12)||(!q.phase&&s.phase)){lastInput=Date.now();view='home'}
+  root.scrollTop=0;lastToken=q.token
+ }
+ const previous=s;s=q
+ // Keep a held button stable only for updates to the same preparation.
+ const sameSession=s.token===previous.token&&s.selected===previous.selected
+ if(s.phase===6&&previous.phase===6&&sameSession){updateTime();return}
+ if(s.phase===8&&previous.phase===8&&root.querySelector('.dial')){
+  const next=document.createElement('div');next.innerHTML=live()
+  root.querySelector('.pair').replaceWith(next.querySelector('.pair'));return
+ }
+ if(s.phase===11&&previous.phase===11&&sameSession)return
+ if(!s.phase&&logoActive&&finger?.logo?.isConnected){refreshLogo=true;return}
+ if(!s.phase&&view==='home'&&root.querySelector('.hero'))return
+ render()
+}
+window.back=()=>{
+ if(document.getElementById('cardTap'))return hideCardTap()
+ if(s.phase){if(s.phase>=11)send('dismiss');return}
+ if(view==='manage'){if(s.pending)send('discard');go(historyView);root.scrollTop=manageTop;return}
+ if(view==='review'&&returnTo==='list'){go('list');root.scrollTop=listTop;return}
+ go(view==='review'?returnTo:view==='list'?'roast':'home')
+}
+let finger=null,blocked=false,holdHint,holdReady,logoActive=false,refreshLogo=false
+const reduceMotion=matchMedia('(prefers-reduced-motion: reduce)')
+let touchLight=null,pressedButton=null
+function releaseTouch(cancelled=false){
+ pressedButton?.classList.remove('isDown')
+ pressedButton=null
+ const light=touchLight
+ if(!light)return
+ touchLight=null
+ if(cancelled||reduceMotion.matches){light.remove();return}
+ light.classList.add('released')
+ setTimeout(()=>light.remove(),340)
+}
+function touchFeedback(e){
+ const button=e.target.closest('#root button:enabled')
+ if(!button||e.button!==0)return
+ pressedButton=button
+ button.classList.add('isDown')
+ if(reduceMotion.matches||s.phase||view==='manage')return
+ // Keep the touch point independent of the scrolling list and the next render.
+ const light=document.createElement('span'),style=getComputedStyle(button)
+ light.className='touchLight'
+ light.setAttribute('aria-hidden','true')
+ light.style.left=e.clientX+'px';light.style.top=e.clientY+'px'
+ light.style.color=style.getPropertyValue('--bean').trim()||style.getPropertyValue('--accent').trim()||'#ffd29b'
+ document.body.appendChild(light)
+ touchLight=light
+}
+function resetPress(){
+ logoActive=false
+ if(refreshLogo){refreshLogo=false;requestAnimationFrame(()=>{if(!s.phase&&view!=='home'&&view!=='manage'&&!logoActive)render()})}
+ clearTimeout(holdHint);clearTimeout(holdReady)
+ const area=root.querySelector('.pressing')
+ if(area){area.classList.remove('pressing');area.querySelector('.invitation').textContent=area.matches('.welcome')?'화면을 터치해 시작':''}
+}
+function cancelPress(){blocked=true;releaseTouch(true);resetPress()}
+document.addEventListener('pointerdown',e=>{
+ if(!e.target.closest('#idleAlert'))lastInput=Date.now()
+ if(!e.isPrimary){cancelPress();return}
+ releaseTouch(true);resetPress()
+ const logo=e.target.closest('.lockup,.navLogo')
+ finger={x:e.clientX,y:e.clientY,at:performance.now(),logo}
+ blocked=s.phase===6&&finger.at<holdUntil
+ if(!blocked)touchFeedback(e)
+ if(!logo)return
+ logoActive=true
+ const area=logo.closest('.welcome,.navLogo'),cue=area.querySelector('.invitation')
+ holdHint=setTimeout(()=>{
+  releaseTouch(true)
+  area.classList.add('pressing');cue.textContent='계속 누르면 관리 설정'
+ },500)
+ holdReady=setTimeout(()=>{cue.textContent='손을 떼면 관리 설정이 열립니다'},3000)
+})
+document.addEventListener('pointermove',e=>{
+ if(finger&&!blocked&&Math.hypot(e.clientX-finger.x,e.clientY-finger.y)>22)cancelPress()
+})
+document.addEventListener('pointercancel',cancelPress)
+window.addEventListener('blur',cancelPress)
+root.addEventListener('contextmenu',e=>{if(e.target.closest('.welcome,.navLogo'))e.preventDefault()})
+document.addEventListener('pointerup',e=>{
+ releaseTouch(blocked)
+ resetPress()
+ if(!e.isPrimary||blocked||!finger?.logo?.isConnected||view==='manage'||s.phase)return
+ const duration=performance.now()-finger.at
+ if(duration>=500)blocked=true
+ if(duration>=3000){historyView=view;manageTop=root.scrollTop;go('manage')}
+})
+root.addEventListener('click',e=>{
+ const b=e.target.closest('button');if(!b||b.disabled)return
+ const [act,...rest]=b.dataset.do.split(':'),v=rest.join(':');lastInput=Date.now()
+ if(blocked&&e.detail&&act!=='cancel')return
+ if(act==='back')return window.back()
+ if(act==='logo'){
+  if(!s.phase&&view!=='manage'&&(!blocked||!e.detail))go('home')
+  return
+ }
+ if(act==='roast'){
+  if(v===''){if(!blocked||!e.detail)go('roast');return}
+  roast=+v;cold=filtered().every(({r})=>!!r.ice);dose=0;return go('list')
+ }
+ if(act==='drink'){cold=+v===1;dose=0;return go('list')}
+ if(act==='more')return nextRows(b)
+ if(act==='top'){root.scrollTop=0;return}
+ if(act==='dose'){dose=+v;return go('list')}
+ if(act==='recipe'||act==='recent'){listTop=root.scrollTop;selected=+v;returnTo=view;return go('review')}
+ if(act==='ask'||act==='stay'){showForget=act==='ask';render();return}
+ if(act==='prepare'){b.disabled=true;send('prep',selected);return}
+ if(act==='start'){
+  if(blocked||!finger||performance.now()-finger.at>900||performance.now()<holdUntil||s.phase!==6||+b.dataset.token!==s.token)return
+  b.disabled=true;send('start',s.token);return
+ }
+ if(act==='replace'){historyView='home';manageTop=0}
+ if(act==='homeRole'&&!preview)return send('home')
+ if(act==='dismiss')view='home'
+ if(act==='cancel')b.disabled=true
+ if(preview&&['homeRole','appInfo','settings','bluetooth','import','export','scan','forget'].includes(act)){showForget=false;render();return}
+ send(act,v)
+})
+function listGuide(){
+ return '<footer class="listGuide" hidden><span class="total"></span>'+
+  btn('top',icon('arrow')+' 맨 위로','toTop','hidden')+
+  btn('more','<span></span>'+icon('arrow'),'showMore')+'<span class="end" hidden></span></footer>'
+}
+let guideFrame=0,manageTop=0
+const listResize=new ResizeObserver(()=>scheduleGuide())
+function scheduleGuide(){
+ if(!guideFrame)guideFrame=requestAnimationFrame(()=>{guideFrame=0;updateGuide()})
+}
+function updateGuide(){
+ const nav=root.querySelector('.listGuide')
+ if(!nav)return
+ const catalog=nav.parentElement,list=catalog.querySelector('.list')
+ const box=list.getBoundingClientRect(),bottom=root.getBoundingClientRect().bottom
+ // Measure actual content, excluding the space reserved for the navigation bar.
+ const overflow=box.bottom+root.scrollTop>bottom+1 && list.children.length>1
+ nav.hidden=!overflow
+ catalog.classList.toggle('overflowing',overflow)
+ if(!overflow)return
+ nav.style.left=box.left+'px';nav.style.width=box.width+'px'
+ const edge=nav.getBoundingClientRect().top
+ const rows=list.children
+ let first=0,last=rows.length
+ while(first<last){
+  const mid=(first+last)>>1
+  if(rows[mid].getBoundingClientRect().bottom>edge+1)last=mid
+  else first=mid+1
+ }
+ const count=rows.length-first,down=root.scrollTop>12
+ const total=nav.querySelector('.total'),top=nav.querySelector('.toTop')
+ const more=nav.querySelector('.showMore'),end=nav.querySelector('.end')
+ total.hidden=down;top.hidden=!down
+ total.textContent='총 '+rows.length+'개'
+ more.hidden=!count;end.hidden=!!count
+ if(count){
+  more.querySelector('span').textContent='레시피 '+count+'개 더 보기'
+  more.dataset.next=first
+ }else end.textContent='총 '+rows.length+'개 · 목록 끝'
+}
+function nextRows(button){
+ updateGuide()
+ if(button.hidden)return
+ const row=root.querySelector('.list').children[Number(button.dataset.next)]
+ const head=root.querySelector('.catalog header').getBoundingClientRect().bottom+10
+ const available=button.closest('footer').getBoundingClientRect().top-head
+ let step=row.getBoundingClientRect().top-head
+ if(step<4)step=Math.max(48,available-32)
+ root.scrollBy({top:Math.min(step,Math.max(48,available)),behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'})
+}
+root.addEventListener('scroll',()=>{
+ if(view==='list'&&!s.phase){lastInput=Date.now();scheduleGuide()}
+},{passive:true})
+window.addEventListener('resize',scheduleGuide)
+function updateTime(){
+ const done=document.getElementById('doneTimer')
+ if(done)countdown(done,Math.ceil((10000-Date.now()+lastInput)/1000),10,'처음으로')
+ const t=document.getElementById('timer')
+ if(t)countdown(t,30-s.age,30,'준비 취소')
+}
+function countdown(node,left,total,label){
+ const seconds=Math.min(total,Math.max(0,left))
+ if(node.dataset.seconds===String(seconds))return
+ node.dataset.seconds=seconds
+ node.style.setProperty('--left',(100*seconds/total)+'%')
+ node.textContent=seconds+'초 후 '+label
+ node.classList.toggle('ending',seconds<=5)
+}
+setInterval(()=>{
+ const idle=Date.now()-lastInput
+ const limit=view==='review'?180000:30000
+ if(!s.phase&&view!=='home'&&view!=='manage'&&idle>=limit)go('home')
+ else if(!s.phase&&view!=='home'&&view!=='manage'&&idle>=limit-5000){
+  let a=document.getElementById('idleAlert')
+  if(!a){
+   a=document.createElement('button');a.id='idleAlert'
+   a.innerHTML='<span><b></b>초 후 처음으로 <strong>계속하기</strong></span>'
+   a.onclick=()=>{lastInput=Date.now();a.remove()}
+   document.body.appendChild(a)
+  }
+  a.querySelector('b').textContent=Math.ceil((limit-idle)/1000)
+ }else document.getElementById('idleAlert')?.remove()
+ if(s.phase===11&&idle>=10000){lastInput=Date.now();send('dismiss')}
+ updateTime()
+},500)
+if(preview)demo('init')

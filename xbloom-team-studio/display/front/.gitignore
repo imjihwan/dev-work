@@ -1,0 +1,9 @@
+/build/
+/CoffeeDesk-Front-preview.html
+/SHA256.txt
+/node_modules/
+/*.png
+!/Selection.png
+!/Extraction.png
+!/Toss-Selection.png
+!/Card-Front.png

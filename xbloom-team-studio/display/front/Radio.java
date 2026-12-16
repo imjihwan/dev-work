@@ -1,0 +1,285 @@
+package kr.ncax.front;
+import android.bluetooth.*;
+import android.bluetooth.le.*;
+import android.content.*;
+import android.os.*;
+import android.content.pm.PackageManager;
+import android.annotation.SuppressLint;
+import java.util.*;
+
+@SuppressLint("MissingPermission")
+final class Radio implements Studio.Port {
+ static final UUID SERVICE=UUID.fromString("0000e0ff-3c17-d293-8e48-14fe2e4da212");
+ static UUID shortId(String id){return UUID.fromString("0000"+id+"-0000-1000-8000-00805f9b34fb");}
+ static final UUID TX=shortId("ffe1"),RX=shortId("ffe2"),AUX=shortId("ffe3"),CCCD=shortId("2902");
+ final Front app;
+ final SharedPreferences prefs;
+ final BluetoothAdapter adapter;
+ final Studio machine=new Studio(this);
+ final Handler handler=new Handler(Looper.getMainLooper());
+ BluetoothGatt link;
+ BluetoothGattCharacteristic tx,rx,aux;
+ BluetoothLeScanner scanner;
+ ScanCallback scan;
+ final LinkedHashMap<String,BluetoothDevice> found=new LinkedHashMap<>();
+ final LinkedHashMap<String,String> names=new LinkedHashMap<>();
+ Studio.Decoder main,extra;
+ String line="머신을 등록해 주세요",target="",label="",saved="",identity="";
+ int mtu=23,attempt=0; BluetoothDevice retryChoice;boolean choiceRetried;
+ enum Op { INIT_RX, INIT_AUX, READ_RX, REPAIR_RX, EXTEND_AUX }
+ Op pending;
+ int greeting;
+ boolean writing,ack,fast,fastNext,rediscovered;
+ long deadline,writeAt,searchEnd,retry,helloAt;
+ Radio(Front a){
+  app=a;prefs=a.getSharedPreferences("front",0);
+  BluetoothManager bm=a.getSystemService(BluetoothManager.class);
+  adapter=bm==null?null:bm.getAdapter();
+  saved=prefs.getString("address","");identity=prefs.getString("identity","");label=prefs.getString("label","");
+  if(!saved.isEmpty())line="자동 연결 준비 중";
+ }
+ public long now(){return SystemClock.elapsedRealtime();}
+ boolean allowed(){
+  if(adapter==null){line="블루투스 어댑터를 찾을 수 없습니다";return false;}
+  for(String permission:app.permissions())if(app.checkSelfPermission(permission)!=PackageManager.PERMISSION_GRANTED){
+   line="블루투스 권한을 허용해 주세요";return false;
+  }
+  if(!adapter.isEnabled()){line="블루투스를 켜 주세요";return false;}
+  return true;
+ }
+ void stopScan(){
+  ScanCallback old=scan;scan=null;
+  if(old!=null&&scanner!=null)try{scanner.stopScan(old);}catch(Exception ignored){}
+ }
+ void close(String msg){close(msg,true);}
+ void close(String msg,boolean retryCandidate){
+  retryChoice=null;fastNext=false;
+  if(retryCandidate&&!target.isEmpty()&&saved.isEmpty()&&!choiceRetried&&app.visible){
+   retryChoice=found.get(target);choiceRetried=true;
+  }
+  stopScan();BluetoothGatt g=link;link=null;tx=null;
+  if(g!=null){try{g.disconnect();}catch(Exception ignored){}try{g.close();}catch(Exception ignored){}}
+  pending=null;greeting=0;writing=false;rx=aux=null;machine.disconnected();target="";
+  line=msg;retry=now()+Math.min(15000,2000L<<Math.min(3,attempt++));
+ }
+ void forget(){
+  if(machine.locked())return;
+  saved=identity=label="";prefs.edit().remove("address").remove("identity").remove("label").apply();
+  close("머신을 등록해 주세요",false);found.clear();names.clear();attempt=0;
+ }
+ void search(){
+  if(machine.locked()||!saved.isEmpty()||link!=null)return;
+  stopScan();retryChoice=null;fastNext=false;found.clear();names.clear();
+  try{
+   if(!allowed())return;
+   scanner=adapter.getBluetoothLeScanner();
+   if(scanner==null){line="블루투스 검색을 사용할 수 없습니다";return;}
+   scan=new ScanCallback(){
+    public void onScanResult(int kind,ScanResult result){
+     handler.post(()->{
+      if(scan!=this||result.getScanRecord()==null||!result.isConnectable())return;
+      String n=result.getScanRecord().getDeviceName();
+      if(n==null||!n.trim().matches("(?i)XBLOOM([ _-][A-Za-z0-9 _.-]{0,36})?"))return;
+      String addr=result.getDevice().getAddress();
+      if(found.size()<12||found.containsKey(addr)){found.put(addr,result.getDevice());names.put(addr,n.trim());}
+     });
+    }
+    public void onScanFailed(int error){handler.post(()->{if(scan==this){stopScan();line="검색 실패 ("+error+") · 잠시 후 다시 시도하세요";}});}
+   };
+   searchEnd=now()+10500;line="주변 xBloom 검색 중";
+   scanner.startScan(null,new ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build(),scan);
+  }catch(Exception e){stopScan();line="블루투스 권한과 설정을 확인하세요";}
+ }
+ void choose(String addr){
+  if(!saved.isEmpty()||!found.containsKey(addr)||link!=null||machine.locked())return;
+  retryChoice=null;choiceRetried=false;attempt=0;label=names.get(addr);connect(found.get(addr));
+ }
+ void connect(BluetoothDevice dev){connect(dev,false);}
+ void connect(BluetoothDevice dev,boolean recovery){
+  stopScan();if(!allowed())return;
+  target=dev.getAddress();line="머신 연결 중";deadline=now()+14500;mtu=23;
+  main=new Studio.Decoder();extra=new Studio.Decoder();
+  fast=recovery;ack=writing=rediscovered=false;
+  greeting=0;pending=null;rx=aux=tx=null;
+  try{link=dev.connectGatt(app,false,cb,BluetoothDevice.TRANSPORT_LE);if(link==null)close("연결을 시작할 수 없습니다");}
+  catch(Exception e){close("블루투스 연결 실패");}
+ }
+ void tick(){
+  long t=now();
+  if(scan!=null&&t>searchEnd){stopScan();line=names.isEmpty()?"머신이 보이지 않습니다. 다른 앱의 연결을 확인하세요":"등록할 머신을 선택하세요";}
+  if(link==null){
+   if(retryChoice!=null&&t>=retry&&app.visible){
+    BluetoothDevice dev=retryChoice;boolean recover=fastNext;
+    retryChoice=null;fastNext=false;connect(dev,recover);return;
+   }
+   if(!saved.isEmpty()&&t>=retry&&app.visible){
+    retry=t+5000;
+    try{if(allowed())connect(adapter.getRemoteDevice(saved));}catch(Exception e){line="머신 주소를 확인하세요";}
+   }
+   return;
+  }
+  if(writing&&t-writeAt>3500){close("전송 응답이 없습니다");return;}
+  if(pending!=null){
+   if(t>=deadline)close("머신 상태 알림 설정 시간 초과");
+   return;
+  }
+  if(machine.confirmed){machine.tick();return;}
+  if(greeting==0){if(t>=deadline)close("Studio 서비스 확인 시간 초과");return;}
+  if(writing)return;
+  // Same sequence as BloomPanel/link.h. Only 8100 can be retried.
+  if(greeting==1&&t-helloAt>=5000){
+   if(ack)extendNotifications();
+   else checkSubscription();
+  }else if(greeting==2&&!fast&&!ack&&t-helloAt>=1200&&canWriteBoth()){
+   greet(3);
+  }else if(greeting>=2&&t-helloAt>=5000){
+   // Only the immediately following attempt on this same BluetoothDevice
+   // may start with both notification channels already selected.
+   BluetoothDevice same=link.getDevice();
+   boolean recover=!fast&&app.visible&&target.equals(same.getAddress());
+   close(ack?"C9  Studio 기종 미확인":"C7  머신 응답 없음",false);
+   if(recover){
+    retryChoice=same;fastNext=true;choiceRetried=true;retry=t+650;
+    line="같은 머신에 다시 연결 중";
+   }
+  }
+ }
+ boolean canWriteBoth(){
+  int both=BluetoothGattCharacteristic.PROPERTY_WRITE|BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE;
+  return (tx.getProperties()&both)==both;
+ }
+ public boolean send(byte[] frame){return write(frame,false);}
+ private boolean write(byte[] frame,boolean withResponse){
+  if(link==null||tx==null||writing||pending!=null||frame.length>mtu-3)return false;
+  if(!machine.confirmed&&Studio.cmd(frame)!=8100)return false;
+  if(Studio.cmd(frame)==8002&&(!app.visible||!app.hasWindowFocus()))return false;
+  boolean command=!withResponse&&(tx.getProperties()&BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE)!=0;
+  int type=command?BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE:BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT;
+  try{
+   writing=true;writeAt=now();
+   if(Build.VERSION.SDK_INT>=33)writing=link.writeCharacteristic(tx,frame,type)==BluetoothStatusCodes.SUCCESS;
+   else{tx.setWriteType(type);tx.setValue(frame);writing=link.writeCharacteristic(tx);}
+   return writing;
+  }catch(Exception e){writing=false;return false;}
+ }
+ // Android serializes ATT operations. Each descriptor callback advances only
+ // the operation that issued it, and posted() discards events from old links.
+ boolean enable(BluetoothGattCharacteristic c,Op op){
+  if(c==null||(c.getProperties()&BluetoothGattCharacteristic.PROPERTY_NOTIFY)==0)return false;
+  BluetoothGattDescriptor d=c.getDescriptor(CCCD);
+  if(d==null)return false;
+  try{
+   if(!link.setCharacteristicNotification(c,true))return false;
+   boolean started;
+   if(Build.VERSION.SDK_INT>=33)started=link.writeDescriptor(d,BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE)==BluetoothStatusCodes.SUCCESS;
+   else{d.setValue(BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE);started=link.writeDescriptor(d);}
+   if(started){pending=op;deadline=now()+3500;}
+   return started;
+  }catch(Exception e){return false;}
+ }
+ void checkSubscription(){
+  BluetoothGattDescriptor d=rx.getDescriptor(CCCD);
+  try{
+   if(d!=null&&link.readDescriptor(d)){
+    pending=Op.READ_RX;deadline=now()+3500;return;
+   }
+  }catch(Exception ignored){}
+  repairSubscription();
+ }
+ void repairSubscription(){
+  if(!enable(rx,Op.REPAIR_RX))close("C5  머신 상태 알림 복구 실패");
+ }
+ void extendNotifications(){
+  if(!fast&&enable(aux,Op.EXTEND_AUX))return;
+  greet(2);
+ }
+ void greet(int round){
+  if(machine.confirmed||link==null)return;
+  line=round==1?"Studio 기종 확인 중":"Studio 응답 재확인 중";
+  greeting=round;helloAt=now();
+  if(!write(Studio.hello(),round==3))close("머신 정보 요청 실패");
+ }
+ void frame(byte[] b){
+  if(greeting==0||link==null)return;
+  if(Studio.cmd(b)==8100)ack=true;
+  if(Studio.cmd(b)==40521){
+   String sn=Studio.identity(b);
+   if(sn.isEmpty()){
+    // An incomplete identity is never a successful registration. Reject J20.
+    if(b.length>=25&&b[10]=='J'&&b[11]=='2'&&b[12]=='0')close("C8  Studio 모델이 아닙니다",false);
+    return;
+   }
+   if(!identity.isEmpty()&&!identity.equals(sn)){close("등록된 Studio와 기기 정보가 다릅니다",false);return;}
+   if(!machine.confirmed){
+    identity=sn;saved=target;attempt=0;
+    prefs.edit().putString("identity",sn).putString("address",saved).putString("label",label).apply();
+    line="xBloom Studio 연결됨";machine.confirmed=true;names.clear();found.clear();
+   }
+  }
+  machine.receive(b);
+ }
+ void posted(BluetoothGatt g,Runnable r){
+  handler.post(()->{if(g!=link)return;try{r.run();}catch(Exception e){close("블루투스 통신을 확인하세요");}});
+ }
+ final BluetoothGattCallback cb=new BluetoothGattCallback(){
+  public void onConnectionStateChange(BluetoothGatt g,int status,int state){posted(g,()->{
+   if(status!=0||state==BluetoothProfile.STATE_DISCONNECTED){close("머신 연결 끊김 · 자동 재연결 대기");return;}
+   if(state==BluetoothProfile.STATE_CONNECTED&&!g.requestMtu(185)&&!g.discoverServices())close("머신 서비스 요청 실패");
+  });}
+  public void onMtuChanged(BluetoothGatt g,int size,int status){posted(g,()->{
+   if(status==0)mtu=size;
+   if(tx==null&&!g.discoverServices())close("서비스 확인 실패");
+  });}
+  public void onServicesDiscovered(BluetoothGatt g,int status){posted(g,()->{
+   if(tx!=null||pending!=null)return;
+   BluetoothGattService s=g.getService(SERVICE);
+   if(status!=0||s==null){close("xBloom 서비스가 없습니다");return;}
+   rx=s.getCharacteristic(RX);aux=s.getCharacteristic(AUX);
+   if(rx!=null&&rx.getDescriptor(CCCD)==null&&!rediscovered){
+    rediscovered=true;
+    if(g.discoverServices())return;
+   }
+   tx=s.getCharacteristic(TX);
+   if(tx==null||(tx.getProperties()&12)==0||!enable(rx,Op.INIT_RX))close("머신 통신 채널 확인 실패");
+  });}
+  void read(BluetoothGatt g,BluetoothGattDescriptor d,int status,byte[] data){
+   boolean enabled=status==BluetoothGatt.GATT_SUCCESS&&data!=null&&data.length>=2&&(data[0]&1)!=0;
+   posted(g,()->{
+    if(pending!=Op.READ_RX||!CCCD.equals(d.getUuid())||d.getCharacteristic()!=rx)return;
+    pending=null;
+    if(machine.confirmed)return;
+    if(enabled)extendNotifications();else repairSubscription();
+   });
+  }
+  public void onDescriptorRead(BluetoothGatt g,BluetoothGattDescriptor d,int status){read(g,d,status,d.getValue());}
+  public void onDescriptorRead(BluetoothGatt g,BluetoothGattDescriptor d,int status,byte[] data){read(g,d,status,data);}
+  public void onDescriptorWrite(BluetoothGatt g,BluetoothGattDescriptor d,int status){posted(g,()->{
+   Op op=pending;
+   if(op==null||op==Op.READ_RX||!CCCD.equals(d.getUuid()))return;
+   boolean primary=op==Op.INIT_RX||op==Op.REPAIR_RX;
+   if(d.getCharacteristic()!=(primary?rx:aux))return;
+   pending=null;
+   if(primary&&status!=BluetoothGatt.GATT_SUCCESS){close("C5  머신 상태 수신 실패");return;}
+   if(machine.confirmed)return;
+   // FFE3 is optional. An unsupported auxiliary descriptor cannot block FFE2.
+   if(op==Op.REPAIR_RX)extendNotifications();
+   else if(op==Op.EXTEND_AUX)greet(2);
+   else {
+    if(op==Op.INIT_RX&&fast&&enable(aux,Op.INIT_AUX))return;
+    greet(1);
+   }
+  });}
+  public void onCharacteristicWrite(BluetoothGatt g,BluetoothGattCharacteristic c,int status){posted(g,()->{
+   if(c!=tx||!writing)return;
+   writing=false;if(status!=0)close("머신 전송 실패");
+  });}
+  void update(BluetoothGatt g,BluetoothGattCharacteristic c,byte[] data){
+   if(data==null)return;byte[] copy=data.clone();
+   posted(g,()->{boolean aux=c.getUuid().equals(AUX);
+    if(aux||c.getUuid().equals(RX))(aux?extra:main).feed(copy,b->{if(g==link)frame(b);});
+   });
+  }
+  public void onCharacteristicChanged(BluetoothGatt g,BluetoothGattCharacteristic c){update(g,c,c.getValue());}
+  public void onCharacteristicChanged(BluetoothGatt g,BluetoothGattCharacteristic c,byte[] value){update(g,c,value);}
+ };
+}

@@ -1,0 +1,8 @@
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+ <background>
+  <shape android:shape="rectangle"><solid android:color="#101921"/></shape>
+ </background>
+ <foreground>
+  <inset android:drawable="@drawable/ncax" android:insetLeft="22%" android:insetRight="22%" android:insetTop="43%" android:insetBottom="43%"/>
+ </foreground>
+</adaptive-icon>

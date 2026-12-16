@@ -1,0 +1,304 @@
+package kr.ncax.front;
+import android.app.*;
+import android.app.role.RoleManager;
+import android.content.*;
+import android.content.pm.PackageManager;
+import android.media.AudioAttributes;
+import android.media.SoundPool;
+import android.os.*;
+import android.provider.Settings;
+import android.view.*;
+import android.webkit.*;
+import android.widget.*;
+import android.annotation.SuppressLint;
+import java.util.*;
+import java.io.*;
+import java.nio.charset.StandardCharsets;
+import org.json.*;
+
+@SuppressLint("SetJavaScriptEnabled")
+public final class Front extends Activity {
+ WebView web;
+ final Handler ui=new Handler(Looper.getMainLooper());
+ Radio radio;Studio m;
+ CardReader cards;
+ SoundPool voice;
+ int voiceClip,voiceStream;
+ boolean voiceReady;
+ boolean visible,loaded;
+ JSONArray menu,pending;
+ String last="",recent="";
+ int selected=-1,recorded=-1;
+
+ String[] permissions(){
+  return Build.VERSION.SDK_INT>=31?new String[]{"android.permission.BLUETOOTH_SCAN","android.permission.BLUETOOTH_CONNECT"}:
+    new String[]{"android.permission.ACCESS_FINE_LOCATION"};
+ }
+ static String read(InputStream raw,int limit)throws IOException{
+  try(InputStream in=raw;ByteArrayOutputStream out=new ByteArrayOutputStream()){
+   byte[] b=new byte[8192];int n;
+   while((n=in.read(b))>=0){if(out.size()+n>limit)throw new IOException();out.write(b,0,n);}
+   return new String(out.toByteArray(),StandardCharsets.UTF_8).replaceFirst("^\ufeff","");
+  }
+ }
+ static int integer(Object o)throws JSONException{
+  if(!(o instanceof Number)||!Double.isFinite(((Number)o).doubleValue())||((Number)o).doubleValue()!=((Number)o).intValue())throw new JSONException("number");
+  return ((Number)o).intValue();
+ }
+ static Studio.Recipe parse(JSONObject item)throws JSONException{
+  Studio.Recipe r=new Studio.Recipe();
+  r.dose=integer(item.get("d"));r.grind=integer(item.get("g"));r.rpm=integer(item.get("r"));
+  if(item.has("c"))r.cup=integer(item.get("c"));
+  if(item.has("b")){
+   JSONArray b=item.getJSONArray("b");if(b.length()!=2)throw new JSONException("b");
+   r.bypass=integer(b.get(0));r.temp=integer(b.get(1));
+  }
+  if(item.has("w")){
+   JSONArray w=item.getJSONArray("w");
+   if(w.length()!=2||!(w.get(0) instanceof Number)||!(w.get(1) instanceof Number))throw new JSONException("w");
+   r.max=(float)w.getDouble(0);r.min=(float)w.getDouble(1);
+  }
+  JSONArray p=item.getJSONArray("p");if(p.length()>9)throw new JSONException("p");
+  r.pours=new int[p.length()][5];
+  for(int i=0;i<p.length();i++){
+   JSONArray a=p.getJSONArray(i);if(a.length()!=5)throw new JSONException("p");
+   for(int j=0;j<5;j++)r.pours[i][j]=integer(a.get(j));
+  }
+  if(!r.valid())throw new JSONException("recipe");return r;
+ }
+ static JSONArray validate(String json)throws JSONException{
+  JSONArray a=new JSONArray(json);Set<String> names=new HashSet<>();
+  if(a.length()==0||a.length()>100)throw new JSONException("count");
+  for(int i=0;i<a.length();i++){
+   JSONObject o=a.getJSONObject(i);parse(o);
+   int mask=integer(o.get("m")),ice=o.has("ice")?integer(o.get("ice")):0;
+   String n=o.getString("n");
+   if(!(o.get("n") instanceof String)||n.trim().isEmpty()||n.length()>80||!names.add(n)||mask<1||mask>7||ice<0||ice>300)throw new JSONException("format");
+  }
+  return a;
+ }
+ @Override protected void onNewIntent(Intent i){
+  super.onNewIntent(i);
+  if(loaded&&!m.locked())web.evaluateJavascript("if(typeof go==='function')go('home')",null);
+ }
+ void immersive(){
+  getWindow().getDecorView().setSystemUiVisibility(5894);
+ }
+ public void onWindowFocusChanged(boolean yes){super.onWindowFocusChanged(yes);if(yes)immersive();}
+ public void onCreate(Bundle b){
+  super.onCreate(b);
+  radio=new Radio(this);m=radio.machine;
+  cards=new CardReader(this,this::cardSeen);
+  loadVoice();
+  try{
+   String defaults=read(getAssets().open("menu.json"),262144);
+   try{menu=validate(radio.prefs.getString("menu",defaults));}catch(Exception e){menu=validate(defaults);}
+   recent=radio.prefs.getString("recent","");
+   web=new WebView(this);web.setBackgroundColor(0xff0b0e12);setContentView(web);
+   WebSettings w=web.getSettings();w.setJavaScriptEnabled(true);w.setAllowFileAccess(false);w.setAllowContentAccess(false);
+   w.setBlockNetworkLoads(true);w.setSupportMultipleWindows(false);
+   web.setWebViewClient(new WebViewClient(){
+    public boolean shouldOverrideUrlLoading(WebView v,WebResourceRequest r){return true;}
+    public boolean shouldOverrideUrlLoading(WebView v,String url){return true;}
+    public void onPageFinished(WebView v,String u){loaded=true;push(true);}
+    public boolean onRenderProcessGone(WebView v,RenderProcessGoneDetail d){loaded=false;fallback();return true;}
+   });
+   web.addJavascriptInterface(new Local(),"Desk");
+   web.loadUrl("file:///android_asset/index.html");
+  }catch(Exception e){fallback();}
+ }
+ void fallback(){
+  loaded=false;Button b=new Button(this);b.setText("화면을 열 수 없습니다. Android WebView 확인 · 홈 설정으로 이동");
+  b.setOnClickListener(v->open(Settings.ACTION_HOME_SETTINGS));setContentView(b);
+ }
+ void open(String action){try{startActivity(new Intent(action));}catch(Exception e){toast("Android 설정을 열 수 없습니다");}}
+ void toast(String text){Toast.makeText(this,text,Toast.LENGTH_SHORT).show();}
+ static boolean defaultHome(Context c){
+  if(Build.VERSION.SDK_INT>=29)return c.getSystemService(RoleManager.class).isRoleHeld(RoleManager.ROLE_HOME);
+  Intent i=new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME);
+  ComponentName component=i.resolveActivity(c.getPackageManager());
+  return component!=null&&c.getPackageName().equals(component.getPackageName());
+ }
+ boolean isHome(){return defaultHome(this);}
+ static void arm(Context context){
+  long now=PanelHours.now();
+  AlarmManager manager=context.getSystemService(AlarmManager.class);
+  PendingIntent pending=PendingIntent.getBroadcast(context,6,new Intent(context,Morning.class),PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE);
+  long next=System.currentTimeMillis()+PanelHours.sunrise(now)-now;
+  try{
+   if(Build.VERSION.SDK_INT<31||manager.canScheduleExactAlarms()){
+    manager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,next,pending);return;
+   }
+  }catch(SecurityException ignored){}
+  manager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,next,pending);
+ }
+ public static final class Morning extends BroadcastReceiver {
+  @SuppressWarnings("deprecation")
+  @Override public void onReceive(Context c,Intent i){
+   if(!defaultHome(c))return;
+   arm(c);
+   PowerManager pm=c.getSystemService(PowerManager.class);
+   if(!PanelHours.daytime(PanelHours.now())||pm.isInteractive())return;
+   // Wake the existing launcher without launching another activity or dismissing the keyguard.
+   PowerManager.WakeLock screen=pm.newWakeLock(PowerManager.SCREEN_BRIGHT_WAKE_LOCK|PowerManager.ACQUIRE_CAUSES_WAKEUP,"CoffeeDesk:Morning");
+   screen.acquire(10000L);
+  }
+ }
+ boolean preparing;
+ long checkAt;
+ void updatePanel(){
+  boolean keep=PanelHours.daytime(PanelHours.now())||preparing||m.locked()||m.phase==Studio.DONE;
+  int flag=WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON;
+  if(((getWindow().getAttributes().flags&flag)!=0)!=keep)getWindow().setFlags(keep?flag:0,flag);
+ }
+ void home(){
+  if(Build.VERSION.SDK_INT>=29&&!isHome()){
+   RoleManager r=getSystemService(RoleManager.class);
+   if(r.isRoleAvailable(RoleManager.ROLE_HOME)){
+    try{startActivityForResult(r.createRequestRoleIntent(RoleManager.ROLE_HOME),51);return;}catch(Exception ignored){}
+   }
+  }
+  open(Settings.ACTION_HOME_SETTINGS);
+ }
+ final class Local {
+  @JavascriptInterface public void preparing(boolean active){ui.post(()->{preparing=active;if(visible)updatePanel();});}
+  @JavascriptInterface public void act(String op,String value){ui.post(()->{if(visible&&loaded)action(op,value);});}
+ }
+ void action(String op,String val){
+  try{
+   if(op.equals("start"))m.start(Integer.parseInt(val));
+   else if(op.equals("cancel"))m.cancel();
+   else if(op.equals("resync"))push(true);
+   else if(op.equals("recheck")&&m.phase==Studio.CHECK){radio.close("상태 확인을 위해 다시 연결합니다");radio.retry=0;}
+   else if(op.equals("settings"))open(Settings.ACTION_SETTINGS);
+   else if(op.equals("bluetooth"))open(Settings.ACTION_BLUETOOTH_SETTINGS);
+   else if(op.equals("home"))home();
+   else if(op.equals("appInfo"))startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,android.net.Uri.parse("package:"+getPackageName())));
+   else if(op.equals("permissions"))requestPermissions(permissions(),41);
+   else if(op.equals("dismiss")&&!m.active()){m.clear();selected=-1;}
+   else if(!m.locked()){
+    switch(op){
+     case "scan":
+      if(!radio.allowed()){
+       for(String p:permissions())if(checkSelfPermission(p)!=PackageManager.PERMISSION_GRANTED){requestPermissions(permissions(),41);return;}
+       open(Settings.ACTION_BLUETOOTH_SETTINGS);
+      }else radio.search();break;
+     case "choose":radio.choose(val);break;
+     case "forget":radio.forget();break;
+     case "prep":
+      if(!hasWindowFocus()||m.phase!=Studio.IDLE||!m.confirmed||Studio.occupied(m.state))break;
+      int idx=Integer.parseInt(val);Studio.Recipe recipe=parse(menu.getJSONObject(idx));selected=idx;m.prepare(recipe,radio.mtu);break;
+     case "import":
+      Intent in=new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
+      startActivityForResult(in,71);break;
+     case "export":
+      startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+       .setType("application/json").putExtra(Intent.EXTRA_TITLE,"CoffeeDesk-Front.json"),72);break;
+     case "discard":pending=null;break;
+     case "replace":
+      if(pending!=null){
+       if(!radio.prefs.edit().putString("menu",pending.toString()).commit())throw new IOException();
+       menu=pending;pending=null;selected=-1;toast("레시피를 저장했습니다");push(true);
+      }break;
+    }
+   }
+  }catch(Exception e){toast("요청을 처리할 수 없습니다");}
+  push(false);
+ }
+ public void onRequestPermissionsResult(int id,String[] p,int[] r){
+  super.onRequestPermissionsResult(id,p,r);
+  if(id==41&&radio.allowed()){radio.retry=0;if(radio.saved.isEmpty())radio.search();}
+  push(true);
+ }
+ protected void onActivityResult(int code,int result,Intent data){
+  super.onActivityResult(code,result,data);
+  if(result!=RESULT_OK||data==null||data.getData()==null||m.locked())return;
+  try{
+   if(code==71)pending=validate(read(getContentResolver().openInputStream(data.getData()),262144));
+   if(code==72)try(OutputStream o=getContentResolver().openOutputStream(data.getData(),"wt")){
+    o.write(menu.toString(2).getBytes(StandardCharsets.UTF_8));toast("백업을 저장했습니다");
+   }
+  }catch(Exception e){pending=null;toast(code==71?"불러올 수 없는 레시피입니다. 기존 목록을 유지합니다.":"백업을 저장하지 못했습니다");}
+  push(true);
+ }
+ boolean homeRole;
+ void push(boolean full){
+  if(!loaded||web==null)return;
+  try{
+   if(m.phase==Studio.DONE&&selected>=0&&recorded!=m.serial){
+    recorded=m.serial;recent=menu.getJSONObject(selected).getString("n");radio.prefs.edit().putString("recent",recent).apply();
+   }
+   if(full)homeRole=isHome();
+   long now=m.now();
+   JSONObject o=new JSONObject().put("phase",m.phase).put("token",m.serial).put("selected",selected)
+    .put("recent",recent).put("line",radio.line).put("home",homeRole).put("online",m.confirmed)
+    .put("label",radio.label).put("saved",!radio.saved.isEmpty()).put("scanning",radio.scan!=null)
+    .put("choices",new JSONObject(radio.names)).put("busy",Studio.occupied(m.state)&&!m.active())
+    .put("restore",m.borrowed&&!m.active()).put("reason",m.reason).put("grams",m.grams)
+    .put("stage",m.state).put("age",m.active()||m.phase==Studio.DONE?(now-m.since)/1000:0)
+    .put("elapsed",m.pourAt<0?-1:(now-m.pourAt)/1000).put("quiet",m.phase==Studio.RUN&&now-m.contact>35000)
+    .put("pending",pending==null?0:pending.length()).put("first",pending==null?"":pending.getJSONObject(0).getString("n"));
+   String next=o.toString();if(!full&&next.equals(last))return;last=next;
+   if(full)o.put("menu",menu);
+   web.evaluateJavascript("window.applyState&&window.applyState("+JSONObject.quote(o.toString())+")",null);
+  }catch(Exception ignored){}
+ }
+ final Runnable loop=new Runnable(){public void run(){
+  if(!visible)return;
+  radio.tick();push(false);
+  long t=SystemClock.elapsedRealtime();
+  if(t>=checkAt){checkAt=t+900;updatePanel();}
+  ui.postDelayed(this,120);
+ }};
+ void loadVoice(){
+  try{
+   AudioAttributes attrs=new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
+    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build();
+   voice=new SoundPool.Builder().setMaxStreams(1).setAudioAttributes(attrs).build();
+   voice.setOnLoadCompleteListener((pool,id,status)->{
+    if(pool==voice&&id==voiceClip)voiceReady=status==0;
+   });
+   voiceClip=voice.load(this,R.raw.payment,1);
+  }catch(RuntimeException ignored){voiceReady=false;}
+ }
+ boolean canShowCard(){
+  return visible&&loaded&&hasWindowFocus()&&m.phase==Studio.IDLE&&!m.locked();
+ }
+ void cardSeen(){
+  if(!canShowCard())return;
+  web.evaluateJavascript("window.cardTap&&window.cardTap()",shown->{
+   if("true".equals(shown)&&canShowCard()&&voiceReady){
+    voiceStream=voice.play(voiceClip,.55f,.55f,1,0,1f);
+   }
+  });
+ }
+ @Override public void dump(String prefix,FileDescriptor fd,PrintWriter writer,String[] args){
+  super.dump(prefix,fd,writer,args);
+  writer.println(prefix+"CoffeeDesk reader="+cards.status());
+  writer.println(prefix+"CoffeeDesk voiceReady="+voiceReady+" voiceStarted="+(voiceStream!=0));
+ }
+ public void onResume(){super.onResume();visible=true;immersive();updatePanel();arm(this);ui.removeCallbacks(loop);ui.post(loop);push(true);cards.resume();}
+ public void onPause(){
+  visible=false;cards.pause();ui.removeCallbacks(loop);
+  if(voice!=null&&voiceStream!=0){voice.stop(voiceStream);voiceStream=0;}
+  if(loaded)web.evaluateJavascript("window.hideCardTap&&window.hideCardTap()",null);
+  super.onPause();
+ }
+ public void onStop(){
+  super.onStop();
+  boolean displayOff=!getSystemService(PowerManager.class).isInteractive();
+  if(!visible&&radio.link!=null&&(!displayOff||!m.confirmed))radio.close("자동 연결 대기");
+  radio.retryChoice=null;
+  radio.stopScan();
+ }
+ protected void onDestroy(){
+  loaded=false;cards.close();ui.removeCallbacksAndMessages(null);radio.close("");
+  voiceReady=false;
+  if(voice!=null){voice.release();voice=null;}
+  if(web!=null)web.destroy();super.onDestroy();
+ }
+ @Override public void onBackPressed(){
+  if(!loaded){open(Settings.ACTION_HOME_SETTINGS);return;}
+  web.evaluateJavascript("window.back&&window.back()",null);
+ }
+}

@@ -1,0 +1,40 @@
+# CoffeeDesk Front 1.8.0
+
+토스 프론트에서 xBloom Studio를 직접 제어하는 Android 홈 앱입니다. 기기 안에 레시피 8개를 저장하며 BLE로 머신과 통신합니다. 별도 서버나 회사 Wi-Fi가 필요 없습니다.
+
+![원두 선택, 레시피 목록, 준비물 확인](Selection.png)
+
+## 사용
+
+- 대기 화면을 터치해 원두, 핫 또는 아이스, 레시피를 고릅니다. 목록은 위아래로 스크롤하거나 하단 더 보기 버튼으로 이동할 수 있습니다.
+- 상단 NC AX 로고를 짧게 누르면 대기 화면으로 돌아갑니다. 대기 화면 또는 선택 화면의 로고를 3초간 누르고 떼면 관리 설정을 엽니다.
+- 손가락을 댄 위치에 선택한 메뉴 색으로 표시가 나타납니다. 드래그하면 표시가 취소됩니다. 운영체제에서 동작 줄이기를 사용하는 경우 확대와 전환 효과를 생략합니다.
+- 준비 완료 후 추출 시작을 한 번 누릅니다. 추출 시간은 첫 물 주입부터 계산합니다. 추출 중지는 화면 전환을 기다리지 않고 처리합니다.
+- 지원 기기의 IC 또는 NFC 이벤트는 모의 결제 팝업과 음성 효과를 재생합니다. 실제 승인이나 청구는 없으며 카드 내용을 보관하지 않습니다.
+
+[터치 애니메이션 영상](Touch-Front.mp4) · [설치와 머신 등록](사용안내.md) · [추출 과정 미리보기](Extraction.png) · [터치 및 화면 검토](UX검토.md)
+
+## 빌드
+
+Windows PowerShell 7, Node.js, JDK 17, Android SDK Platform 35와 Build Tools 35.0.0이 필요합니다. JAVA_HOME과 ANDROID_HOME을 지정한 뒤 이 폴더에서 실행합니다.
+
+    ./build.ps1
+    ./Install-Front.ps1
+
+빌드 스크립트가 SUNMI PayLib 2.0.42를 내려받아 체크섬을 확인합니다. 로컬 사본이 있다면 `-PayLib` 인수로 해당 AAR 경로를 지정하세요. 서명 키와 설치 파일은 로컬에서 생성합니다. 기존 설치를 유지하려면 같은 키로 빌드해야 합니다. 공개 메뉴에는 추출 설정을 포함하고 계정 공유 링크는 제외했습니다.
+
+## 검증
+
+브라우저 검사는 Chrome과 Node.js용 Playwright가 필요합니다. 다음 명령은 실제 머신에 명령을 보내지 않습니다.
+
+    node bundle.cjs build/assets
+    node test/motion.cjs build/assets
+    node test/card-reader.cjs
+    node test/card.cjs build/assets
+    node test/flows.cjs build/assets
+    node test/list.cjs build/assets
+    node test/packed.cjs build/assets
+    node test/readouts.cjs build/assets
+    ./test/RunRadio.ps1
+
+실물 머신과의 추출, 중지 및 모드 복귀는 설치 환경에서 별도 확인해야 합니다.

@@ -1,5 +1,7 @@
 # NC AX CoffeeDesk · LILYGO T-Display-S3-Long
 
+토스 프론트용 Android 런처는 [CoffeeDesk Front](front/README.md)에서 빌드하고 설치할 수 있습니다.
+
 v4.6.13에서는 준비가 끝나면 금색 추출 시작 버튼을 한 번 누르세요. 분쇄 중에는 00:00을 표시하고 첫 주입 상태 알림부터 시간을 셉니다. [시작 화면](preview/tap-start.png)
 
 [Team Studio 디스플레이 관리](https://xbloom-team-studio-jh.plucky-clock-3869.chatgpt.site/#display) · [설치 및 사용 안내](사용안내.md) · [화면 청소와 추출 진행](preview/CoffeeDesk-v46.png) · [메뉴 예시](preview/CoffeeDesk-v45.png) · [카운트다운과 정리 안내](preview/CoffeeDesk-v454.png) · [대기 화면 영상](preview/welcome.mp4)

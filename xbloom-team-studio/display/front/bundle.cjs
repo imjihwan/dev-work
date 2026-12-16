@@ -1,0 +1,18 @@
+const fs=require('fs'),path=require('path')
+const get=f=>fs.readFileSync(f,'utf8')
+const out=process.argv[2], src=process.argv[3]||'menu.json'
+const menu=JSON.parse(get(src).replace(/^\ufeff/,''))
+if(!Array.isArray(menu)||!menu.length)throw Error('menu')
+const img=f=>'data:image/png;base64,'+fs.readFileSync('assets/'+f+'.png').toString('base64')
+const defs='const sceneImg="'+img('december')+'",brandImg="'+img('ncax-white')+'",beansImg="'+img('roasts')+'",drinksImg="'+img('drinks')+'";\n'
+const font=fs.readFileSync('assets/Pretendard-Medium.ttf').toString('base64')
+const template=get('view.html').replace('/*CSS*/',()=>get('front.css').replace('LOCAL_FONT','data:font/ttf;base64,'+font))
+const make=(js,prefix=defs)=>template.replace('/*JS*/',()=>prefix+get('winter.js')+'\n'+js+'\n'+get('app.js'))
+const license=get('assets/Pretendard-LICENSE.txt')
+const sample=get('demo.js').replace('/*RECIPES*/',()=>JSON.stringify(menu).replaceAll('<','\\u003c'))
+fs.mkdirSync(out,{recursive:true})
+for(const a of ['december','ncax-white','roasts','drinks'])fs.copyFileSync('assets/'+a+'.png',path.join(out,a+'.png'))
+fs.writeFileSync(path.join(out,'index.html'),make('',"const sceneImg='december.png',brandImg='ncax-white.png',beansImg='roasts.png',drinksImg='drinks.png';"))
+fs.writeFileSync(path.join(out,'Pretendard-LICENSE.txt'),license)
+fs.writeFileSync(path.join(out,'menu.json'),JSON.stringify(menu))
+fs.writeFileSync('CoffeeDesk-Front-preview.html',make(sample)+'\n<!--\n'+license+'\n-->')
