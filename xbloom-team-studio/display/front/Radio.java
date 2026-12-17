@@ -35,7 +35,8 @@ final class Radio implements Studio.Port {
  Setup setup;
  BluetoothDevice reacquiring;
  boolean retryRadio,automatic,freshSignal,queuedAuto;
- long pollAt,scanStarted;
+ long pollAt,scanStarted,connectStarted;
+ boolean earlyLinkFailure;
  boolean alternate,alternateNext,mtuPending;
  static final int MIN_MTU=27; // 24-byte dose packet + ATT header
  enum Op { INIT_RX, INIT_AUX, READ_RX, REPAIR_RX, EXTEND_AUX }
@@ -80,6 +81,8 @@ final class Radio implements Studio.Port {
  void close(String msg){close(msg,true);}
  void close(String msg,boolean retryCandidate){
   boolean atLink=setup==Setup.CONNECT;
+  if(atLink)earlyLinkFailure=now()-connectStarted<2000;
+  if(atLink)trace("LINK_RESULT elapsedMs="+(now()-connectStarted)+" mode="+(automatic?"auto":"direct"));
   if(setup!=null||link!=null||retryChoice!=null)
    trace("CLOSE stage="+(machine.confirmed?"ONLINE":greeting!=0?"IDENTIFY":setup)+" reason="+msg);
   // A scan result proves availability for discovery only. It must never
@@ -154,16 +157,18 @@ final class Radio implements Studio.Port {
   Long seen=lastSeen.get(addr);
   trace("SELECT candidate="+(new ArrayList<>(found.keySet()).indexOf(addr)+1)+" rssi="+signals.get(addr)+" ageMs="+(seen==null?-1:now()-seen));
   if(seen!=null){
-   boolean scanning=scan!=null;
    stopScan();if(!allowed())return;
    target=addr;
-   if(now()-seen>3000){reacquire(dev,false);return;}
-   if(scanning){settle(dev,false);return;}
+   if(now()-seen>500){reacquire(dev,false);return;}
+   // This is a fresh connectable advertisement. Don't spend the next
+   // advertising interval waiting for an unrelated UI tick.
+   openLink(dev,false,false);return;
   }
   connect(dev);
  }
- // A timed-out direct connection never reached GATT discovery. Reacquire the
- // selected address, not another Studio, and switch the Android link mode.
+ // Reacquire the exact peer before retrying. A fast stack failure can
+ // benefit from the alternate Android mode. Don't treat a long timeout
+ // as an immediate stack rejection.
  void reacquire(BluetoothDevice selected,boolean auto){
   reacquiring=selected;freshSignal=false;queuedAuto=auto;scanStarted=now();
   stage(Setup.FIND_AGAIN,7500,"선택한 머신 신호 다시 확인 중");
@@ -183,7 +188,7 @@ final class Radio implements Studio.Port {
    };
    ScanFilter filter=new ScanFilter.Builder().setDeviceAddress(target).build();
    scanner.startScan(Collections.singletonList(filter),new ScanSettings.Builder()
-     .setScanMode(saved.isEmpty()?ScanSettings.SCAN_MODE_BALANCED:ScanSettings.SCAN_MODE_LOW_LATENCY).build(),scan);
+     .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build(),scan);
   }catch(Exception e){resumeConnection(null);}
  }
  void resumeConnection(BluetoothDevice fresh){
@@ -192,8 +197,12 @@ final class Radio implements Studio.Port {
   stopScan();
   if(!app.visible){close("연결 대기",false);return;}
   freshSignal=fresh!=null;
-  // If the machine was absent, initiate directly when it advertises again.
-  // Use Android's background mode only for a continuously visible peer.
+  if(freshSignal&&saved.isEmpty()&&(!queuedAuto||!earlyLinkFailure||now()-scanStarted>=7500)){
+   if(!allowed()){close(line,false);return;}
+   // Release the scan state before opening GATT, even on a synchronous error.
+   reacquiring=null;
+   openLink(fresh,false,false);return;
+  }
   settle(freshSignal?fresh:selected,queuedAuto&&(!freshSignal||now()-scanStarted<7500));
  }
  void settle(BluetoothDevice selected,boolean auto){
@@ -210,7 +219,7 @@ final class Radio implements Studio.Port {
   openLink(dev,recovery,false);
  }
  void openLink(BluetoothDevice dev,boolean recovery,boolean auto){
-  observedState=-1;
+  connectStarted=now();observedState=-1;
   trace("CONNECT mode="+(auto?"auto":"direct")+" saved="+!saved.isEmpty()+" previousFailures="+linkFailures+" recovery="+recovery);
   automatic=auto;mtu=23;mtuPending=false;
   alternate=!recovery&&alternateNext;alternateNext=false;

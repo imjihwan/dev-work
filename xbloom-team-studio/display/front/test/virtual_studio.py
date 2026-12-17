@@ -83,6 +83,17 @@ async def main():
                 await device.stop_advertising()
                 paused=True
                 log('unavailable')
+            # A brief opportunity to connect after a stale scan result.
+            # The advertisement stops after the window, an established link stays up.
+            if mode()=='window' and paused:
+                await device.start_advertising(auto_restart=False,advertising_data=ad,advertising_interval_min=45,advertising_interval_max=55)
+                log('window open')
+                await asyncio.sleep(.32)
+                if not device.connections:
+                    await device.stop_advertising()
+                log('window ended',len(device.connections))
+                control.write_text('away')
+                continue
             if mode() not in ('away','stop') and paused:
                 await device.start_advertising(auto_restart=True,advertising_data=ad,advertising_interval_min=100,advertising_interval_max=150)
                 paused=False
