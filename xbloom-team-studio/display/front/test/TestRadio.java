@@ -188,17 +188,17 @@ public class TestRadio {
   missing.cb.onServicesDiscovered(transport,0);missing.cb.onMtuChanged(transport,185,0);
   enabled(missing,transport.rx);sent(missing);frame(missing,transport.rx,info);
   check(missing.machine.confirmed&&missing.saved.equals(transport.dev.address));
-  missing=client();transport=missing.link;tick(missing,3000);tick(missing,16000);
+  missing=client();transport=missing.link;tick(missing,3000);tick(missing,Radio.FIRST_LINK_MS);
   check(transport.closed&&transport.trace.isEmpty()&&missing.saved.isEmpty());
   BluetoothManager.connected="";
   System.out.println("PASS missed connected event, unrelated link ignored, late callback and no registration from system state alone");
   Radio pending=client();BluetoothGatt stale=pending.link;check(!stale.automatic);
-  tick(pending,16000);tick(pending,2000);ScanCallback scan=pending.scan;
+  tick(pending,Radio.FIRST_LINK_MS);tick(pending,2000);ScanCallback scan=pending.scan;
   check(stale.closed&&pending.link==null&&pending.registering()&&scan!=null);
   scan.onScanResult(1,signal(new BluetoothDevice("99:22:33:44:55:66")));
   check(pending.link==null);pending.cancelRegistration();scan.onScanResult(1,signal(stale.dev));
   tick(pending,45000);check(pending.link==null&&!pending.registering());
-  pending=client();stale=pending.link;tick(pending,16000);tick(pending,2000);
+  pending=client();stale=pending.link;tick(pending,Radio.FIRST_LINK_MS);tick(pending,2000);
   BluetoothDevice nearby=new BluetoothDevice(stale.dev.address);
   pending.scan.onScanResult(1,signal(nearby));tick(pending,350);BluetoothGatt registered=first(pending);
   check(registered.automatic&&registered.dev==nearby);frame(pending,registered.rx,info);
@@ -207,25 +207,38 @@ public class TestRadio {
   check(!pending.link.automatic);pending.cb.onConnectionStateChange(pending.link,133,0);tick(pending,4000);
   check(pending.reacquiring!=null);pending.scan.onScanFailed(2);tick(pending,350);
   check(pending.link.automatic&&pending.link.dev.address.equals(stale.dev.address));
-  pending=client();tick(pending,16000);tick(pending,2000);scan=pending.scan;
-  for(int i=0;i<12;i++){
+  pending=client();tick(pending,Radio.FIRST_LINK_MS);tick(pending,2000);scan=pending.scan;
+  for(int i=0;i<11;i++){
    tick(pending,7500);check(scan==pending.scan&&pending.registering()&&pending.link==null);
   }
   scan.onScanResult(1,signal(nearby));tick(pending,350);
   BluetoothGatt returned=first(pending);check(!returned.automatic);
   frame(pending,returned.rx,info);check(pending.machine.confirmed&&pending.scan==null);
-  pending=client();tick(pending,16000);tick(pending,2000);scan=pending.scan;
-  tick(pending,90000);pending.cancelRegistration();scan.onScanResult(1,signal(nearby));
+  pending=client();tick(pending,Radio.FIRST_LINK_MS);tick(pending,2000);scan=pending.scan;
+  tick(pending,82000);pending.cancelRegistration();scan.onScanResult(1,signal(nearby));
   tick(pending,10000);check(!pending.registering()&&pending.link==null&&pending.scan==null);
-  pending=client();tick(pending,16000);tick(pending,2000);
+  pending=client();tick(pending,Radio.FIRST_LINK_MS);tick(pending,2000);
   pending.scan.onScanResult(1,signal(nearby));tick(pending,350);
-  check(pending.link.automatic);tick(pending,25000);tick(pending,4000);
-  check(pending.scan!=null&&pending.link==null);
+  BluetoothGatt denied=pending.link;check(denied.automatic);tick(pending,25000);
+  check(denied.closed&&denied.trace.isEmpty()&&!pending.registering()&&pending.link==null);
+  String stopped=pending.line;
+  check(stopped.contains("직접 연결 시간 초과")&&stopped.contains("자동 연결 시간 초과"));
+  pending.cb.onConnectionStateChange(denied,0,2);
+  for(int i=0;i<120;i++)tick(pending,1000);
+  check(stopped.equals(pending.line)&&pending.scan==null&&pending.link==null&&pending.saved.isEmpty());
+  pending.choose(nearby.address);check(pending.link!=null&&pending.linkFailures==0);
+  tick(pending,22000);check(!pending.link.closed);
+  BluetoothGatt late=first(pending);frame(pending,late.rx,info);check(pending.machine.confirmed);
+  pending=client();pending.cb.onConnectionStateChange(pending.link,133,0);tick(pending,2000);
   pending.scan.onScanResult(1,signal(nearby));tick(pending,350);
-  check(!pending.link.automatic);pending.cancelRegistration();
-  System.out.println("PASS late availability, single scan, cancellation and direct fallback after auto timeout");
+  pending.cb.onConnectionStateChange(pending.link,62,0);tick(pending,60000);
+  check(!pending.registering()&&pending.line.contains("(133)")&&pending.line.contains("(62)"));
+  pending=client();tick(pending,Radio.FIRST_LINK_MS);tick(pending,2000);scan=pending.scan;
+  tick(pending,Radio.SIGNAL_WAIT_MS);scan.onScanResult(1,signal(nearby));tick(pending,60000);
+  check(!pending.registering()&&pending.link==null&&pending.scan==null&&pending.line.contains("90초"));
+  System.out.println("PASS visible but unreachable peer stops, delayed direct success, no stale retry, radio status and absent peer expiry");
   // A recovered radio link still has its own service/MTU retry budget.
-  pending=client();tick(pending,16000);tick(pending,2000);pending.scan.onScanResult(1,signal(nearby));tick(pending,350);
+  pending=client();tick(pending,Radio.FIRST_LINK_MS);tick(pending,2000);pending.scan.onScanResult(1,signal(nearby));tick(pending,350);
   pending.cb.onConnectionStateChange(pending.link,0,2);tick(pending,10000);
   check(pending.registering());tick(pending,4000);BluetoothGatt last=pending.link;
   pending.cb.onConnectionStateChange(last,0,2);pending.cb.onMtuChanged(last,185,0);
@@ -249,8 +262,8 @@ public class TestRadio {
    r=client();g=r.link;
    if(fault>0)r.cb.onConnectionStateChange(g,0,2);
    if(fault==2)r.cb.onServicesDiscovered(g,0);
-   tick(r,new int[]{30000,10000,4000}[fault]);
-   check(r.line.startsWith(new String[]{"같은 머신","Studio 서비스 조회","전송 크기 확인"}[fault]));
+   tick(r,new int[]{Radio.FIRST_LINK_MS,10000,4000}[fault]);
+   check(r.line.startsWith(new String[]{"직접 연결","Studio 서비스 조회","전송 크기 확인"}[fault]));
    check(g.closed&&r.registering()&&r.retryChoice==g.dev&&r.saved.isEmpty());
    tick(r,2000);
    if(fault==0){r.scan.onScanResult(1,signal(g.dev));tick(r,350);check(r.link.automatic);BluetoothGatt f=first(r);frame(r,f.rx,info);check(r.machine.confirmed);continue;}

@@ -30,6 +30,15 @@ async def main():
     async with await open_transport('android-netsim:name=FrontLab') as hci:
         device=Device.with_hci('XBLOOM LAB',Address('F2:15:AD:11:22:33'),hci.source,hci.sink)
         device.gatt_server.max_mtu=185
+        # A peripheral can advertise yet ignore the central's connection request.
+        import dataclasses
+        send=device.send_sync_command
+        async def filtered(cmd,*args,**kwargs):
+            if mode()=='blocked' and hasattr(cmd,'advertising_filter_policy'):
+                log('filtered',type(cmd).__name__)
+                cmd=dataclasses.replace(cmd,advertising_filter_policy=2)
+            return await send(cmd,*args,**kwargs)
+        device.send_sync_command=filtered
         prop,perm=Characteristic.Properties,Characteristic.Permissions
         rx=Characteristic('FFE2',prop.NOTIFY,perm.READABLE,b'')
         aux=Characteristic('FFE3',prop.NOTIFY,perm.READABLE,b'')

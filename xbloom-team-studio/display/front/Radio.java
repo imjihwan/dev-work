@@ -28,6 +28,9 @@ final class Radio implements Studio.Port {
  Studio.Decoder main,extra;
  String line="머신을 등록해 주세요",target="",label="",saved="",identity="";
  int mtu=23,attempt=0; BluetoothDevice retryChoice;boolean choiceRetried;
+ static final int FIRST_LINK_MS=35000, SIGNAL_WAIT_MS=90000;
+ int linkFailures;
+ String firstFailure="";
  enum Setup { FIND_AGAIN, SETTLE, CONNECT, EARLY_MTU, SERVICES, MTU, NOTIFY }
  Setup setup;
  BluetoothDevice reacquiring;
@@ -62,11 +65,20 @@ final class Radio implements Studio.Port {
  }
  void close(String msg){close(msg,true);}
  void close(String msg,boolean retryCandidate){
+  boolean atLink=setup==Setup.CONNECT;
+  // A scan result proves availability for discovery only. It must never
+  // replenish the initial connection budget, even if the address is fresh.
+  if(retryCandidate&&atLink&&saved.isEmpty()&&app.visible&&!target.isEmpty()){
+   if(++linkFailures==1)firstFailure=msg;
+   else{
+    retryCandidate=false;
+    msg="두 번 모두 연결하지 못했습니다. "+(firstFailure.equals(msg)?msg:firstFailure+" / "+msg);
+   }
+  }
   retryRadio=retryCandidate&&setup==Setup.CONNECT;
   alternateNext=retryCandidate&&!alternate&&(setup==Setup.SERVICES||setup==Setup.MTU);
   reacquiring=null;
   retryChoice=null;fastNext=false;
-  boolean atLink=setup==Setup.CONNECT;
   if(retryCandidate&&!target.isEmpty()&&saved.isEmpty()&&app.visible&&
      (atLink||!choiceRetried)){
    retryChoice=found.get(target);
@@ -75,7 +87,7 @@ final class Radio implements Studio.Port {
   stopScan();BluetoothGatt g=link;link=null;tx=null;
   if(g!=null){try{g.disconnect();}catch(Exception ignored){}try{g.close();}catch(Exception ignored){}}
   setup=null;pending=null;greeting=0;writing=false;rx=aux=null;machine.disconnected();target="";
-  line=retryChoice==null?msg:atLink?"같은 머신에 다시 연결할게요. 다른 패널이나 앱이 연결 중이면 종료하세요.":msg+" · 자동 재시도 예정";
+  line=retryChoice==null?msg:atLink?msg+" · 한 번 더 시도합니다":msg+" · 자동 재시도 예정";
   retry=now()+Math.min(15000,2000L<<Math.min(3,attempt++));
  }
  boolean registering(){return saved.isEmpty()&&(link!=null||retryChoice!=null||reacquiring!=null);}
@@ -116,6 +128,7 @@ final class Radio implements Studio.Port {
  }
  void choose(String addr){
   if(!saved.isEmpty()||!found.containsKey(addr)||registering()||machine.locked())return;
+  linkFailures=0;firstFailure="";
   retryChoice=null;choiceRetried=alternateNext=retryRadio=false;attempt=0;label=names.get(addr);
   BluetoothDevice dev=found.get(addr);
   Long seen=lastSeen.get(addr);
@@ -177,7 +190,11 @@ final class Radio implements Studio.Port {
  void openLink(BluetoothDevice dev,boolean recovery,boolean auto){
   automatic=auto;mtu=23;mtuPending=false;
   alternate=!recovery&&alternateNext;alternateNext=false;
-  stage(Setup.CONNECT,auto?25000:16000,auto?(freshSignal?"머신 신호 확인 · 자동 연결 중":"머신 신호 대기 중"):"블루투스 연결 중");
+  // Leave the initial direct request alive for delayed Android callbacks.
+  // Already verified devices retain the shorter reconnection schedule.
+  stage(Setup.CONNECT,auto?25000:saved.isEmpty()?FIRST_LINK_MS:16000,
+    saved.isEmpty()?"블루투스 연결 중 · "+(linkFailures+1)+"/2":
+    auto?(freshSignal?"머신 신호 확인 · 자동 연결 중":"머신 신호 대기 중"):"블루투스 연결 중");
   pollAt=now()+1800;
   main=new Studio.Decoder();extra=new Studio.Decoder();
   fast=recovery;ack=writing=rediscovered=false;
@@ -223,11 +240,14 @@ final class Radio implements Studio.Port {
    if(!app.visible||!allowed()){close(app.visible?line:"연결 대기",false);return;}
    if(setup==Setup.FIND_AGAIN){
     if(saved.isEmpty()&&scan!=null){
+     if(t-scanStarted>=SIGNAL_WAIT_MS){
+      close("90초 동안 머신 신호가 없어 등록을 중단했습니다.",false);return;
+     }
      // Keep ONE address-filtered scan alive during explicit registration.
      // Do not burn a connection timeout on an absent peer or restart the
      // scanner repeatedly. Exit, cancel and onStop all tear this down.
      line="머신 신호를 기다리고 있어요. 신호가 돌아오면 자동으로 연결됩니다.";
-     deadline=t+7500;
+     deadline=Math.min(scanStarted+SIGNAL_WAIT_MS,t+7500);
      return;
     }
     resumeConnection(null);return;
@@ -258,9 +278,7 @@ final class Radio implements Studio.Port {
    if(t<deadline)return;
    switch(setup){
     case CONNECT:
-     close(!automatic?"블루투스 연결 시간 초과":freshSignal?
-      "신호는 있지만 연결되지 않아요. 다른 패널과 앱의 연결을 확인하세요.":
-      "머신 연결을 확인할 수 없어요. 전원과 다른 기기의 연결을 확인하세요.");
+     close(automatic?"자동 연결 시간 초과":"직접 연결 시간 초과");
      break;
     case EARLY_MTU:
      // On the alternate path a missing MTU callback must never block discovery.
