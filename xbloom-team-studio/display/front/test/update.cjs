@@ -1,0 +1,30 @@
+const {chromium}=require('playwright'),path=require('path'),{pathToFileURL}=require('url'),fs=require('fs'),assert=require('assert')
+;(async()=>{
+ const b=await chromium.launch({channel:'chrome'})
+ try{
+  const p=await b.newPage({viewport:{width:492,height:788},hasTouch:true})
+  p.setDefaultTimeout(3000)
+  const dir=process.argv[2],menu=JSON.parse(fs.readFileSync(path.join(dir,'menu.json')))
+  await p.addInitScript(()=>{window.calls=[];window.Desk={act:k=>calls.push(k)}})
+  await p.goto(pathToFileURL(path.join(dir,'index.html')).href)
+  const put=async update=>p.evaluate(s=>applyState(JSON.stringify(s)),{menu,phase:0,token:4,update:{current:'1.9.0',...update}})
+  const tap=async action=>p.locator('[data-do="'+action+'"]').tap()
+  await put({state:'idle'});await p.evaluate(()=>go('manage'));await tap('software')
+  await tap('updateWifi');await tap('updateCheck')
+  await put({state:'checking'});await tap('updateCancel')
+  await put({state:'available',latest:'1.10.0',size:7800000,notes:'<img src=x onerror=alert(1)>'})
+  assert.equal(await p.locator('.releaseNotes img').count(),0);await tap('updateDownload')
+  await put({state:'downloading',percent:73});assert.equal(await p.locator('progress').getAttribute('value'),'73')
+  await put({state:'ready',blocked:true});assert(await p.locator('[data-do=updateInstall]').isDisabled())
+  for(const [width,height] of [[360,640],[788,492],[492,788]]){
+   await p.setViewportSize({width,height})
+   await put({state:'ready',message:'파일과 앱 서명을 확인했습니다.',latest:'1.10.0',notes:'블루투스 연결 복구 개선\n무선 업데이트 안정화'})
+   assert(await p.evaluate(()=>root.scrollWidth<=innerWidth))
+  }
+  if(process.argv[3])await p.screenshot({path:process.argv[3]})
+  await tap('updateInstall');await tap('back')
+  assert(await p.locator('[data-do=software]').isVisible())
+  assert.deepEqual(await p.evaluate(()=>calls),['updateWifi','updateCheck','updateCancel','updateDownload','updateInstall'])
+  console.log('PASS hotspot settings, check, cancel, download, integrity UI, idle-only install, back and three screen sizes')
+ }finally{await b.close()}
+})()

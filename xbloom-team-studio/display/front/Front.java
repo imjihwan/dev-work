@@ -21,6 +21,7 @@ public final class Front extends Activity {
  WebView web;
  final Handler ui=new Handler(Looper.getMainLooper());
  Radio radio;Studio m;
+ Updates updates;
  CardReader cards;
  SoundPool voice;
  int voiceClip,voiceStream;
@@ -88,6 +89,7 @@ public final class Front extends Activity {
  public void onCreate(Bundle b){
   super.onCreate(b);
   radio=new Radio(this);m=radio.machine;
+  updates=new Updates(this);
   cards=new CardReader(this,this::cardSeen);
   loadVoice();
   try{
@@ -148,7 +150,7 @@ public final class Front extends Activity {
  long checkAt;
  void updatePanel(){
   boolean keep=PanelHours.daytime(PanelHours.now())||preparing||m.locked()||m.phase==Studio.DONE||
-    radio.registering()||radio.scan!=null;
+    radio.registering()||radio.scan!=null||updates.working();
   int flag=WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON;
   if(((getWindow().getAttributes().flags&flag)!=0)!=keep)getWindow().setFlags(keep?flag:0,flag);
  }
@@ -170,6 +172,7 @@ public final class Front extends Activity {
    if(op.equals("start"))m.start(Integer.parseInt(val));
    else if(op.equals("cancel"))m.cancel();
    else if(op.equals("resync"))push(true);
+   else if(op.startsWith("update"))updates.act(op);
    else if(op.equals("recheck")&&m.phase==Studio.CHECK){radio.close("상태 확인을 위해 다시 연결합니다");radio.retry=0;}
    else if(op.equals("settings"))open(Settings.ACTION_SETTINGS);
    else if(op.equals("bluetooth"))open(Settings.ACTION_BLUETOOTH_SETTINGS);
@@ -189,6 +192,7 @@ public final class Front extends Activity {
      case "forget":radio.forget();break;
      case "prep":
       if(!hasWindowFocus()||m.phase!=Studio.IDLE||!m.confirmed||Studio.occupied(m.state))break;
+      updates.cancel();
       int idx=Integer.parseInt(val);Studio.Recipe recipe=parse(menu.getJSONObject(idx));selected=idx;m.prepare(recipe,radio.mtu);break;
      case "import":
       Intent in=new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
@@ -214,6 +218,7 @@ public final class Front extends Activity {
  }
  protected void onActivityResult(int code,int result,Intent data){
   super.onActivityResult(code,result,data);
+  if(code==Updates.PERMISSION||code==Updates.INSTALL){updates.result(code,result);return;}
   if(result!=RESULT_OK||data==null||data.getData()==null||m.locked())return;
   try{
    if(code==71)pending=validate(read(getContentResolver().openInputStream(data.getData()),262144));
@@ -235,7 +240,7 @@ public final class Front extends Activity {
    JSONObject o=new JSONObject().put("phase",m.phase).put("token",m.serial).put("selected",selected)
     .put("recent",recent).put("line",radio.line).put("home",homeRole).put("online",m.confirmed)
     .put("label",radio.label).put("saved",!radio.saved.isEmpty()).put("scanning",radio.scan!=null)
-    .put("registering",radio.registering())
+    .put("registering",radio.registering()).put("update",updates.snapshot())
     .put("choices",new JSONObject(radio.names)).put("busy",Studio.occupied(m.state)&&!m.active())
     .put("restore",m.borrowed&&!m.active()).put("reason",m.reason).put("grams",m.grams)
     .put("stage",m.state).put("age",m.active()||m.phase==Studio.DONE?(now-m.since)/1000:0)
@@ -292,12 +297,12 @@ public final class Front extends Activity {
   super.onStop();
   boolean displayOff=!getSystemService(PowerManager.class).isInteractive();
   if(!visible&&radio.registering())radio.cancelRegistration();
-  else if(!visible&&radio.link!=null&&(!displayOff||!m.confirmed))radio.close("자동 연결 대기");
+  else if(!visible&&(radio.reacquiring!=null||radio.link!=null&&(!displayOff||!m.confirmed)))radio.close("자동 연결 대기");
   radio.retryChoice=null;
   radio.stopScan();
  }
  protected void onDestroy(){
-  loaded=false;cards.close();ui.removeCallbacksAndMessages(null);radio.close("");
+  loaded=false;updates.close();cards.close();ui.removeCallbacksAndMessages(null);radio.close("");
   voiceReady=false;
   if(voice!=null){voice.release();voice=null;}
   if(web!=null)web.destroy();super.onDestroy();

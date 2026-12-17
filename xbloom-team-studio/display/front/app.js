@@ -167,10 +167,34 @@ function live(){
  }
  return page('<div class="center">'+body+'<h1>'+heading+'</h1><p>'+line+'</p></div>'+actionRow(acts),'',link())
 }
+let showUpdate=false,settingsScroll=0
+function updatePage(){
+ const u=s.update||{current:'1.9.0',state:'idle'},status=u.state
+ const waiting=['downloading','checking','verifying'].includes(status),busy=waiting||status==='installing'
+ const hint=u.blocked?'머신 작업이나 레시피 변경을 마친 뒤 확인하세요.':u.message||'갤럭시에서 모바일 핫스팟을 켜고 이 기기를 연결하세요.'
+ const blocked=preview||u.blocked?'disabled':''
+ const size=u.size?' · '+(u.size/1048576).toFixed(1)+' MB':''
+ let controls=''
+ if(waiting)controls=btn('updateCancel','취소')
+ else if(status==='available')controls=btn('updateDownload','다운로드'+size,'primary',blocked)
+ else if(status==='ready')controls=btn('updateInstall','업데이트 설치','primary',blocked)
+ else if(!busy)controls=btn('updateCheck',status==='idle'?'새 버전 확인':'다시 확인','primary',blocked)
+ const pct=Math.min(100,Math.max(0,Number(u.percent)||0))
+ return page(title('소프트웨어 업데이트')+
+  '<div class="pane updatePane"><div class="split"><span>현재 버전</span><b>'+esc(u.current)+'</b></div>'+
+  (u.latest?'<div class="split"><span>최신 버전</span><b>'+esc(u.latest)+'</b></div>':'')+
+  '<div role="status" class="updateInfo '+status+'"><p>'+esc(hint)+'</p>'+
+  (status==='downloading'?'<div class="row"><progress value="'+pct+'" max="100"></progress><b>'+pct+'%</b></div>':'')+
+  (u.notes&&u.current!==u.latest?'<p class="releaseNotes">'+esc(u.notes)+'</p>':'')+'</div>'+
+  controls+(!busy?btn('updateWifi','Wi-Fi 설정 열기','secondary',blocked):'')+
+  '</div><p class="small">'+(preview?'미리보기에서는 업데이트할 수 없습니다.':'GitHub Releases에서 커피 앱만 확인합니다. 설치 전 Android에서 승인이 필요합니다.')+'</p>',
+  '관리 설정','', 'settings software')
+}
 function settings(){
+ if(showUpdate)return updatePage()
  const controls=preview?'<p>미리보기는 실제 머신에 연결되지 않습니다.</p>':''
  let choices=Object.keys(s.choices||{}).map(addr=>btn('choose:'+addr,esc(s.choices[addr])+' '+icon('next'),'secondary')).join('')
- return page(title('관리 설정')+controls+'<div class="pair"><div class="stack">'+
+ return page('<div class="split wrap">'+title('관리 설정')+btn('software','업데이트 '+icon('next'),'secondary softwareEntry')+'</div>'+controls+'<div class="pair"><div class="stack">'+
  '<div class="pane"><h2>xBloom Studio</h2><p aria-live="polite">'+(s.label?esc(s.label)+'<br>':'')+esc(s.line)+'</p>'+
  (s.saved?(showForget?'<p>저장된 머신을 해제할까요?</p><div class="row">'+btn('stay','유지')+btn('forget','해제','danger')+'</div>':btn('ask','머신 등록 해제')):
  s.registering?btn('cancelRegistration','등록 취소'):
@@ -178,7 +202,7 @@ function settings(){
  btn('bluetooth','블루투스 설정')+btn('appInfo','앱 권한 설정')+'</div></div><div class="stack">'+
  '<div class="pane"><h2>홈 화면</h2>'+btn('homeRole',s.home?'기본 홈 앱 변경':'기본 런처로 설정')+btn('settings','Android 설정')+'</div>'+
  '<div class="pane"><h2>레시피 '+menu.length+'개</h2>'+
- (s.pending?'<p>'+esc(s.first)+' 등 '+s.pending+'개로 현재 목록을 교체할까요?</p>'+btn('discard','취소')+btn('replace','목록 교체','primary'):btn('import','JSON 불러오기')+btn('export','목록 백업'))+'</div></div></div><p class="small">CoffeeDesk Front 1.8.1 · 한국 시간 06:00–18:00 상시 표시 · 야간 대기 시 화면 꺼짐</p>','돌아가기',link(),'settings')
+ (s.pending?'<p>'+esc(s.first)+' 등 '+s.pending+'개로 현재 목록을 교체할까요?</p>'+btn('discard','취소')+btn('replace','목록 교체','primary'):btn('import','JSON 불러오기')+btn('export','목록 백업'))+'</div></div></div><p class="small">CoffeeDesk Front '+esc(s.update?.current||'1.9.0')+' · 한국 시간 06:00–18:00 상시 표시 · 야간 대기 시 화면 꺼짐</p>','돌아가기',link(),'settings')
 }
 function render(){
  document.getElementById('idleAlert')?.remove()
@@ -203,6 +227,7 @@ function render(){
 }
 function go(dest){
  hideCardTap()
+ showUpdate=false
  const from=view
  view=dest;lastInput=Date.now();root.scrollTop=0;showForget=false;render()
  // Scope animation to this render. Rapid taps cannot cancel the next screen.
@@ -234,6 +259,7 @@ window.applyState=json=>{
 window.back=()=>{
  if(document.getElementById('cardTap'))return hideCardTap()
  if(s.phase){if(s.phase>=11)send('dismiss');return}
+ if(view==='manage'&&showUpdate){showUpdate=false;render();root.scrollTop=settingsScroll;return}
  if(view==='manage'){if(s.pending)send('discard');go(historyView);root.scrollTop=manageTop;return}
  if(view==='review'&&returnTo==='list'){go('list');root.scrollTop=listTop;return}
  go(view==='review'?returnTo:view==='list'?'roast':'home')
@@ -310,6 +336,7 @@ root.addEventListener('click',e=>{
  const [act,...rest]=b.dataset.do.split(':'),v=rest.join(':');lastInput=Date.now()
  if(blocked&&e.detail&&act!=='cancel')return
  if(act==='back')return window.back()
+ if(act==='software'){settingsScroll=root.scrollTop;showUpdate=true;root.scrollTop=0;render();return}
  if(act==='logo'){
   if(!s.phase&&view!=='manage'&&(!blocked||!e.detail))go('home')
   return

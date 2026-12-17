@@ -33,10 +33,13 @@ class BluetoothAdapter {
  BluetoothLeScanner getBluetoothLeScanner(){return new BluetoothLeScanner();}
 }
 class BluetoothLeScanner {void startScan(Object f,ScanSettings s,ScanCallback c){}void stopScan(ScanCallback c){}}
+class ScanFilter {static class Builder {
+ Builder setDeviceAddress(String addr){return this;} ScanFilter build(){return new ScanFilter();}
+}}
 class ScanSettings {static final int SCAN_MODE_LOW_LATENCY=2;static class Builder {
  Builder setScanMode(int m){return this;} ScanSettings build(){return new ScanSettings();}
 }}
-class ScanCallback {}
+class ScanCallback {public void onScanResult(int kind,ScanResult result){} public void onScanFailed(int error){}}
 class ScanResult {
  boolean isConnectable(){return true;}
  ScanResult getScanRecord(){return this;}
@@ -50,7 +53,9 @@ class BluetoothDevice {
  String address;
  BluetoothDevice(String a){address=a;}
  String getAddress(){return address;}
- BluetoothGatt connectGatt(Front f,boolean b,BluetoothGattCallback cb,int transport){return new BluetoothGatt(this);}
+ BluetoothGatt connectGatt(Front f,boolean b,BluetoothGattCallback cb,int transport){
+  BluetoothGatt g=new BluetoothGatt(this);g.automatic=b;return g;
+ }
 }
 class BluetoothGattCallback {
  public void onConnectionStateChange(BluetoothGatt g,int status,int state){}
@@ -92,7 +97,7 @@ class BluetoothGattService {
 class BluetoothGatt extends BluetoothGattService {
  static final int GATT_SUCCESS=0;
  final BluetoothDevice dev;
- boolean closed;
+ boolean closed,automatic;
  List<String> trace=new ArrayList<>();
  BluetoothGatt(BluetoothDevice d){dev=d;}
  BluetoothDevice getDevice(){return dev;}
@@ -148,6 +153,25 @@ public class TestRadio {
   int crc=Studio.crc(b,b.length-2);b[b.length-2]=(byte)crc;b[b.length-1]=(byte)(crc>>8);return b;
  }
  static void setupTests(){
+  Radio pending=client();BluetoothGatt stale=pending.link;check(!stale.automatic);
+  tick(pending,16000);tick(pending,2000);ScanCallback scan=pending.scan;
+  check(stale.closed&&pending.link==null&&pending.registering()&&scan!=null);
+  scan.onScanResult(1,signal(new BluetoothDevice("99:22:33:44:55:66")));
+  check(pending.link==null);pending.cancelRegistration();scan.onScanResult(1,signal(stale.dev));
+  tick(pending,45000);check(pending.link==null&&!pending.registering());
+  pending=client();stale=pending.link;tick(pending,16000);tick(pending,2000);
+  BluetoothDevice nearby=new BluetoothDevice(stale.dev.address);
+  pending.scan.onScanResult(1,signal(nearby));BluetoothGatt registered=first(pending);
+  check(registered.automatic&&registered.dev==nearby);frame(pending,registered.rx,info);
+  check(pending.machine.confirmed&&pending.saved.equals(stale.dev.address));
+  pending.cb.onConnectionStateChange(registered,0,0);tick(pending,2000);
+  check(!pending.link.automatic);pending.cb.onConnectionStateChange(pending.link,133,0);tick(pending,4000);
+  check(pending.reacquiring!=null);pending.scan.onScanFailed(2);
+  check(pending.link.automatic&&pending.link.dev.address.equals(stale.dev.address));
+  pending=client();tick(pending,16000);tick(pending,2000);tick(pending,7500);
+  check(pending.link.automatic&&!pending.freshSignal);tick(pending,25000);tick(pending,40000);
+  check(pending.link==null&&!pending.registering()&&!pending.machine.confirmed);
+  System.out.println("PASS direct timeout, exact-address scan, autoConnect, saved reconnect, no signal, cancellation, stale callback");
   // In 1.8.0 even a valid connection arriving at 14s had half a second
   // left for discovery. Each transition now starts its own timeout.
   Radio r=client();BluetoothGatt g=r.link;
@@ -168,12 +192,13 @@ public class TestRadio {
    tick(r,new int[]{30000,10000,4000}[fault]);
    check(r.line.startsWith(new String[]{"블루투스 연결","Studio 서비스 조회","전송 크기 확인"}[fault]));
    check(g.closed&&r.registering()&&r.retryChoice==g.dev&&r.saved.isEmpty());
-   tick(r,2000);BluetoothGatt fresh=r.link;check(fresh!=g&&fresh.dev==g.dev);
+   tick(r,2000);
+   if(fault==0){tick(r,7500);check(r.link.automatic);BluetoothGatt f=first(r);frame(r,f.rx,info);check(r.machine.confirmed);continue;}
+   BluetoothGatt fresh=r.link;check(fresh!=g&&fresh.dev==g.dev);
    r.cb.onMtuChanged(g,185,0);r.cb.onServicesDiscovered(g,0);
    check(fresh.setup.isEmpty()&&r.mtu==23);
    r.cb.onConnectionStateChange(fresh,0,2);check(fresh.setup.equals("M"));
-   if(fault==0)r.cb.onMtuChanged(fresh,185,0);
-   else {tick(r,1799);check(fresh.setup.equals("M"));tick(r,1);}
+   tick(r,1799);check(fresh.setup.equals("M"));tick(r,1);
    check(fresh.setup.equals("MS"));
    if(fault==1)r.cb.onMtuChanged(fresh,185,0);
    r.cb.onServicesDiscovered(fresh,0);
@@ -218,6 +243,7 @@ public class TestRadio {
   check(g.setup.equals("SSM"));r.cb.onMtuChanged(g,185,0);trace(g,"FFE2");
   System.out.println("PASS independent deadlines, both GATT orders, absent/late/duplicate events, rejected requests, cancel, short MTU and rediscovery");
  }
+ static ScanResult signal(BluetoothDevice dev){return new ScanResult(){BluetoothDevice getDevice(){return dev;}};}
  static void enabledStale(Radio r,BluetoothGatt g){
   r.cb.onDescriptorWrite(g,g.rx.d,0);r.cb.onCharacteristicChanged(g,g.rx,info);
  }

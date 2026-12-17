@@ -187,6 +187,16 @@ p{line-height:1.45;letter-spacing:-.022em}
 .served{text-align:center;display:grid;justify-items:center;gap:.65rem}
 .settings .pane{display:grid;gap:.9rem}.settings .pair{align-items:stretch;margin:0}
 .settings button{text-align:left}.settings .secondary{font-size:1rem}.settings .stack{align-content:start}
+.settings .softwareEntry{min-height:3.5rem;color:var(--gold);padding:.65rem 1rem;gap:.35rem}
+.software .updatePane{width:100%;max-width:36rem;align-self:center;gap:1rem}
+.updatePane .split{font-size:1.17rem;padding:.25rem 0;color:var(--muted)}
+.updatePane b{font-variant-numeric:tabular-nums;color:var(--gold)}
+.updateInfo{border-top:1px solid var(--line);padding:.9rem 0 .35rem}
+.updateInfo p{color:var(--ink,#fff8ec)}
+.updateInfo.error p{color:#ffad9b}.updateInfo.current p,.updateInfo.ready p{color:var(--green)}
+.updateInfo .releaseNotes{white-space:pre-line;color:var(--muted);margin-top:.8rem}
+.updateInfo .row{margin-top:.8rem}.updateInfo progress{min-width:0;flex:1;accent-color:var(--gold)}
+.software .small{text-align:center}
 .preview{display:inline-block;color:#ffcd94;border:1px solid #967350;padding:.29rem .6rem;font-size:.78rem;border-radius:2rem}
 #idleAlert{position:fixed;inset:0;width:100%;height:100%;background:#050a116e;border-radius:0;display:grid;place-items:end center;padding:0 0 5vh;transform:none}
 #idleAlert>span{display:flex;gap:.42rem;align-items:center;background:#25313d;color:#f8f6ed;border:1px solid #ffffff38;box-shadow:0 .5rem 2rem #0007;padding:.55rem .65rem .55rem 1.2rem;border-radius:4rem}
