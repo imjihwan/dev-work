@@ -147,7 +147,8 @@ public final class Front extends Activity {
  boolean preparing;
  long checkAt;
  void updatePanel(){
-  boolean keep=PanelHours.daytime(PanelHours.now())||preparing||m.locked()||m.phase==Studio.DONE;
+  boolean keep=PanelHours.daytime(PanelHours.now())||preparing||m.locked()||m.phase==Studio.DONE||
+    radio.registering()||radio.scan!=null;
   int flag=WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON;
   if(((getWindow().getAttributes().flags&flag)!=0)!=keep)getWindow().setFlags(keep?flag:0,flag);
  }
@@ -184,6 +185,7 @@ public final class Front extends Activity {
        open(Settings.ACTION_BLUETOOTH_SETTINGS);
       }else radio.search();break;
      case "choose":radio.choose(val);break;
+     case "cancelRegistration":radio.cancelRegistration();break;
      case "forget":radio.forget();break;
      case "prep":
       if(!hasWindowFocus()||m.phase!=Studio.IDLE||!m.confirmed||Studio.occupied(m.state))break;
@@ -233,6 +235,7 @@ public final class Front extends Activity {
    JSONObject o=new JSONObject().put("phase",m.phase).put("token",m.serial).put("selected",selected)
     .put("recent",recent).put("line",radio.line).put("home",homeRole).put("online",m.confirmed)
     .put("label",radio.label).put("saved",!radio.saved.isEmpty()).put("scanning",radio.scan!=null)
+    .put("registering",radio.registering())
     .put("choices",new JSONObject(radio.names)).put("busy",Studio.occupied(m.state)&&!m.active())
     .put("restore",m.borrowed&&!m.active()).put("reason",m.reason).put("grams",m.grams)
     .put("stage",m.state).put("age",m.active()||m.phase==Studio.DONE?(now-m.since)/1000:0)
@@ -275,6 +278,7 @@ public final class Front extends Activity {
  @Override public void dump(String prefix,FileDescriptor fd,PrintWriter writer,String[] args){
   super.dump(prefix,fd,writer,args);
   writer.println(prefix+"CoffeeDesk reader="+cards.status());
+  writer.println(prefix+"CoffeeDesk BLE="+radio.line+" mtu="+radio.mtu+" confirmed="+m.confirmed);
   writer.println(prefix+"CoffeeDesk voiceReady="+voiceReady+" voiceStarted="+(voiceStream!=0));
  }
  public void onResume(){super.onResume();visible=true;immersive();updatePanel();arm(this);ui.removeCallbacks(loop);ui.post(loop);push(true);cards.resume();}
@@ -287,7 +291,8 @@ public final class Front extends Activity {
  public void onStop(){
   super.onStop();
   boolean displayOff=!getSystemService(PowerManager.class).isInteractive();
-  if(!visible&&radio.link!=null&&(!displayOff||!m.confirmed))radio.close("자동 연결 대기");
+  if(!visible&&radio.registering())radio.cancelRegistration();
+  else if(!visible&&radio.link!=null&&(!displayOff||!m.confirmed))radio.close("자동 연결 대기");
   radio.retryChoice=null;
   radio.stopScan();
  }

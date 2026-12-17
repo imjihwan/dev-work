@@ -97,7 +97,10 @@ class BluetoothGatt extends BluetoothGattService {
  BluetoothGatt(BluetoothDevice d){dev=d;}
  BluetoothDevice getDevice(){return dev;}
  BluetoothGattService getService(UUID u){return Radio.SERVICE.equals(u)?this:null;}
- boolean requestMtu(int m){return m==185;}boolean discoverServices(){return true;}
+ String setup="";
+ boolean acceptMtu=true,acceptServices=true;
+ boolean requestMtu(int m){setup+="M";return m==185&&acceptMtu;}
+ boolean discoverServices(){setup+="S";return acceptServices;}
  void disconnect(){}void close(){closed=true;}
  boolean setCharacteristicNotification(BluetoothGattCharacteristic c,boolean on){return on;}
  boolean readDescriptor(BluetoothGattDescriptor d){TestRadio.check(d==rx.d);trace.add("read");return true;}
@@ -123,8 +126,9 @@ public class TestRadio {
   r.found.put(addr,new BluetoothDevice(addr));r.names.put(addr,"XBLOOM Test");r.choose(addr);return r;
  }
  static BluetoothGatt discover(Radio r){
-  BluetoothGatt g=r.link;r.cb.onConnectionStateChange(g,0,2);r.cb.onMtuChanged(g,185,0);
-  r.cb.onServicesDiscovered(g,0);return g;
+  BluetoothGatt g=r.link;r.cb.onConnectionStateChange(g,0,2);
+  check(g.setup.equals("S"));r.cb.onServicesDiscovered(g,0);check(g.setup.equals("SM"));
+  r.cb.onMtuChanged(g,185,0);return g;
  }
  static void enabled(Radio r,BluetoothGattCharacteristic c){r.cb.onDescriptorWrite(r.link,c.d,0);}
  static void sent(Radio r){check(r.writing);r.cb.onCharacteristicWrite(r.link,r.tx,0);}
@@ -143,7 +147,82 @@ public class TestRadio {
   for(int i=0;i<serial.length();i++)b[10+i]=(byte)serial.charAt(i);
   int crc=Studio.crc(b,b.length-2);b[b.length-2]=(byte)crc;b[b.length-1]=(byte)(crc>>8);return b;
  }
+ static void setupTests(){
+  // In 1.8.0 even a valid connection arriving at 14s had half a second
+  // left for discovery. Each transition now starts its own timeout.
+  Radio r=client();BluetoothGatt g=r.link;
+  tick(r,14900);check(!g.closed&&g.setup.isEmpty());
+  r.cb.onConnectionStateChange(g,0,2);tick(r,9600);
+  check(g.setup.equals("S")&&!g.closed);r.cb.onServicesDiscovered(g,0);
+  tick(r,3900);check(g.setup.equals("SM")&&g.trace.isEmpty());
+  r.cb.onMtuChanged(g,185,0);r.cb.onConnectionStateChange(g,0,2);
+  r.cb.onServicesDiscovered(g,0);r.cb.onMtuChanged(g,185,0);
+  check(g.setup.equals("SM"));trace(g,"FFE2");
+  enabled(r,g.rx);sent(r);frame(r,g.rx,info);check(r.machine.confirmed);
+
+  // First attempt fails before the handshake. Recover only on the chosen device.
+  for(int fault=0;fault<3;fault++){
+   r=client();g=r.link;
+   if(fault>0)r.cb.onConnectionStateChange(g,0,2);
+   if(fault==2)r.cb.onServicesDiscovered(g,0);
+   tick(r,new int[]{30000,10000,4000}[fault]);
+   check(r.line.startsWith(new String[]{"블루투스 연결","Studio 서비스 조회","전송 크기 확인"}[fault]));
+   check(g.closed&&r.registering()&&r.retryChoice==g.dev&&r.saved.isEmpty());
+   tick(r,2000);BluetoothGatt fresh=r.link;check(fresh!=g&&fresh.dev==g.dev);
+   r.cb.onMtuChanged(g,185,0);r.cb.onServicesDiscovered(g,0);
+   check(fresh.setup.isEmpty()&&r.mtu==23);
+   r.cb.onConnectionStateChange(fresh,0,2);check(fresh.setup.equals("M"));
+   if(fault==0)r.cb.onMtuChanged(fresh,185,0);
+   else {tick(r,1799);check(fresh.setup.equals("M"));tick(r,1);}
+   check(fresh.setup.equals("MS"));
+   if(fault==1)r.cb.onMtuChanged(fresh,185,0);
+   r.cb.onServicesDiscovered(fresh,0);
+   if(fault==2)r.cb.onMtuChanged(fresh,185,0);
+   trace(fresh,"FFE2");enabled(r,fresh.rx);sent(r);frame(r,fresh.rx,info);
+   check(r.machine.confirmed&&!r.registering()&&r.saved.equals(g.dev.address));
+  }
+  r=client();g=r.link;r.cb.onConnectionStateChange(g,0,2);
+  r.cb.onMtuChanged(g,185,0);r.cb.onMtuChanged(g,185,0);
+  check(g.setup.equals("S"));r.cb.onServicesDiscovered(g,0);
+  check(g.setup.equals("S"));trace(g,"FFE2");
+  r.cancelRegistration();enabledStale(r,g);tick(r,60000);
+  check(r.link==null&&!r.registering()&&r.saved.isEmpty());
+  r=client();g=r.link;g.acceptServices=false;r.cb.onConnectionStateChange(g,0,2);
+  check(g.closed&&r.registering());r.cancelRegistration();tick(r,30000);check(r.link==null);
+  r=client();g=r.link;g.acceptMtu=false;r.cb.onConnectionStateChange(g,0,2);r.cb.onServicesDiscovered(g,0);
+  check(g.closed&&r.registering()&&g.trace.isEmpty());tick(r,2000);
+  g=r.link;g.acceptMtu=false;r.cb.onConnectionStateChange(g,0,2);
+  check(g.setup.equals("MS"));r.cb.onServicesDiscovered(g,0);tick(r,60000);
+  check(g.closed&&r.link==null&&!r.registering()&&!r.machine.confirmed);
+  r=client();g=r.link;r.cb.onConnectionStateChange(g,0,2);r.cb.onServicesDiscovered(g,0);
+  r.cb.onMtuChanged(g,23,0);check(g.closed&&g.trace.isEmpty()&&r.saved.isEmpty());
+  // Android accepts MTU requests but never delivers either callback.
+  // Only an intact notification can establish a conservative payload limit.
+  for(boolean fragmented:new boolean[]{false,true}){
+   r=client();g=r.link;r.cb.onConnectionStateChange(g,0,2);r.cb.onServicesDiscovered(g,0);
+   tick(r,4000);tick(r,2000);g=r.link;r.cb.onConnectionStateChange(g,0,2);
+   tick(r,1800);r.cb.onServicesDiscovered(g,0);tick(r,4000);
+   check(g.setup.equals("MS")&&r.mtu==23);enabled(r,g.rx);sent(r);trace(g,"FFE2 8100");
+   frame(r,g.rx,ack);check(!r.machine.confirmed&&r.mtu==23);
+   if(fragmented){
+    for(int i=0;i<info.length;i+=20)frame(r,g.rx,Arrays.copyOfRange(info,i,Math.min(i+20,info.length)));
+    check(g.closed&&r.saved.isEmpty()&&!r.machine.confirmed);
+   }else{
+    frame(r,g.rx,info);check(r.machine.confirmed&&r.mtu==info.length+3);
+    check(!r.send(new byte[info.length+1]));
+    r.cb.onMtuChanged(g,185,0);check(r.mtu==185);trace(g,"FFE2 8100");
+   }
+  }
+  r=client();g=r.link;r.cb.onConnectionStateChange(g,0,2);g.rx.d=null;r.cb.onServicesDiscovered(g,0);
+  check(g.setup.equals("SS"));g.rx.d=new BluetoothGattDescriptor(g.rx);r.cb.onServicesDiscovered(g,0);
+  check(g.setup.equals("SSM"));r.cb.onMtuChanged(g,185,0);trace(g,"FFE2");
+  System.out.println("PASS independent deadlines, both GATT orders, absent/late/duplicate events, rejected requests, cancel, short MTU and rediscovery");
+ }
+ static void enabledStale(Radio r,BluetoothGatt g){
+  r.cb.onDescriptorWrite(g,g.rx.d,0);r.cb.onCharacteristicChanged(g,g.rx,info);
+ }
  static void tests(){
+  setupTests();
   Radio r=client();BluetoothGatt g=first(r);
   frame(r,g.rx,info);tick(r,30000);check(r.machine.confirmed);trace(g,"FFE2 8100");
 

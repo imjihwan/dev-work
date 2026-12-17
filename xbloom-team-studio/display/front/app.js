@@ -51,7 +51,7 @@ function send(op,v=''){
  if(native)Desk.act(op,String(v))
  else if(preview)demo(op,v)
 }
-const link=()=>'<div class="status '+(s.online&&!s.busy?'ok':'')+'"><i class="dot"></i>'+(s.online?(s.busy?'머신 사용 중':'연결됨'):s.saved?'연결 확인 중':'머신 미등록')+'</div>'
+const link=()=>'<div class="status '+(s.online&&!s.busy?'ok':'')+'"><i class="dot"></i>'+(s.online?(s.busy?'머신 사용 중':'연결됨'):s.registering?'등록 중':s.saved?'연결 확인 중':'머신 미등록')+'</div>'
 const page=(body,back='뒤로',side=link(),cls='')=>{
  const mark='<img class="brand" src="'+brandImg+'" alt="NC AX" draggable="false">'
  const canManage=back&&cls!=='settings'&&!s.phase
@@ -171,13 +171,14 @@ function settings(){
  const controls=preview?'<p>미리보기는 실제 머신에 연결되지 않습니다.</p>':''
  let choices=Object.keys(s.choices||{}).map(addr=>btn('choose:'+addr,esc(s.choices[addr])+' '+icon('next'),'secondary')).join('')
  return page(title('관리 설정')+controls+'<div class="pair"><div class="stack">'+
- '<div class="pane"><h2>xBloom Studio</h2><p>'+esc(s.label||'')+' '+esc(s.line)+'</p>'+
+ '<div class="pane"><h2>xBloom Studio</h2><p aria-live="polite">'+(s.label?esc(s.label)+'<br>':'')+esc(s.line)+'</p>'+
  (s.saved?(showForget?'<p>저장된 머신을 해제할까요?</p><div class="row">'+btn('stay','유지')+btn('forget','해제','danger')+'</div>':btn('ask','머신 등록 해제')):
+ s.registering?btn('cancelRegistration','등록 취소'):
  choices+btn('scan',s.scanning?'검색 중…':'머신 찾기','primary',s.scanning?'disabled':''))+
  btn('bluetooth','블루투스 설정')+btn('appInfo','앱 권한 설정')+'</div></div><div class="stack">'+
  '<div class="pane"><h2>홈 화면</h2>'+btn('homeRole',s.home?'기본 홈 앱 변경':'기본 런처로 설정')+btn('settings','Android 설정')+'</div>'+
  '<div class="pane"><h2>레시피 '+menu.length+'개</h2>'+
- (s.pending?'<p>'+esc(s.first)+' 등 '+s.pending+'개로 현재 목록을 교체할까요?</p>'+btn('discard','취소')+btn('replace','목록 교체','primary'):btn('import','JSON 불러오기')+btn('export','목록 백업'))+'</div></div></div><p class="small">CoffeeDesk Front 1.8.0 · 한국 시간 06:00–18:00 상시 표시 · 야간 대기 시 화면 꺼짐</p>','돌아가기',link(),'settings')
+ (s.pending?'<p>'+esc(s.first)+' 등 '+s.pending+'개로 현재 목록을 교체할까요?</p>'+btn('discard','취소')+btn('replace','목록 교체','primary'):btn('import','JSON 불러오기')+btn('export','목록 백업'))+'</div></div></div><p class="small">CoffeeDesk Front 1.8.1 · 한국 시간 06:00–18:00 상시 표시 · 야간 대기 시 화면 꺼짐</p>','돌아가기',link(),'settings')
 }
 function render(){
  document.getElementById('idleAlert')?.remove()

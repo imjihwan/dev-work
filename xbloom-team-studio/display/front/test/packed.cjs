@@ -50,7 +50,12 @@ const {chromium}=require('playwright'),path=require('path'),{pathToFileURL}=requ
  assert(await p.locator('.pressing').count());await p.mouse.up()
  assert(await p.locator('.hero').count())
  await p.mouse.down();await p.waitForTimeout(3100);await p.mouse.up()
- await tap('scan');await put({choices:{'AB:CD:01':'XBLOOM CAFE'}});await tap('choose:AB:CD:01');m.online=true;m.saved=true
+ await tap('scan');await put({choices:{'AB:CD:01':'XBLOOM CAFE'}});await tap('choose:AB:CD:01')
+ await put({registering:true,label:'XBLOOM CAFE',line:'Studio 서비스 확인 중',choices:{'AB:CD:01':'XBLOOM CAFE'}})
+ assert.equal(await p.locator('.status').textContent(),'등록 중')
+ assert.equal(await p.locator('[data-do="scan"],[data-do^="choose:"]').count(),0)
+ assert(await p.locator('[data-do="cancelRegistration"]').isVisible())
+ m.online=true;m.saved=true
  await put({label:'XBLOOM CAFE',line:'xBloom Studio 연결됨'});await tap('back');await tap('roast');await snap('Roasts')
  await tap('roast:2');await tap('drink:1');await tap('recipe:4');await snap('Recipe')
  await tap('prepare');await put({phase:6,selected:4,token:8});await p.waitForTimeout(550)

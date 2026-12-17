@@ -26,6 +26,10 @@ final class Radio implements Studio.Port {
  Studio.Decoder main,extra;
  String line="머신을 등록해 주세요",target="",label="",saved="",identity="";
  int mtu=23,attempt=0; BluetoothDevice retryChoice;boolean choiceRetried;
+ enum Setup { CONNECT, EARLY_MTU, SERVICES, MTU, NOTIFY }
+ Setup setup;
+ boolean alternate,alternateNext,mtuPending;
+ static final int MIN_MTU=27; // 24-byte dose packet + ATT header
  enum Op { INIT_RX, INIT_AUX, READ_RX, REPAIR_RX, EXTEND_AUX }
  Op pending;
  int greeting;
@@ -53,14 +57,21 @@ final class Radio implements Studio.Port {
  }
  void close(String msg){close(msg,true);}
  void close(String msg,boolean retryCandidate){
+  alternateNext=retryCandidate&&!alternate&&setup!=null&&setup!=Setup.NOTIFY;
   retryChoice=null;fastNext=false;
   if(retryCandidate&&!target.isEmpty()&&saved.isEmpty()&&!choiceRetried&&app.visible){
    retryChoice=found.get(target);choiceRetried=true;
   }
   stopScan();BluetoothGatt g=link;link=null;tx=null;
   if(g!=null){try{g.disconnect();}catch(Exception ignored){}try{g.close();}catch(Exception ignored){}}
-  pending=null;greeting=0;writing=false;rx=aux=null;machine.disconnected();target="";
-  line=msg;retry=now()+Math.min(15000,2000L<<Math.min(3,attempt++));
+  setup=null;pending=null;greeting=0;writing=false;rx=aux=null;machine.disconnected();target="";
+  line=retryChoice==null?msg:msg+" · 자동 재시도 예정";
+  retry=now()+Math.min(15000,2000L<<Math.min(3,attempt++));
+ }
+ boolean registering(){return saved.isEmpty()&&(link!=null||retryChoice!=null);}
+ void cancelRegistration(){
+  if(!registering()||machine.locked())return;
+  close("등록을 취소했습니다",false);label="";
  }
  void forget(){
   if(machine.locked())return;
@@ -68,8 +79,8 @@ final class Radio implements Studio.Port {
   close("머신을 등록해 주세요",false);found.clear();names.clear();attempt=0;
  }
  void search(){
-  if(machine.locked()||!saved.isEmpty()||link!=null)return;
-  stopScan();retryChoice=null;fastNext=false;found.clear();names.clear();
+  if(machine.locked()||!saved.isEmpty()||registering())return;
+  stopScan();label="";retryChoice=null;fastNext=false;found.clear();names.clear();
   try{
    if(!allowed())return;
    scanner=adapter.getBluetoothLeScanner();
@@ -91,18 +102,39 @@ final class Radio implements Studio.Port {
   }catch(Exception e){stopScan();line="블루투스 권한과 설정을 확인하세요";}
  }
  void choose(String addr){
-  if(!saved.isEmpty()||!found.containsKey(addr)||link!=null||machine.locked())return;
-  retryChoice=null;choiceRetried=false;attempt=0;label=names.get(addr);connect(found.get(addr));
+  if(!saved.isEmpty()||!found.containsKey(addr)||registering()||machine.locked())return;
+  retryChoice=null;choiceRetried=alternateNext=false;attempt=0;label=names.get(addr);connect(found.get(addr));
  }
  void connect(BluetoothDevice dev){connect(dev,false);}
  void connect(BluetoothDevice dev,boolean recovery){
   stopScan();if(!allowed())return;
-  target=dev.getAddress();line="머신 연결 중";deadline=now()+14500;mtu=23;
+  target=dev.getAddress();mtu=23;mtuPending=false;
+  alternate=!recovery&&alternateNext;alternateNext=false;
+  stage(Setup.CONNECT,30000,alternate?"블루투스 다시 연결 중":"블루투스 연결 중");
   main=new Studio.Decoder();extra=new Studio.Decoder();
   fast=recovery;ack=writing=rediscovered=false;
   greeting=0;pending=null;rx=aux=tx=null;
   try{link=dev.connectGatt(app,false,cb,BluetoothDevice.TRANSPORT_LE);if(link==null)close("연결을 시작할 수 없습니다");}
   catch(Exception e){close("블루투스 연결 실패");}
+ }
+ void stage(Setup next,int ms,String text){
+  setup=next;deadline=now()+ms;line=text;
+ }
+ void discover(){
+  stage(Setup.SERVICES,10000,"Studio 서비스 확인 중");
+  if(!link.discoverServices())close("Studio 서비스 조회 요청 실패");
+ }
+ void negotiate(boolean early){
+  stage(early?Setup.EARLY_MTU:Setup.MTU,early?1800:4000,"전송 크기 확인 중");
+  if(!mtuPending)mtuPending=link.requestMtu(185);
+  if(!mtuPending){
+   if(early)discover();else close("전송 크기 요청 실패");
+  }
+ }
+ void subscribe(){
+  if(mtu<MIN_MTU&&!mtuPending){close("레시피 전송 크기 부족");return;}
+  stage(Setup.NOTIFY,3500,"머신 상태 알림 설정 중");
+  if(!enable(rx,Op.INIT_RX))close("머신 통신 채널 확인 실패");
  }
  void tick(){
   long t=now();
@@ -124,7 +156,24 @@ final class Radio implements Studio.Port {
    return;
   }
   if(machine.confirmed){machine.tick();return;}
-  if(greeting==0){if(t>=deadline)close("Studio 서비스 확인 시간 초과");return;}
+  if(greeting==0){
+   if(t<deadline)return;
+   switch(setup){
+    case CONNECT:close("블루투스 연결 시간 초과");break;
+    case EARLY_MTU:
+     // On the alternate path a missing MTU callback must never block discovery.
+     try{discover();}catch(Exception e){close("Studio 서비스 조회 요청 실패");}
+     break;
+    case SERVICES:close("Studio 서비스 조회 시간 초과");break;
+    case MTU:
+     // The 20-byte identification request fits the default MTU. On the
+     // last attempt allow it even if Android never reports the negotiated size.
+     if(alternate)subscribe();else close("전송 크기 확인 시간 초과");
+     break;
+    case NOTIFY:close("머신 상태 알림 설정 시간 초과");break;
+   }
+   return;
+  }
   if(writing)return;
   // Same sequence as BloomPanel/link.h. Only 8100 can be retried.
   if(greeting==1&&t-helloAt>=5000){
@@ -199,7 +248,7 @@ final class Radio implements Studio.Port {
   greeting=round;helloAt=now();
   if(!write(Studio.hello(),round==3))close("머신 정보 요청 실패");
  }
- void frame(byte[] b){
+ void frame(byte[] b,byte[] notification){
   if(greeting==0||link==null)return;
   if(Studio.cmd(b)==8100)ack=true;
   if(Studio.cmd(b)==40521){
@@ -211,6 +260,10 @@ final class Radio implements Studio.Port {
    }
    if(!identity.isEmpty()&&!identity.equals(sn)){close("등록된 Studio와 기기 정보가 다릅니다",false);return;}
    if(!machine.confirmed){
+    // An intact 40521 in ONE notification proves only that payload length
+    // (ATT_HANDLE_VALUE_NTF header is 3 bytes). Never infer it from fragments.
+    if(mtuPending&&mtu==23&&b.length>=67&&Arrays.equals(b,notification))mtu=b.length+3;
+    if(mtu<MIN_MTU){close("레시피 전송 크기 미확인");return;}
     identity=sn;saved=target;attempt=0;
     prefs.edit().putString("identity",sn).putString("address",saved).putString("label",label).apply();
     line="xBloom Studio 연결됨";machine.confirmed=true;names.clear();found.clear();
@@ -223,24 +276,36 @@ final class Radio implements Studio.Port {
  }
  final BluetoothGattCallback cb=new BluetoothGattCallback(){
   public void onConnectionStateChange(BluetoothGatt g,int status,int state){posted(g,()->{
-   if(status!=0||state==BluetoothProfile.STATE_DISCONNECTED){close("머신 연결 끊김 · 자동 재연결 대기");return;}
-   if(state==BluetoothProfile.STATE_CONNECTED&&!g.requestMtu(185)&&!g.discoverServices())close("머신 서비스 요청 실패");
+   if(status!=0||state==BluetoothProfile.STATE_DISCONNECTED){
+    close((setup==Setup.CONNECT?"블루투스 연결 실패":"머신 연결 끊김")+(status==0?"":" ("+status+")"));return;
+   }
+   if(state!=BluetoothProfile.STATE_CONNECTED||setup!=Setup.CONNECT)return;
+   // Discover first on Android. A fresh retry can negotiate first, but
+   // neither connection time nor an MTU callback owns the discovery timer.
+   if(alternate&&mtu<MIN_MTU)negotiate(true);else discover();
   });}
   public void onMtuChanged(BluetoothGatt g,int size,int status){posted(g,()->{
-   if(status==0)mtu=size;
-   if(tx==null&&!g.discoverServices())close("서비스 확인 실패");
+   mtuPending=false;
+   if(status==0&&size>=23&&size<=517)mtu=size;
+   if(setup==Setup.EARLY_MTU)discover();
+   else if(setup==Setup.MTU)subscribe();
   });}
   public void onServicesDiscovered(BluetoothGatt g,int status){posted(g,()->{
-   if(tx!=null||pending!=null)return;
+   if(setup!=Setup.SERVICES)return;
    BluetoothGattService s=g.getService(SERVICE);
-   if(status!=0||s==null){close("xBloom 서비스가 없습니다");return;}
+   if(status!=0){close("서비스 조회 실패 ("+status+")");return;}
+   if(s==null){close("xBloom 서비스가 없습니다");return;}
    rx=s.getCharacteristic(RX);aux=s.getCharacteristic(AUX);
    if(rx!=null&&rx.getDescriptor(CCCD)==null&&!rediscovered){
     rediscovered=true;
-    if(g.discoverServices())return;
+    discover();return;
    }
    tx=s.getCharacteristic(TX);
-   if(tx==null||(tx.getProperties()&12)==0||!enable(rx,Op.INIT_RX))close("머신 통신 채널 확인 실패");
+   if(tx==null||(tx.getProperties()&12)==0||rx==null||rx.getDescriptor(CCCD)==null||
+      (rx.getProperties()&BluetoothGattCharacteristic.PROPERTY_NOTIFY)==0){
+    close("머신 통신 채널 확인 실패");return;
+   }
+   if(mtu>=MIN_MTU)subscribe();else negotiate(false);
   });}
   void read(BluetoothGatt g,BluetoothGattDescriptor d,int status,byte[] data){
    boolean enabled=status==BluetoothGatt.GATT_SUCCESS&&data!=null&&data.length>=2&&(data[0]&1)!=0;
@@ -276,7 +341,7 @@ final class Radio implements Studio.Port {
   void update(BluetoothGatt g,BluetoothGattCharacteristic c,byte[] data){
    if(data==null)return;byte[] copy=data.clone();
    posted(g,()->{boolean aux=c.getUuid().equals(AUX);
-    if(aux||c.getUuid().equals(RX))(aux?extra:main).feed(copy,b->{if(g==link)frame(b);});
+    if(aux||c.getUuid().equals(RX))(aux?extra:main).feed(copy,b->{if(g==link)frame(b,copy);});
    });
   }
   public void onCharacteristicChanged(BluetoothGatt g,BluetoothGattCharacteristic c){update(g,c,c.getValue());}

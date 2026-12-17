@@ -1,4 +1,4 @@
-# CoffeeDesk Front 1.8.0
+# CoffeeDesk Front 1.8.1
 
 토스 프론트에서 xBloom Studio를 직접 제어하는 Android 홈 앱입니다. 기기 안에 레시피 8개를 저장하며 BLE로 머신과 통신합니다. 별도 서버나 회사 Wi-Fi가 필요 없습니다.
 
