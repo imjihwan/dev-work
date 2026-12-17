@@ -43,7 +43,7 @@ class BluetoothLeScanner {void startScan(Object f,ScanSettings s,ScanCallback c)
 class ScanFilter {static class Builder {
  Builder setDeviceAddress(String addr){return this;} ScanFilter build(){return new ScanFilter();}
 }}
-class ScanSettings {static final int SCAN_MODE_LOW_LATENCY=2;static class Builder {
+class ScanSettings {static final int SCAN_MODE_LOW_LATENCY=2,SCAN_MODE_BALANCED=1;static class Builder {
  Builder setScanMode(int m){return this;} ScanSettings build(){return new ScanSettings();}
 }}
 class ScanCallback {public void onScanResult(int kind,ScanResult result){} public void onScanFailed(int error){}}
@@ -207,11 +207,25 @@ public class TestRadio {
   check(!pending.link.automatic);pending.cb.onConnectionStateChange(pending.link,133,0);tick(pending,4000);
   check(pending.reacquiring!=null);pending.scan.onScanFailed(2);tick(pending,350);
   check(pending.link.automatic&&pending.link.dev.address.equals(stale.dev.address));
-  pending=client();tick(pending,16000);tick(pending,2000);tick(pending,7500);tick(pending,350);
-  check(pending.link.automatic&&!pending.freshSignal);tick(pending,25000);tick(pending,40000);
-  check(pending.link==null&&!pending.registering()&&!pending.machine.confirmed);
+  pending=client();tick(pending,16000);tick(pending,2000);scan=pending.scan;
+  for(int i=0;i<12;i++){
+   tick(pending,7500);check(scan==pending.scan&&pending.registering()&&pending.link==null);
+  }
+  scan.onScanResult(1,signal(nearby));tick(pending,350);
+  BluetoothGatt returned=first(pending);check(!returned.automatic);
+  frame(pending,returned.rx,info);check(pending.machine.confirmed&&pending.scan==null);
+  pending=client();tick(pending,16000);tick(pending,2000);scan=pending.scan;
+  tick(pending,90000);pending.cancelRegistration();scan.onScanResult(1,signal(nearby));
+  tick(pending,10000);check(!pending.registering()&&pending.link==null&&pending.scan==null);
+  pending=client();tick(pending,16000);tick(pending,2000);
+  pending.scan.onScanResult(1,signal(nearby));tick(pending,350);
+  check(pending.link.automatic);tick(pending,25000);tick(pending,4000);
+  check(pending.scan!=null&&pending.link==null);
+  pending.scan.onScanResult(1,signal(nearby));tick(pending,350);
+  check(!pending.link.automatic);pending.cancelRegistration();
+  System.out.println("PASS late availability, single scan, cancellation and direct fallback after auto timeout");
   // A recovered radio link still has its own service/MTU retry budget.
-  pending=client();tick(pending,16000);tick(pending,2000);tick(pending,7500);tick(pending,350);
+  pending=client();tick(pending,16000);tick(pending,2000);pending.scan.onScanResult(1,signal(nearby));tick(pending,350);
   pending.cb.onConnectionStateChange(pending.link,0,2);tick(pending,10000);
   check(pending.registering());tick(pending,4000);BluetoothGatt last=pending.link;
   pending.cb.onConnectionStateChange(last,0,2);pending.cb.onMtuChanged(last,185,0);
@@ -236,10 +250,10 @@ public class TestRadio {
    if(fault>0)r.cb.onConnectionStateChange(g,0,2);
    if(fault==2)r.cb.onServicesDiscovered(g,0);
    tick(r,new int[]{30000,10000,4000}[fault]);
-   check(r.line.startsWith(new String[]{"블루투스 연결","Studio 서비스 조회","전송 크기 확인"}[fault]));
+   check(r.line.startsWith(new String[]{"같은 머신","Studio 서비스 조회","전송 크기 확인"}[fault]));
    check(g.closed&&r.registering()&&r.retryChoice==g.dev&&r.saved.isEmpty());
    tick(r,2000);
-   if(fault==0){tick(r,7500);tick(r,350);check(r.link.automatic);BluetoothGatt f=first(r);frame(r,f.rx,info);check(r.machine.confirmed);continue;}
+   if(fault==0){r.scan.onScanResult(1,signal(g.dev));tick(r,350);check(r.link.automatic);BluetoothGatt f=first(r);frame(r,f.rx,info);check(r.machine.confirmed);continue;}
    BluetoothGatt fresh=r.link;check(fresh!=g&&fresh.dev==g.dev);
    r.cb.onMtuChanged(g,185,0);r.cb.onServicesDiscovered(g,0);
    check(fresh.setup.isEmpty()&&r.mtu==23);

@@ -1,4 +1,4 @@
-# CoffeeDesk Front 1.9.1
+# CoffeeDesk Front 1.9.2
 
 토스 프론트에서 xBloom Studio를 직접 제어하는 Android 홈 앱입니다. 기기 안에 레시피 8개를 저장하며 BLE로 머신과 통신합니다. 별도 서버나 회사 Wi-Fi가 필요 없습니다.
 
@@ -18,7 +18,7 @@
 
 1.9.0부터 관리 설정 → 업데이트에서 갤럭시 핫스팟 연결, 새 버전 확인, 다운로드 및 설치 승인을 진행할 수 있습니다. 1.8.1 이하 기기에는 처음 한 번 APK를 직접 설치하세요. [사용 절차](사용안내.md)를 참고하세요.
 
-배포 시 AndroidManifest.xml의 versionName과 versionCode를 함께 올리고 기존 서명 키로 빌드합니다. GitHub 공개 정식 릴리스에 태그 `coffeedesk-front-v1.9.1` 형식과 파일명 `CoffeeDesk-Front.apk`를 사용합니다. 릴리스 본문 앞 280자가 표시됩니다. 개인 공유 링크, 개인 레시피, 키 파일은 게시하지 마세요. 초안 상태에서 APK를 첨부하고 서명과 SHA-256을 검증한 뒤 공개합니다.
+배포 시 AndroidManifest.xml의 versionName과 versionCode를 함께 올리고 기존 서명 키로 빌드합니다. GitHub 공개 정식 릴리스에 태그 `coffeedesk-front-v1.9.2` 형식과 파일명 `CoffeeDesk-Front.apk`를 사용합니다. 릴리스 본문 앞 280자가 표시됩니다. 개인 공유 링크, 개인 레시피, 키 파일은 게시하지 마세요. 초안 상태에서 APK를 첨부하고 서명과 SHA-256을 검증한 뒤 공개합니다.
 
 앱은 imjihwan/dev-work의 최근 릴리스 최대 100개 중 해당 태그의 가장 높은 정식 버전을 선택합니다. 패키지 이름, 버전 이름, 증가한 버전 코드, 설치된 앱과 동일한 서명자, GitHub가 제공하는 크기와 SHA-256을 검사합니다. 별도 토큰은 필요하지 않습니다. 허용된 GitHub HTTPS 주소로만 접속하며 WebView는 네트워크에 접근할 수 없습니다.
 
@@ -50,3 +50,17 @@ Windows PowerShell 7, Node.js, JDK 17, Android SDK Platform 35와 Build Tools 35
 RunRelease.ps1은 빌드된 APK와 SHA256.txt를 사용하고 테스트용 JSON 라이브러리를 내려받아 해시를 검사합니다. 공개 배포 후에는 -Mode download로 실제 GitHub 파일과 로컬 빌드가 같은지 확인할 수 있습니다.
 
 실물 머신과의 추출, 중지 및 모드 복귀는 설치 환경에서 별도 확인해야 합니다.
+
+### 가상 머신으로 최초 등록 중 신호 손실 재현
+
+Android 13 에뮬레이터와 netsim을 시작하고 앱을 설치합니다. Python 환경에 bumble 0.0.236과 Android netsim 전송에 필요한 grpcio, protobuf를 설치합니다. 전용 임시 폴더의 제어 파일을 사용합니다.
+
+    python test/virtual_studio.py <제어_파일_경로>
+
+1. 등록 정보가 없는 앱의 관리 설정에서 머신 찾기를 눌러 XBLOOM LAB을 찾습니다.
+2. 제어 파일에 away를 쓰고 광고가 멈추면 3초 이내에 목록에서 가상 머신을 한 번 선택합니다.
+3. 54초 후 같은 파일에 normal을 씁니다. 추가 터치 없이 연결되고 8100 요청에 대한 Studio 기종 확인이 완료되어야 합니다. 1.9.1에서는 이 시점에 재시도가 끝나 있었습니다.
+4. 연결 후 drop을 쓰면 연결을 한 번 끊습니다. 앱이 저장된 머신에 자동으로 다시 연결되는지 확인합니다.
+5. 등록 해제 후 wrong을 쓰고 재등록하면 다른 기종 응답으로 인해 C8이 표시되어야 합니다. stop을 쓰면 가상 머신이 종료됩니다.
+
+가상 머신은 기기 정보 요청만 처리합니다. 실제 커피 머신과 통신하지 않습니다.

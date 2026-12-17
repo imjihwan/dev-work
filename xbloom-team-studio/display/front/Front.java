@@ -80,6 +80,7 @@ public final class Front extends Activity {
  }
  @Override protected void onNewIntent(Intent i){
   super.onNewIntent(i);
+  if(radio.registering())radio.cancelRegistration();
   if(loaded&&!m.locked())web.evaluateJavascript("if(typeof go==='function')go('home')",null);
  }
  void immersive(){

@@ -31,7 +31,7 @@ final class Radio implements Studio.Port {
  enum Setup { FIND_AGAIN, SETTLE, CONNECT, EARLY_MTU, SERVICES, MTU, NOTIFY }
  Setup setup;
  BluetoothDevice reacquiring;
- boolean retryRadio,automatic,freshSignal,queuedAuto,radioRetried;
+ boolean retryRadio,automatic,freshSignal,queuedAuto;
  long pollAt,scanStarted;
  boolean alternate,alternateNext,mtuPending;
  static final int MIN_MTU=27; // 24-byte dose packet + ATT header
@@ -62,20 +62,20 @@ final class Radio implements Studio.Port {
  }
  void close(String msg){close(msg,true);}
  void close(String msg,boolean retryCandidate){
-  retryRadio=retryCandidate&&setup==Setup.CONNECT&&!automatic;
+  retryRadio=retryCandidate&&setup==Setup.CONNECT;
   alternateNext=retryCandidate&&!alternate&&(setup==Setup.SERVICES||setup==Setup.MTU);
   reacquiring=null;
   retryChoice=null;fastNext=false;
   boolean atLink=setup==Setup.CONNECT;
   if(retryCandidate&&!target.isEmpty()&&saved.isEmpty()&&app.visible&&
-     (atLink?!radioRetried:!choiceRetried)){
+     (atLink||!choiceRetried)){
    retryChoice=found.get(target);
-   if(atLink)radioRetried=true;else choiceRetried=true;
+   if(!atLink)choiceRetried=true;
   }
   stopScan();BluetoothGatt g=link;link=null;tx=null;
   if(g!=null){try{g.disconnect();}catch(Exception ignored){}try{g.close();}catch(Exception ignored){}}
   setup=null;pending=null;greeting=0;writing=false;rx=aux=null;machine.disconnected();target="";
-  line=retryChoice==null?msg:msg+" · 자동 재시도 예정";
+  line=retryChoice==null?msg:atLink?"같은 머신에 다시 연결할게요. 다른 패널이나 앱이 연결 중이면 종료하세요.":msg+" · 자동 재시도 예정";
   retry=now()+Math.min(15000,2000L<<Math.min(3,attempt++));
  }
  boolean registering(){return saved.isEmpty()&&(link!=null||retryChoice!=null||reacquiring!=null);}
@@ -116,7 +116,7 @@ final class Radio implements Studio.Port {
  }
  void choose(String addr){
   if(!saved.isEmpty()||!found.containsKey(addr)||registering()||machine.locked())return;
-  retryChoice=null;choiceRetried=radioRetried=alternateNext=retryRadio=false;attempt=0;label=names.get(addr);
+  retryChoice=null;choiceRetried=alternateNext=retryRadio=false;attempt=0;label=names.get(addr);
   BluetoothDevice dev=found.get(addr);
   Long seen=lastSeen.get(addr);
   if(seen!=null){
@@ -148,7 +148,7 @@ final class Radio implements Studio.Port {
    };
    ScanFilter filter=new ScanFilter.Builder().setDeviceAddress(target).build();
    scanner.startScan(Collections.singletonList(filter),new ScanSettings.Builder()
-     .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build(),scan);
+     .setScanMode(saved.isEmpty()?ScanSettings.SCAN_MODE_BALANCED:ScanSettings.SCAN_MODE_LOW_LATENCY).build(),scan);
   }catch(Exception e){resumeConnection(null);}
  }
  void resumeConnection(BluetoothDevice fresh){
@@ -157,7 +157,9 @@ final class Radio implements Studio.Port {
   stopScan();
   if(!app.visible){close("연결 대기",false);return;}
   freshSignal=fresh!=null;
-  settle(freshSignal?fresh:selected,queuedAuto);
+  // If the machine was absent, initiate directly when it advertises again.
+  // Use Android's background mode only for a continuously visible peer.
+  settle(freshSignal?fresh:selected,queuedAuto&&(!freshSignal||now()-scanStarted<7500));
  }
  void settle(BluetoothDevice selected,boolean auto){
   // stopScan returns before the controller has necessarily stopped scanning.
@@ -169,7 +171,7 @@ final class Radio implements Studio.Port {
  void connect(BluetoothDevice dev,boolean recovery){
   stopScan();if(!allowed())return;
   target=dev.getAddress();
-  if(retryRadio&&!recovery){retryRadio=false;reacquire(dev,true);return;}
+  if(retryRadio&&!recovery){retryRadio=false;reacquire(dev,!automatic);return;}
   openLink(dev,recovery,false);
  }
  void openLink(BluetoothDevice dev,boolean recovery,boolean auto){
@@ -218,9 +220,19 @@ final class Radio implements Studio.Port {
   long t=now();
   if(reacquiring!=null){
    if(t<deadline)return;
-   if(setup==Setup.FIND_AGAIN){resumeConnection(null);return;}
-   BluetoothDevice selected=reacquiring;reacquiring=null;
    if(!app.visible||!allowed()){close(app.visible?line:"연결 대기",false);return;}
+   if(setup==Setup.FIND_AGAIN){
+    if(saved.isEmpty()&&scan!=null){
+     // Keep ONE address-filtered scan alive during explicit registration.
+     // Do not burn a connection timeout on an absent peer or restart the
+     // scanner repeatedly. Exit, cancel and onStop all tear this down.
+     line="머신 신호를 기다리고 있어요. 신호가 돌아오면 자동으로 연결됩니다.";
+     deadline=t+7500;
+     return;
+    }
+    resumeConnection(null);return;
+   }
+   BluetoothDevice selected=reacquiring;reacquiring=null;
    openLink(selected,false,queuedAuto);return;
   }
   if(scan!=null&&t>searchEnd){stopScan();line=names.isEmpty()?"머신이 보이지 않습니다. 다른 앱의 연결을 확인하세요":"등록할 머신을 선택하세요";}
