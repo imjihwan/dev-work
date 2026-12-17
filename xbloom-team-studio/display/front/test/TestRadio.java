@@ -49,6 +49,7 @@ class ScanSettings {static final int SCAN_MODE_LOW_LATENCY=2,SCAN_MODE_BALANCED=
 class ScanCallback {public void onScanResult(int kind,ScanResult result){} public void onScanFailed(int error){}}
 class ScanResult {
  long timestamp=SystemClock.time*1000000L;
+ int getRssi(){return -61;}
  long getTimestampNanos(){return timestamp;}
  boolean isConnectable(){return true;}
  ScanResult getScanRecord(){return this;}
@@ -322,6 +323,14 @@ public class TestRadio {
  }
  static void tests(){
   setupTests();
+  Radio history=client();
+  history.cb.onConnectionStateChange(history.link,133,0);
+  String report=String.join("\n",new Radio(history.app).events);
+  check(report.contains("CONNECT mode=direct")&&report.contains("status=133 state=0"));
+  check(!report.contains("11:22:33")&&!report.contains("XBLOOM Test"));
+  for(int i=0;i<210;i++)history.trace("TEST "+i);
+  check(new Radio(history.app).events.size()==192&&!history.events.getFirst().contains("TEST 0"));
+  System.out.println("PASS persistent bounded connection history, native error code, no address/name");
   Radio r=client();BluetoothGatt g=first(r);
   frame(r,g.rx,info);tick(r,30000);check(r.machine.confirmed);trace(g,"FFE2 8100");
 

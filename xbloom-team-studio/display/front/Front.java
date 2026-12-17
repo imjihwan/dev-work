@@ -91,6 +91,7 @@ public final class Front extends Activity {
   super.onCreate(b);
   radio=new Radio(this);m=radio.machine;
   updates=new Updates(this);
+  radio.trace("APP version="+updates.current.versionName+" api="+Build.VERSION.SDK_INT);
   cards=new CardReader(this,this::cardSeen);
   loadVoice();
   try{
@@ -164,6 +165,42 @@ public final class Front extends Activity {
   }
   open(Settings.ACTION_HOME_SETTINGS);
  }
+ String pendingReport;
+ boolean canReport(){
+  return visible&&!m.locked()&&!radio.registering()&&radio.scan==null&&!updates.working();
+ }
+ void diagnostics(){
+  if(!canReport()){toast("검색이나 등록이 끝나면 기록을 공유할 수 있습니다");return;}
+  String report="CoffeeDesk BLE / "+updates.current.versionName+" / Android API "+Build.VERSION.SDK_INT+
+   "\nExport UTC "+java.time.Instant.now()+"\n"+
+   "online="+m.confirmed+" saved="+!radio.saved.isEmpty()+" mtu="+radio.mtu+
+   "\nUTC, t=milliseconds since boot. Link state 0=disconnected, 2=connected.\n"+
+   String.join("\n",radio.events)+"\n";
+  ArrayList<String> recentEvents=new ArrayList<>(radio.events);
+  Collections.reverse(recentEvents);
+  new AlertDialog.Builder(this).setTitle("머신 연결 기록")
+   .setMessage("최근 "+recentEvents.size()+"건 · 최신 기록부터 표시\n공유할 파일에 기기 주소와 일련번호는 포함되지 않습니다.\n\n"+
+    String.join("\n\n",recentEvents.subList(0,Math.min(24,recentEvents.size()))))
+   .setPositiveButton("공유",(d,w)->exportReport(report,true))
+   .setNeutralButton("파일 저장",(d,w)->exportReport(report,false))
+   .setNegativeButton("닫기",null).show();
+ }
+ void exportReport(String report,boolean share){
+  if(!canReport()){toast("연결 상태가 바뀌었습니다. 잠시 후 다시 시도하세요.");return;}
+  try{
+   if(share){
+    android.net.Uri uri=UpdateFile.snapshot(this,report);
+    Intent send=new Intent(Intent.ACTION_SEND).setType("text/plain")
+     .putExtra(Intent.EXTRA_STREAM,uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+    send.setClipData(ClipData.newRawUri("CoffeeDesk BLE",uri));
+    startActivity(Intent.createChooser(send,"머신 연결 기록 공유"));
+   }else{
+    pendingReport=report;
+    startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+     .setType("text/plain").putExtra(Intent.EXTRA_TITLE,"CoffeeDesk-BLE.txt"),73);
+   }
+  }catch(Exception e){pendingReport=null;toast("기록을 내보낼 수 없습니다");}
+ }
  final class Local {
   @JavascriptInterface public void preparing(boolean active){ui.post(()->{preparing=active;if(visible)updatePanel();});}
   @JavascriptInterface public void act(String op,String value){ui.post(()->{if(visible&&loaded)action(op,value);});}
@@ -188,6 +225,7 @@ public final class Front extends Activity {
        for(String p:permissions())if(checkSelfPermission(p)!=PackageManager.PERMISSION_GRANTED){requestPermissions(permissions(),41);return;}
        open(Settings.ACTION_BLUETOOTH_SETTINGS);
       }else radio.search();break;
+     case "diagnostics":diagnostics();break;
      case "choose":radio.choose(val);break;
      case "cancelRegistration":radio.cancelRegistration();break;
      case "forget":radio.forget();break;
@@ -220,6 +258,15 @@ public final class Front extends Activity {
  protected void onActivityResult(int code,int result,Intent data){
   super.onActivityResult(code,result,data);
   if(code==Updates.PERMISSION||code==Updates.INSTALL){updates.result(code,result);return;}
+  if(code==73){
+   String report=pendingReport;pendingReport=null;
+   if(result!=RESULT_OK||data==null||data.getData()==null)return;
+   if(report==null||m.locked()){toast("기록을 다시 저장해 주세요");return;}
+   try(OutputStream out=getContentResolver().openOutputStream(data.getData(),"wt")){
+    out.write(report.getBytes(StandardCharsets.UTF_8));
+   }catch(Exception e){toast("기록을 저장하지 못했습니다");return;}
+   toast("연결 기록을 저장했습니다");return;
+  }
   if(result!=RESULT_OK||data==null||data.getData()==null||m.locked())return;
   try{
    if(code==71)pending=validate(read(getContentResolver().openInputStream(data.getData()),262144));
