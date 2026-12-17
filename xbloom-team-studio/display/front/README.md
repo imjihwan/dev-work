@@ -1,4 +1,4 @@
-# CoffeeDesk Front 1.9.0
+# CoffeeDesk Front 1.9.1
 
 토스 프론트에서 xBloom Studio를 직접 제어하는 Android 홈 앱입니다. 기기 안에 레시피 8개를 저장하며 BLE로 머신과 통신합니다. 별도 서버나 회사 Wi-Fi가 필요 없습니다.
 
@@ -18,7 +18,7 @@
 
 1.9.0부터 관리 설정 → 업데이트에서 갤럭시 핫스팟 연결, 새 버전 확인, 다운로드 및 설치 승인을 진행할 수 있습니다. 1.8.1 이하 기기에는 처음 한 번 APK를 직접 설치하세요. [사용 절차](사용안내.md)를 참고하세요.
 
-배포 시 AndroidManifest.xml의 versionName과 versionCode를 함께 올리고 기존 서명 키로 빌드합니다. GitHub 공개 정식 릴리스에 태그 `coffeedesk-front-v1.9.0` 형식과 파일명 `CoffeeDesk-Front.apk`를 사용합니다. 릴리스 본문 앞 280자가 표시됩니다. 개인 공유 링크, 개인 레시피, 키 파일은 게시하지 마세요. 초안 상태에서 APK를 첨부하고 서명과 SHA-256을 검증한 뒤 공개합니다.
+배포 시 AndroidManifest.xml의 versionName과 versionCode를 함께 올리고 기존 서명 키로 빌드합니다. GitHub 공개 정식 릴리스에 태그 `coffeedesk-front-v1.9.1` 형식과 파일명 `CoffeeDesk-Front.apk`를 사용합니다. 릴리스 본문 앞 280자가 표시됩니다. 개인 공유 링크, 개인 레시피, 키 파일은 게시하지 마세요. 초안 상태에서 APK를 첨부하고 서명과 SHA-256을 검증한 뒤 공개합니다.
 
 앱은 imjihwan/dev-work의 최근 릴리스 최대 100개 중 해당 태그의 가장 높은 정식 버전을 선택합니다. 패키지 이름, 버전 이름, 증가한 버전 코드, 설치된 앱과 동일한 서명자, GitHub가 제공하는 크기와 SHA-256을 검사합니다. 별도 토큰은 필요하지 않습니다. 허용된 GitHub HTTPS 주소로만 접속하며 WebView는 네트워크에 접근할 수 없습니다.
 

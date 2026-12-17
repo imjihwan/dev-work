@@ -65,7 +65,17 @@ final class Studio {
  static class Decoder {
   byte[] buf=new byte[256];int n;
   interface Sink {void receive(byte[] b);}
+  static boolean valid(byte[] frame,int size){
+   if(size<12||size>frame.length||frame[0]!=88||frame[1]!=2||frame[2]!=7||
+      (frame[5]&255)!=size||frame[6]!=0||frame[7]!=0||frame[8]!=0)return false;
+   int c=cmd(frame);
+   return (frame[9]==(byte)193||((c==8100||c==40521)&&frame[9]==(byte)194))&&
+    crc(frame,size-2)==((frame[size-2]&255)|((frame[size-1]&255)<<8));
+  }
   void feed(byte[] data,Sink sink){
+   // Match the panel decoder. A truncated reply must not consume a new
+   // independently verified frame at the next notification boundary.
+   if(n!=0&&data.length>=12&&valid(data,data[5]&255))n=0;
    for(byte v:data){
     if(n==0&&v!=88)continue;
     buf[n++]=v;
@@ -74,9 +84,7 @@ final class Studio {
     int size=buf[5]&255;
     if(size<12||buf[6]!=0||buf[7]!=0||buf[8]!=0){n=0;continue;}
     if(n<size)continue;
-    n=0;int c=cmd(buf);
-    if((buf[9]==(byte)193||((c==8100||c==40521)&&buf[9]==(byte)194))&&
-       crc(buf,size-2)==((buf[size-2]&255)|((buf[size-1]&255)<<8)))sink.receive(Arrays.copyOf(buf,size));
+    n=0;if(valid(buf,size))sink.receive(Arrays.copyOf(buf,size));
    }
   }
  }

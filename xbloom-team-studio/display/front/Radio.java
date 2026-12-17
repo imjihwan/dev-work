@@ -14,6 +14,7 @@ final class Radio implements Studio.Port {
  static final UUID TX=shortId("ffe1"),RX=shortId("ffe2"),AUX=shortId("ffe3"),CCCD=shortId("2902");
  final Front app;
  final SharedPreferences prefs;
+ final BluetoothManager manager;
  final BluetoothAdapter adapter;
  final Studio machine=new Studio(this);
  final Handler handler=new Handler(Looper.getMainLooper());
@@ -23,13 +24,15 @@ final class Radio implements Studio.Port {
  ScanCallback scan;
  final LinkedHashMap<String,BluetoothDevice> found=new LinkedHashMap<>();
  final LinkedHashMap<String,String> names=new LinkedHashMap<>();
+ final Map<String,Long> lastSeen=new HashMap<>();
  Studio.Decoder main,extra;
  String line="머신을 등록해 주세요",target="",label="",saved="",identity="";
  int mtu=23,attempt=0; BluetoothDevice retryChoice;boolean choiceRetried;
- enum Setup { FIND_AGAIN, CONNECT, EARLY_MTU, SERVICES, MTU, NOTIFY }
+ enum Setup { FIND_AGAIN, SETTLE, CONNECT, EARLY_MTU, SERVICES, MTU, NOTIFY }
  Setup setup;
  BluetoothDevice reacquiring;
- boolean retryRadio,automatic,freshSignal;
+ boolean retryRadio,automatic,freshSignal,queuedAuto,radioRetried;
+ long pollAt,scanStarted;
  boolean alternate,alternateNext,mtuPending;
  static final int MIN_MTU=27; // 24-byte dose packet + ATT header
  enum Op { INIT_RX, INIT_AUX, READ_RX, REPAIR_RX, EXTEND_AUX }
@@ -39,8 +42,8 @@ final class Radio implements Studio.Port {
  long deadline,writeAt,searchEnd,retry,helloAt;
  Radio(Front a){
   app=a;prefs=a.getSharedPreferences("front",0);
-  BluetoothManager bm=a.getSystemService(BluetoothManager.class);
-  adapter=bm==null?null:bm.getAdapter();
+  manager=a.getSystemService(BluetoothManager.class);
+  adapter=manager==null?null:manager.getAdapter();
   saved=prefs.getString("address","");identity=prefs.getString("identity","");label=prefs.getString("label","");
   if(!saved.isEmpty())line="자동 연결 준비 중";
  }
@@ -60,11 +63,14 @@ final class Radio implements Studio.Port {
  void close(String msg){close(msg,true);}
  void close(String msg,boolean retryCandidate){
   retryRadio=retryCandidate&&setup==Setup.CONNECT&&!automatic;
-  alternateNext=retryCandidate&&!alternate&&setup!=null&&setup!=Setup.NOTIFY&&setup!=Setup.CONNECT;
+  alternateNext=retryCandidate&&!alternate&&(setup==Setup.SERVICES||setup==Setup.MTU);
   reacquiring=null;
   retryChoice=null;fastNext=false;
-  if(retryCandidate&&!target.isEmpty()&&saved.isEmpty()&&!choiceRetried&&app.visible){
-   retryChoice=found.get(target);choiceRetried=true;
+  boolean atLink=setup==Setup.CONNECT;
+  if(retryCandidate&&!target.isEmpty()&&saved.isEmpty()&&app.visible&&
+     (atLink?!radioRetried:!choiceRetried)){
+   retryChoice=found.get(target);
+   if(atLink)radioRetried=true;else choiceRetried=true;
   }
   stopScan();BluetoothGatt g=link;link=null;tx=null;
   if(g!=null){try{g.disconnect();}catch(Exception ignored){}try{g.close();}catch(Exception ignored){}}
@@ -80,11 +86,11 @@ final class Radio implements Studio.Port {
  void forget(){
   if(machine.locked())return;
   saved=identity=label="";prefs.edit().remove("address").remove("identity").remove("label").apply();
-  close("머신을 등록해 주세요",false);found.clear();names.clear();attempt=0;
+  close("머신을 등록해 주세요",false);found.clear();names.clear();lastSeen.clear();attempt=0;
  }
  void search(){
   if(machine.locked()||!saved.isEmpty()||registering())return;
-  stopScan();label="";retryChoice=null;fastNext=false;found.clear();names.clear();
+  stopScan();label="";retryChoice=null;fastNext=false;found.clear();names.clear();lastSeen.clear();
   try{
    if(!allowed())return;
    scanner=adapter.getBluetoothLeScanner();
@@ -96,7 +102,10 @@ final class Radio implements Studio.Port {
       String n=result.getScanRecord().getDeviceName();
       if(n==null||!n.trim().matches("(?i)XBLOOM([ _-][A-Za-z0-9 _.-]{0,36})?"))return;
       String addr=result.getDevice().getAddress();
-      if(found.size()<12||found.containsKey(addr)){found.put(addr,result.getDevice());names.put(addr,n.trim());}
+      if(found.size()<12||found.containsKey(addr)){
+       found.put(addr,result.getDevice());names.put(addr,n.trim());
+       lastSeen.put(addr,result.getTimestampNanos()/1000000L);
+      }
      });
     }
     public void onScanFailed(int error){handler.post(()->{if(scan==this){stopScan();line="검색 실패 ("+error+") · 잠시 후 다시 시도하세요";}});}
@@ -107,12 +116,22 @@ final class Radio implements Studio.Port {
  }
  void choose(String addr){
   if(!saved.isEmpty()||!found.containsKey(addr)||registering()||machine.locked())return;
-  retryChoice=null;choiceRetried=alternateNext=retryRadio=false;attempt=0;label=names.get(addr);connect(found.get(addr));
+  retryChoice=null;choiceRetried=radioRetried=alternateNext=retryRadio=false;attempt=0;label=names.get(addr);
+  BluetoothDevice dev=found.get(addr);
+  Long seen=lastSeen.get(addr);
+  if(seen!=null){
+   boolean scanning=scan!=null;
+   stopScan();if(!allowed())return;
+   target=addr;
+   if(now()-seen>3000){reacquire(dev,false);return;}
+   if(scanning){settle(dev,false);return;}
+  }
+  connect(dev);
  }
  // A timed-out direct connection never reached GATT discovery. Reacquire the
  // selected address, not another Studio, and switch the Android link mode.
- void reacquire(BluetoothDevice selected){
-  reacquiring=selected;freshSignal=false;
+ void reacquire(BluetoothDevice selected,boolean auto){
+  reacquiring=selected;freshSignal=false;queuedAuto=auto;scanStarted=now();
   stage(Setup.FIND_AGAIN,7500,"선택한 머신 신호 다시 확인 중");
   try{
    scanner=adapter.getBluetoothLeScanner();
@@ -120,7 +139,8 @@ final class Radio implements Studio.Port {
    scan=new ScanCallback(){
     public void onScanResult(int kind,ScanResult result){
      handler.post(()->{
-      if(scan!=this||!result.isConnectable()||!target.equals(result.getDevice().getAddress()))return;
+      if(scan!=this||!result.isConnectable()||result.getTimestampNanos()/1000000L<scanStarted||
+         !target.equals(result.getDevice().getAddress()))return;
       resumeConnection(result.getDevice());
      });
     }
@@ -134,22 +154,29 @@ final class Radio implements Studio.Port {
  void resumeConnection(BluetoothDevice fresh){
   BluetoothDevice selected=reacquiring;
   if(selected==null)return;
-  stopScan();reacquiring=null;
+  stopScan();
   if(!app.visible){close("연결 대기",false);return;}
   freshSignal=fresh!=null;
-  openLink(freshSignal?fresh:selected,false,true);
+  settle(freshSignal?fresh:selected,queuedAuto);
+ }
+ void settle(BluetoothDevice selected,boolean auto){
+  // stopScan returns before the controller has necessarily stopped scanning.
+  // Keep cancellation active and never start a connection from a stale timer.
+  reacquiring=selected;queuedAuto=auto;
+  stage(Setup.SETTLE,350,"검색 완료 · 연결 준비 중");
  }
  void connect(BluetoothDevice dev){connect(dev,false);}
  void connect(BluetoothDevice dev,boolean recovery){
   stopScan();if(!allowed())return;
   target=dev.getAddress();
-  if(retryRadio&&!recovery){retryRadio=false;reacquire(dev);return;}
+  if(retryRadio&&!recovery){retryRadio=false;reacquire(dev,true);return;}
   openLink(dev,recovery,false);
  }
  void openLink(BluetoothDevice dev,boolean recovery,boolean auto){
   automatic=auto;mtu=23;mtuPending=false;
   alternate=!recovery&&alternateNext;alternateNext=false;
   stage(Setup.CONNECT,auto?25000:16000,auto?(freshSignal?"머신 신호 확인 · 자동 연결 중":"머신 신호 대기 중"):"블루투스 연결 중");
+  pollAt=now()+1800;
   main=new Studio.Decoder();extra=new Studio.Decoder();
   fast=recovery;ack=writing=rediscovered=false;
   greeting=0;pending=null;rx=aux=tx=null;
@@ -162,6 +189,18 @@ final class Radio implements Studio.Port {
  void discover(){
   stage(Setup.SERVICES,10000,"Studio 서비스 확인 중");
   if(!link.discoverServices())close("Studio 서비스 조회 요청 실패");
+ }
+ void checkSystemLink(long t){
+  if(t<pollAt||manager==null)return;
+  pollAt=t+1100;
+  try{
+   // Android reports adapter-wide state. That only justifies a read-only
+   // query on OUR GATT client. It never authorizes a write or registration.
+   BluetoothDevice device=link.getDevice();
+   if(!target.equals(device.getAddress())||
+      manager.getConnectionState(device,BluetoothProfile.GATT)!=BluetoothProfile.STATE_CONNECTED)return;
+   if(link.discoverServices())stage(Setup.SERVICES,10000,"연결 감지 · Studio 서비스 확인 중");
+  }catch(RuntimeException ignored){/* Normal connection callback still owns this attempt. */}
  }
  void negotiate(boolean early){
   stage(early?Setup.EARLY_MTU:Setup.MTU,early?1800:4000,"전송 크기 확인 중");
@@ -177,7 +216,13 @@ final class Radio implements Studio.Port {
  }
  void tick(){
   long t=now();
-  if(reacquiring!=null){if(t>=deadline)resumeConnection(null);return;}
+  if(reacquiring!=null){
+   if(t<deadline)return;
+   if(setup==Setup.FIND_AGAIN){resumeConnection(null);return;}
+   BluetoothDevice selected=reacquiring;reacquiring=null;
+   if(!app.visible||!allowed()){close(app.visible?line:"연결 대기",false);return;}
+   openLink(selected,false,queuedAuto);return;
+  }
   if(scan!=null&&t>searchEnd){stopScan();line=names.isEmpty()?"머신이 보이지 않습니다. 다른 앱의 연결을 확인하세요":"등록할 머신을 선택하세요";}
   if(link==null){
    if(retryChoice!=null&&t>=retry&&app.visible){
@@ -197,6 +242,7 @@ final class Radio implements Studio.Port {
   }
   if(machine.confirmed){machine.tick();return;}
   if(greeting==0){
+   if(setup==Setup.CONNECT)checkSystemLink(t);
    if(t<deadline)return;
    switch(setup){
     case CONNECT:
@@ -310,7 +356,7 @@ final class Radio implements Studio.Port {
     if(mtu<MIN_MTU){close("레시피 전송 크기 미확인");return;}
     identity=sn;saved=target;attempt=0;
     prefs.edit().putString("identity",sn).putString("address",saved).putString("label",label).apply();
-    line="xBloom Studio 연결됨";machine.confirmed=true;names.clear();found.clear();
+    line="xBloom Studio 연결됨";machine.confirmed=true;names.clear();found.clear();lastSeen.clear();
    }
   }
   machine.receive(b);
