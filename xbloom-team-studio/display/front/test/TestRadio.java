@@ -35,6 +35,7 @@ class BluetoothManager {
  }
 }
 class BluetoothAdapter {
+ boolean isDiscovering(){return false;}
  boolean isEnabled(){return true;}
  BluetoothDevice getRemoteDevice(String addr){return new BluetoothDevice(addr);}
  BluetoothLeScanner getBluetoothLeScanner(){return new BluetoothLeScanner();}
@@ -62,6 +63,7 @@ class BluetoothDevice {
  static final int TRANSPORT_LE=2;
  String address;
  BluetoothDevice(String a){address=a;}
+ int getBondState(){return 10;}
  String getAddress(){return address;}
  BluetoothGatt connectGatt(Front f,boolean b,BluetoothGattCallback cb,int transport){
   BluetoothGatt g=new BluetoothGatt(this);g.automatic=b;return g;
@@ -162,7 +164,33 @@ public class TestRadio {
   for(int i=0;i<serial.length();i++)b[10+i]=(byte)serial.charAt(i);
   int crc=Studio.crc(b,b.length-2);b[b.length-2]=(byte)crc;b[b.length-1]=(byte)(crc>>8);return b;
  }
+ static void silentLinkTests(){
+  // API 33 field trace: two scans, no link callbacks, state 0 through
+  // the 35.101s deadline. The second attempt must not repeat this path.
+  Radio r=client();BluetoothGatt old=r.link;
+  tick(r,1813);tick(r,20000);tick(r,13288);
+  check(old.closed&&r.quietRetry&&r.link==null&&r.scan==null);
+  tick(r,2049);
+  BluetoothGatt alt=r.link;
+  check(alt!=old&&alt.automatic&&alt.dev==old.dev&&r.scan==null&&r.saved.isEmpty());
+  r.cb.onConnectionStateChange(old,0,2);
+  check(alt.setup.isEmpty()&&alt.trace.isEmpty()&&!r.machine.confirmed);
+  tick(r,2000);tick(r,23055);tick(r,60000);
+  check(!r.registering()&&r.link==null&&r.saved.isEmpty()&&r.scan==null&&alt.closed);
+  check(r.line.contains("직접 연결 시간 초과")&&r.line.contains("자동 연결 시간 초과"));
+  r=client();tick(r,1845);tick(r,33210);tick(r,2049);check(r.link.automatic);
+  BluetoothGatt ok=first(r);frame(r,ok.rx,info);check(r.machine.confirmed);
+  r=client();tick(r,1845);tick(r,33210);r.cancelRegistration();tick(r,5000);
+  check(!r.quietRetry&&!r.registering()&&r.link==null);
+  r=client();BluetoothGatt g=r.link;r.onAcl("99:22:33:44:55:66",true);tick(r,2000);
+  check(g.setup.isEmpty());r.onAcl(g.dev.address,true);tick(r,1500);
+  check(g.setup.equals("S")&&g.trace.isEmpty()&&r.saved.isEmpty()&&!r.machine.confirmed);
+  r.cb.onConnectionStateChange(g,0,2);check(g.setup.equals("S"));
+  r.cancelRegistration();r.onAcl(g.dev.address,true);tick(r,40000);check(r.link==null);
+  System.out.println("PASS silent 35.101s field trace: alternate client, no scan, recovered/denied, cancel, late callbacks and ACL isolation");
+ }
  static void setupTests(){
+  silentLinkTests();
   Radio fromScan=new Radio(new Front());fromScan.search();
   String addr="11:22:33:44:55:66";
   BluetoothDevice d=new BluetoothDevice(addr);

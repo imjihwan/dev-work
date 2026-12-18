@@ -87,9 +87,28 @@ public final class Front extends Activity {
   getWindow().getDecorView().setSystemUiVisibility(5894);
  }
  public void onWindowFocusChanged(boolean yes){super.onWindowFocusChanged(yes);if(yes)immersive();}
+ boolean aclListening;
+ final BroadcastReceiver aclReceiver=new BroadcastReceiver(){
+  @Override public void onReceive(Context context,Intent intent){
+   String action=intent.getAction();
+   boolean connected=android.bluetooth.BluetoothDevice.ACTION_ACL_CONNECTED.equals(action);
+   if(!connected&&!android.bluetooth.BluetoothDevice.ACTION_ACL_DISCONNECTED.equals(action))return;
+   if(Build.VERSION.SDK_INT<33||intent.getIntExtra(android.bluetooth.BluetoothDevice.EXTRA_TRANSPORT,-1)
+      !=android.bluetooth.BluetoothDevice.TRANSPORT_LE)return;
+   android.bluetooth.BluetoothDevice device=intent.getParcelableExtra(
+     android.bluetooth.BluetoothDevice.EXTRA_DEVICE,android.bluetooth.BluetoothDevice.class);
+   if(device!=null)radio.onAcl(device.getAddress(),connected);
+  }
+ };
  public void onCreate(Bundle b){
   super.onCreate(b);
   radio=new Radio(this);m=radio.machine;
+  if(Build.VERSION.SDK_INT>=33){
+   IntentFilter acl=new IntentFilter(android.bluetooth.BluetoothDevice.ACTION_ACL_CONNECTED);
+   acl.addAction(android.bluetooth.BluetoothDevice.ACTION_ACL_DISCONNECTED);
+   try{registerReceiver(aclReceiver,acl,Context.RECEIVER_EXPORTED);aclListening=true;}
+   catch(RuntimeException e){radio.trace("ACL listener unavailable");}
+  }
   updates=new Updates(this);
   radio.trace("APP version="+updates.current.versionName+" api="+Build.VERSION.SDK_INT);
   cards=new CardReader(this,this::cardSeen);
@@ -350,6 +369,7 @@ public final class Front extends Activity {
   radio.stopScan();
  }
  protected void onDestroy(){
+  if(aclListening){unregisterReceiver(aclReceiver);aclListening=false;}
   loaded=false;updates.close();cards.close();ui.removeCallbacksAndMessages(null);radio.close("");
   voiceReady=false;
   if(voice!=null){voice.release();voice=null;}

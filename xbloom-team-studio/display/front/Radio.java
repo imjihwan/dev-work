@@ -36,7 +36,8 @@ final class Radio implements Studio.Port {
  BluetoothDevice reacquiring;
  boolean retryRadio,automatic,freshSignal,queuedAuto;
  long pollAt,scanStarted,connectStarted;
- boolean earlyLinkFailure;
+ boolean earlyLinkFailure,quietRetry,aclUp,linkEvent;
+ int disconnectedPolls;
  boolean alternate,alternateNext,mtuPending;
  static final int MIN_MTU=27; // 24-byte dose packet + ATT header
  enum Op { INIT_RX, INIT_AUX, READ_RX, REPAIR_RX, EXTEND_AUX }
@@ -81,6 +82,7 @@ final class Radio implements Studio.Port {
  void close(String msg){close(msg,true);}
  void close(String msg,boolean retryCandidate){
   boolean atLink=setup==Setup.CONNECT;
+  quietRetry=false;
   if(atLink)earlyLinkFailure=now()-connectStarted<2000;
   if(atLink)trace("LINK_RESULT elapsedMs="+(now()-connectStarted)+" mode="+(automatic?"auto":"direct"));
   if(setup!=null||link!=null||retryChoice!=null)
@@ -151,7 +153,7 @@ final class Radio implements Studio.Port {
  }
  void choose(String addr){
   if(!saved.isEmpty()||!found.containsKey(addr)||registering()||machine.locked())return;
-  linkFailures=0;firstFailure="";
+  linkFailures=0;firstFailure="";quietRetry=false;
   retryChoice=null;choiceRetried=alternateNext=retryRadio=false;attempt=0;label=names.get(addr);
   BluetoothDevice dev=found.get(addr);
   Long seen=lastSeen.get(addr);
@@ -215,18 +217,28 @@ final class Radio implements Studio.Port {
  void connect(BluetoothDevice dev,boolean recovery){
   stopScan();if(!allowed())return;
   target=dev.getAddress();
+  if(quietRetry&&!recovery&&saved.isEmpty()){
+   // After a silent direct timeout the previous GATT client is closed and
+   // the controller has had its backoff. Do not stop/start another app scan
+   // or submit an identical direct request on that same scan result.
+   quietRetry=retryRadio=false;freshSignal=false;
+   trace("RECOVERY native auto, no intervening scan");
+   openLink(dev,false,true);return;
+  }
   if(retryRadio&&!recovery){retryRadio=false;reacquire(dev,!automatic);return;}
   openLink(dev,recovery,false);
  }
  void openLink(BluetoothDevice dev,boolean recovery,boolean auto){
-  connectStarted=now();observedState=-1;
+  connectStarted=now();observedState=-1;aclUp=linkEvent=false;disconnectedPolls=0;
+  try{trace("PEER bondState="+dev.getBondState()+" classicDiscovery="+adapter.isDiscovering());}
+  catch(RuntimeException ignored){trace("PEER unavailable");}
   trace("CONNECT mode="+(auto?"auto":"direct")+" saved="+!saved.isEmpty()+" previousFailures="+linkFailures+" recovery="+recovery);
   automatic=auto;mtu=23;mtuPending=false;
   alternate=!recovery&&alternateNext;alternateNext=false;
   // Leave the initial direct request alive for delayed Android callbacks.
   // Already verified devices retain the shorter reconnection schedule.
   stage(Setup.CONNECT,auto?25000:saved.isEmpty()?FIRST_LINK_MS:16000,
-    saved.isEmpty()?"블루투스 연결 중 · "+(linkFailures+1)+"/2":
+    saved.isEmpty()?(auto?"Android 자동 연결 중 · ":"블루투스 연결 중 · ")+(linkFailures+1)+"/2":
     auto?(freshSignal?"머신 신호 확인 · 자동 연결 중":"머신 신호 대기 중"):"블루투스 연결 중");
   pollAt=now()+1800;
   main=new Studio.Decoder();extra=new Studio.Decoder();
@@ -243,6 +255,13 @@ final class Radio implements Studio.Port {
   stage(Setup.SERVICES,10000,"Studio 서비스 확인 중");
   if(!link.discoverServices())close("Studio 서비스 조회 요청 실패");
  }
+ // Only a matching LE link may prompt discovery on our existing client.
+ // ACL events never register a machine or authorize a command.
+ void onAcl(String address,boolean up){
+  if(link==null||target.isEmpty()||!target.equals(address))return;
+  aclUp=up;linkEvent=true;
+  trace("ACL LE up="+up+" elapsedMs="+(now()-connectStarted));
+ }
  void checkSystemLink(long t){
   if(t<pollAt||manager==null)return;
   pollAt=t+1100;
@@ -253,7 +272,9 @@ final class Radio implements Studio.Port {
    if(!target.equals(device.getAddress()))return;
    int state=manager.getConnectionState(device,BluetoothProfile.GATT);
    if(state!=observedState){observedState=state;trace("SYSTEM GATT state="+state);}
-   if(state!=BluetoothProfile.STATE_CONNECTED)return;
+   if(state==BluetoothProfile.STATE_DISCONNECTED)disconnectedPolls++;
+   else linkEvent=true;
+   if(state!=BluetoothProfile.STATE_CONNECTED&&!aclUp)return;
    if(link.discoverServices())stage(Setup.SERVICES,10000,"연결 감지 · Studio 서비스 확인 중");
   }catch(RuntimeException ignored){/* Normal connection callback still owns this attempt. */}
  }
@@ -313,10 +334,13 @@ final class Radio implements Studio.Port {
    if(setup==Setup.CONNECT)checkSystemLink(t);
    if(t<deadline)return;
    switch(setup){
-    case CONNECT:
-     trace("TIMEOUT waiting=CONNECTED systemState="+observedState);
+    case CONNECT:{
+     boolean silent=!automatic&&saved.isEmpty()&&linkFailures==0&&!linkEvent&&disconnectedPolls>=2;
+     trace("TIMEOUT waiting=CONNECTED systemState="+observedState+" disconnectedPolls="+disconnectedPolls+" linkEvent="+linkEvent);
      close(automatic?"자동 연결 시간 초과":"직접 연결 시간 초과");
+     quietRetry=silent&&retryChoice!=null;
      break;
+    }
     case EARLY_MTU:
      // On the alternate path a missing MTU callback must never block discovery.
      try{discover();}catch(Exception e){close("Studio 서비스 조회 요청 실패");}
@@ -436,6 +460,7 @@ final class Radio implements Studio.Port {
  }
  final BluetoothGattCallback cb=new BluetoothGattCallback(){
   public void onConnectionStateChange(BluetoothGatt g,int status,int state){posted(g,()->{
+   linkEvent=true;
    trace("CALLBACK link status="+status+" state="+state);
    if(status!=0||state==BluetoothProfile.STATE_DISCONNECTED){
     close((setup==Setup.CONNECT?"블루투스 연결 실패":"머신 연결 끊김")+(status==0?"":" ("+status+")"));return;
