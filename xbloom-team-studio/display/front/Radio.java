@@ -37,6 +37,8 @@ final class Radio implements Studio.Port {
  boolean retryRadio,automatic,freshSignal,queuedAuto;
  long pollAt,scanStarted,connectStarted;
  boolean earlyLinkFailure,quietRetry,aclUp,linkEvent;
+ long discoveryDeadline;
+ static final int SCAN_DRAIN_MS=120, DISCOVERY_DRAIN_MS=1500;
  int disconnectedPolls;
  boolean alternate,alternateNext,mtuPending;
  static final int MIN_MTU=27; // 24-byte dose packet + ATT header
@@ -162,9 +164,7 @@ final class Radio implements Studio.Port {
    stopScan();if(!allowed())return;
    target=addr;
    if(now()-seen>500){reacquire(dev,false);return;}
-   // This is a fresh connectable advertisement. Don't spend the next
-   // advertising interval waiting for an unrelated UI tick.
-   openLink(dev,false,false);return;
+   afterScan(dev,false);return;
   }
   connect(dev);
  }
@@ -201,17 +201,32 @@ final class Radio implements Studio.Port {
   freshSignal=fresh!=null;
   if(freshSignal&&saved.isEmpty()&&(!queuedAuto||!earlyLinkFailure||now()-scanStarted>=7500)){
    if(!allowed()){close(line,false);return;}
-   // Release the scan state before opening GATT, even on a synchronous error.
-   reacquiring=null;
-   openLink(fresh,false,false);return;
+   afterScan(fresh,false);return;
   }
   settle(freshSignal?fresh:selected,queuedAuto&&(!freshSignal||now()-scanStarted<7500));
  }
- void settle(BluetoothDevice selected,boolean auto){
-  // stopScan returns before the controller has necessarily stopped scanning.
-  // Keep cancellation active and never start a connection from a stale timer.
+ // Serialize the scan-to-connect transition. A BLE stop request can return
+ // while the controller is still scanning. Never open a new client inline in
+ // the scan callback. Keep the short advertising window of a newly seen peer.
+ void afterScan(BluetoothDevice selected,boolean auto){
+  settle(selected,auto,SCAN_DRAIN_MS);
+ }
+ void settle(BluetoothDevice selected,boolean auto){settle(selected,auto,350);}
+ void settle(BluetoothDevice selected,boolean auto,int delay){
   reacquiring=selected;queuedAuto=auto;
-  stage(Setup.SETTLE,350,"검색 완료 · 연결 준비 중");
+  discoveryDeadline=0;
+  // Only end competing Classic inquiry during an explicit registration.
+  // Existing connections and paired devices are left alone.
+  if(saved.isEmpty()){
+   try{
+    if(adapter.isDiscovering()){
+     boolean requested=adapter.cancelDiscovery();
+     trace("DISCOVERY stopRequested="+requested);
+     discoveryDeadline=now()+DISCOVERY_DRAIN_MS;
+    }
+   }catch(RuntimeException ignored){trace("DISCOVERY unavailable");}
+  }
+  stage(Setup.SETTLE,delay,"검색 완료 · 연결 준비 중");
  }
  void connect(BluetoothDevice dev){connect(dev,false);}
  void connect(BluetoothDevice dev,boolean recovery){
@@ -309,7 +324,14 @@ final class Radio implements Studio.Port {
     }
     resumeConnection(null);return;
    }
+   if(discoveryDeadline>0&&t<discoveryDeadline){
+    try{if(adapter.isDiscovering()){deadline=t+SCAN_DRAIN_MS;return;}}
+    catch(RuntimeException ignored){}
+   }
    BluetoothDevice selected=reacquiring;reacquiring=null;
+   if(!target.equals(selected.getAddress())||machine.locked()){
+    close("연결 대상이 변경되어 등록을 중지했습니다",false);return;
+   }
    openLink(selected,false,queuedAuto);return;
   }
   if(scan!=null&&t>searchEnd){stopScan();line=names.isEmpty()?"머신이 보이지 않습니다. 다른 앱의 연결을 확인하세요":"등록할 머신을 선택하세요";}

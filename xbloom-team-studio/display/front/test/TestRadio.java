@@ -35,7 +35,10 @@ class BluetoothManager {
  }
 }
 class BluetoothAdapter {
- boolean isDiscovering(){return false;}
+ boolean discovering;
+ int stops;
+ boolean isDiscovering(){return discovering;}
+ boolean cancelDiscovery(){stops++;return true;}
  boolean isEnabled(){return true;}
  BluetoothDevice getRemoteDevice(String addr){return new BluetoothDevice(addr);}
  BluetoothLeScanner getBluetoothLeScanner(){return new BluetoothLeScanner();}
@@ -198,6 +201,9 @@ public class TestRadio {
    String getDeviceName(){return "XBLOOM Test";}BluetoothDevice getDevice(){return d;}
   };
   fromScan.scan.onScanResult(1,old);fromScan.choose(addr);check(fromScan.scan==null&&fromScan.registering());
+  check(fromScan.link==null&&fromScan.setup==Radio.Setup.SETTLE);
+  tick(fromScan,Radio.SCAN_DRAIN_MS-1);check(fromScan.link==null);
+  tick(fromScan,1);
   BluetoothGatt instant=fromScan.link;
   check(instant!=null&&!instant.automatic&&instant.dev==d);fromScan.cancelRegistration();
   check(instant.closed);
@@ -206,8 +212,25 @@ public class TestRadio {
   check(fromScan.reacquiring==d&&fromScan.link==null);
   fromScan.scan.onScanResult(1,old);check(fromScan.scan!=null);
   BluetoothDevice refresh=new BluetoothDevice(addr);fromScan.scan.onScanResult(1,signal(refresh));
+  check(fromScan.link==null);tick(fromScan,Radio.SCAN_DRAIN_MS);
   check(fromScan.link.dev==refresh&&!fromScan.link.automatic&&fromScan.reacquiring==null);
-  System.out.println("PASS immediate connection on fresh or reacquired advertisement, cancellation and stale advert rejection");
+  fromScan.cancelRegistration();
+  fromScan.search();fromScan.adapter.discovering=true;
+  ScanCallback stoppedScan=fromScan.scan;
+  stoppedScan.onScanResult(1,signal(refresh));fromScan.choose(addr);
+  check(fromScan.adapter.stops==1&&fromScan.scan==null);
+  tick(fromScan,450);check(fromScan.link==null);
+  stoppedScan.onScanResult(1,signal(d));
+  fromScan.adapter.discovering=false;tick(fromScan,150);
+  check(fromScan.link!=null&&fromScan.link.dev==refresh);
+  fromScan.cancelRegistration();fromScan.search();
+  fromScan.adapter.discovering=true;
+  fromScan.scan.onScanResult(1,signal(d));fromScan.choose(addr);
+  fromScan.cancelRegistration();tick(fromScan,3000);check(fromScan.link==null&&!fromScan.registering());
+  fromScan.search();fromScan.scan.onScanResult(1,signal(d));fromScan.choose(addr);
+  tick(fromScan,Radio.DISCOVERY_DRAIN_MS);check(fromScan.link!=null&&fromScan.link.dev==d);
+  fromScan.cancelRegistration();
+  System.out.println("PASS non-overlapping fresh/reacquired scan, Classic discovery release, bounded wait, cancellation, stale callbacks");
   Radio missing=client();BluetoothGatt transport=missing.link;
   BluetoothManager.connected="99:22:33:44:55:66";
   tick(missing,2500);check(transport.setup.isEmpty());
@@ -257,7 +280,7 @@ public class TestRadio {
   pending.cb.onConnectionStateChange(denied,0,2);
   for(int i=0;i<120;i++)tick(pending,1000);
   check(stopped.equals(pending.line)&&pending.scan==null&&pending.link==null&&pending.saved.isEmpty());
-  pending.choose(nearby.address);check(pending.link!=null&&pending.linkFailures==0);
+  pending.choose(nearby.address);tick(pending,Radio.SCAN_DRAIN_MS);check(pending.link!=null&&pending.linkFailures==0);
   tick(pending,22000);check(!pending.link.closed);
   BluetoothGatt late=first(pending);frame(pending,late.rx,info);check(pending.machine.confirmed);
   pending=client();pending.cb.onConnectionStateChange(pending.link,133,0);tick(pending,2000);
@@ -298,7 +321,7 @@ public class TestRadio {
    check(r.line.startsWith(new String[]{"직접 연결","Studio 서비스 조회","전송 크기 확인"}[fault]));
    check(g.closed&&r.registering()&&r.retryChoice==g.dev&&r.saved.isEmpty());
    tick(r,2000);
-   if(fault==0){r.scan.onScanResult(1,signal(g.dev));check(!r.link.automatic);BluetoothGatt f=first(r);frame(r,f.rx,info);check(r.machine.confirmed);continue;}
+   if(fault==0){r.scan.onScanResult(1,signal(g.dev));tick(r,Radio.SCAN_DRAIN_MS);check(!r.link.automatic);BluetoothGatt f=first(r);frame(r,f.rx,info);check(r.machine.confirmed);continue;}
    BluetoothGatt fresh=r.link;check(fresh!=g&&fresh.dev==g.dev);
    r.cb.onMtuChanged(g,185,0);r.cb.onServicesDiscovered(g,0);
    check(fresh.setup.isEmpty()&&r.mtu==23);
@@ -348,7 +371,7 @@ public class TestRadio {
   check(g.setup.equals("SSM"));r.cb.onMtuChanged(g,185,0);trace(g,"FFE2");
   System.out.println("PASS independent deadlines, both GATT orders, absent/late/duplicate events, rejected requests, cancel, short MTU and rediscovery");
  }
- static ScanResult signal(BluetoothDevice dev){return new ScanResult(){BluetoothDevice getDevice(){return dev;}};}
+ static ScanResult signal(BluetoothDevice dev){return new ScanResult(){String getDeviceName(){return "XBLOOM Test";}BluetoothDevice getDevice(){return dev;}};}
  static void enabledStale(Radio r,BluetoothGatt g){
   r.cb.onDescriptorWrite(g,g.rx.d,0);r.cb.onCharacteristicChanged(g,g.rx,info);
  }
