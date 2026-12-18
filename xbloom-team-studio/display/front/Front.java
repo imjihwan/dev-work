@@ -22,6 +22,7 @@ public final class Front extends Activity {
  final Handler ui=new Handler(Looper.getMainLooper());
  Radio radio;Studio m;
  Updates updates;
+ Remote remote;
  CardReader cards;
  SoundPool voice;
  int voiceClip,voiceStream;
@@ -110,6 +111,7 @@ public final class Front extends Activity {
    catch(RuntimeException e){radio.trace("ACL listener unavailable");}
   }
   updates=new Updates(this);
+  remote=new Remote(this);
   radio.trace("APP version="+updates.current.versionName+" api="+Build.VERSION.SDK_INT);
   cards=new CardReader(this,this::cardSeen);
   loadVoice();
@@ -245,6 +247,7 @@ public final class Front extends Activity {
        open(Settings.ACTION_BLUETOOTH_SETTINGS);
       }else radio.search();break;
      case "diagnostics":diagnostics();break;
+     case "remote":remote.show();break;
      case "choose":radio.choose(val);break;
      case "cancelRegistration":radio.cancelRegistration();break;
      case "forget":radio.forget();break;
@@ -353,7 +356,7 @@ public final class Front extends Activity {
   writer.println(prefix+"CoffeeDesk BLE="+radio.line+" mtu="+radio.mtu+" confirmed="+m.confirmed);
   writer.println(prefix+"CoffeeDesk voiceReady="+voiceReady+" voiceStarted="+(voiceStream!=0));
  }
- public void onResume(){super.onResume();visible=true;immersive();updatePanel();arm(this);ui.removeCallbacks(loop);ui.post(loop);push(true);cards.resume();}
+ public void onResume(){super.onResume();visible=true;immersive();updatePanel();arm(this);ui.removeCallbacks(loop);ui.post(loop);push(true);cards.resume();remote.resume();}
  public void onPause(){
   visible=false;cards.pause();ui.removeCallbacks(loop);
   if(voice!=null&&voiceStream!=0){voice.stop(voiceStream);voiceStream=0;}
@@ -370,7 +373,7 @@ public final class Front extends Activity {
  }
  protected void onDestroy(){
   if(aclListening){unregisterReceiver(aclReceiver);aclListening=false;}
-  loaded=false;updates.close();cards.close();ui.removeCallbacksAndMessages(null);radio.close("");
+  loaded=false;remote.close();updates.close();cards.close();ui.removeCallbacksAndMessages(null);radio.close("");
   voiceReady=false;
   if(voice!=null){voice.release();voice=null;}
   if(web!=null)web.destroy();super.onDestroy();
