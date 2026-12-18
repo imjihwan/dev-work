@@ -39,7 +39,8 @@ class BluetoothAdapter {
  int stops;
  boolean isDiscovering(){return discovering;}
  boolean cancelDiscovery(){stops++;return true;}
- boolean isEnabled(){return true;}
+ boolean enabled=true;
+ boolean isEnabled(){return enabled;}
  BluetoothDevice getRemoteDevice(String addr){return new BluetoothDevice(addr);}
  BluetoothLeScanner getBluetoothLeScanner(){return new BluetoothLeScanner();}
 }
@@ -246,6 +247,22 @@ public class TestRadio {
   check(transport.closed&&transport.trace.isEmpty()&&missing.saved.isEmpty());
   BluetoothManager.connected="";
   System.out.println("PASS missed connected event, unrelated link ignored, late callback and no registration from system state alone");
+  // Android service loss in the supplied 2.0.0 report, followed by ON.
+  Radio lost=client();BluetoothGatt orphan=lost.link;
+  tick(lost,2783);lost.adapter.enabled=false;tick(lost,120);
+  check(orphan.closed&&!lost.registering()&&lost.names.isEmpty()&&lost.found.isEmpty());
+  check(lost.line.contains("중단")&&lost.retryChoice==null);
+  lost.adapter.enabled=true;lost.cb.onConnectionStateChange(orphan,0,2);
+  tick(lost,60000);check(lost.link==null&&lost.scan==null&&lost.saved.isEmpty());
+  lost.search();lost.scan.onScanResult(1,signal(orphan.dev));lost.choose(orphan.dev.address);
+  tick(lost,Radio.SCAN_DRAIN_MS);check(lost.link!=null);
+  lost.adapterStopped();check(!lost.registering()&&lost.link==null);
+  Radio between=client();tick(between,Radio.FIRST_LINK_MS);
+  check(between.retryChoice!=null);between.adapterStopped();tick(between,60000);
+  check(between.link==null&&!between.registering()&&between.scan==null);
+  Radio remembered=client();remembered.saved=remembered.target;
+  remembered.adapterStopped();check(remembered.link!=null&&!remembered.saved.isEmpty());
+  System.out.println("PASS adapter loss, silent OFF, stale GATT, retry cancellation, manual restart and saved policy");
   Radio pending=client();BluetoothGatt stale=pending.link;check(!stale.automatic);
   tick(pending,Radio.FIRST_LINK_MS);tick(pending,2000);ScanCallback scan=pending.scan;
   check(stale.closed&&pending.link==null&&pending.registering()&&scan!=null);

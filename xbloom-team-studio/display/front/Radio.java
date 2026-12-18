@@ -115,6 +115,15 @@ final class Radio implements Studio.Port {
   retry=now()+Math.min(15000,2000L<<Math.min(3,attempt++));
  }
  boolean registering(){return saved.isEmpty()&&(link!=null||retryChoice!=null||reacquiring!=null);}
+ // Some Android builds restart the Bluetooth process without delivering a
+ // GATT callback. End only unverified registration. An established machine
+ // keeps its normal recovery policy. Never infer a native crash from OFF.
+ void adapterStopped(){
+  if(!registering()||machine.locked())return;
+  trace("ADAPTER down stage="+setup+" retryCancelled=true");
+  close("등록 중 Android 블루투스가 중단됐습니다. 자동 재시도를 멈췄습니다.",false);
+  found.clear();names.clear();lastSeen.clear();signals.clear();
+ }
  void cancelRegistration(){
   if(!registering()||machine.locked())return;
   close("등록을 취소했습니다",false);label="";
@@ -307,6 +316,11 @@ final class Radio implements Studio.Port {
  }
  void tick(){
   long t=now();
+  // Some vendor builds emit only a BLE state change, not ACTION_STATE_CHANGED.
+  if(registering()&&adapter!=null){
+   try{if(!adapter.isEnabled()){adapterStopped();return;}}
+   catch(SecurityException denied){close("블루투스 권한을 확인하세요",false);return;}
+  }
   if(reacquiring!=null){
    if(t<deadline)return;
    if(!app.visible||!allowed()){close(app.visible?line:"연결 대기",false);return;}

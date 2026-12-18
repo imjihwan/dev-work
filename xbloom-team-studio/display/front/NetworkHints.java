@@ -7,7 +7,7 @@ final class NetworkHints {
   try{
    android.net.ConnectivityManager cm=app.getSystemService(android.net.ConnectivityManager.class);
    android.net.Network n=cm.getActiveNetwork();
-   if(n==null)return "이 앱에 표시되는 기본 네트워크가 없습니다. Wi-Fi와 앱의 네트워크 접근 설정을 확인하세요.";
+   if(n==null)return "앱에서 인터넷 연결을 찾을 수 없습니다. Wi-Fi 연결과 앱 정보의 ‘모바일 데이터 및 Wi-Fi → 네트워크 액세스 허용’을 확인하세요.";
    android.net.NetworkCapabilities c=cm.getNetworkCapabilities(n);
    if(c==null)return "Android에서 네트워크 상태를 제공하지 않았습니다.";
    if(c.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL))

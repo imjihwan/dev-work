@@ -92,6 +92,12 @@ public final class Front extends Activity {
  final BroadcastReceiver aclReceiver=new BroadcastReceiver(){
   @Override public void onReceive(Context context,Intent intent){
    String action=intent.getAction();
+   if(android.bluetooth.BluetoothAdapter.ACTION_STATE_CHANGED.equals(action)){
+    int state=intent.getIntExtra(android.bluetooth.BluetoothAdapter.EXTRA_STATE,-1);
+    if(state==android.bluetooth.BluetoothAdapter.STATE_TURNING_OFF||
+       state==android.bluetooth.BluetoothAdapter.STATE_OFF)radio.adapterStopped();
+    return;
+   }
    boolean connected=android.bluetooth.BluetoothDevice.ACTION_ACL_CONNECTED.equals(action);
    if(!connected&&!android.bluetooth.BluetoothDevice.ACTION_ACL_DISCONNECTED.equals(action))return;
    if(Build.VERSION.SDK_INT<33||intent.getIntExtra(android.bluetooth.BluetoothDevice.EXTRA_TRANSPORT,-1)
@@ -107,6 +113,7 @@ public final class Front extends Activity {
   if(Build.VERSION.SDK_INT>=33){
    IntentFilter acl=new IntentFilter(android.bluetooth.BluetoothDevice.ACTION_ACL_CONNECTED);
    acl.addAction(android.bluetooth.BluetoothDevice.ACTION_ACL_DISCONNECTED);
+   acl.addAction(android.bluetooth.BluetoothAdapter.ACTION_STATE_CHANGED);
    try{registerReceiver(aclReceiver,acl,Context.RECEIVER_EXPORTED);aclListening=true;}
    catch(RuntimeException e){radio.trace("ACL listener unavailable");}
   }

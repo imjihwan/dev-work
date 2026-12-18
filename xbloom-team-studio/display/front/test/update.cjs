@@ -14,6 +14,8 @@ const {chromium}=require('playwright'),path=require('path'),{pathToFileURL}=requ
   await put({state:'checking'});await tap('updateCancel')
   await put({state:'error',message:'서버 이름을 찾지 못했습니다 (DNS).'})
   assert(await p.locator('[data-do=appInfo]').isVisible())
+  assert((await p.locator('body').innerText()).includes('네트워크 액세스 허용'))
+  await tap('appInfo')
   await put({state:'available',latest:'1.10.0',size:7800000,notes:'<img src=x onerror=alert(1)>'})
   assert.equal(await p.locator('.releaseNotes img').count(),0);await tap('updateDownload')
   await put({state:'downloading',percent:73});assert.equal(await p.locator('progress').getAttribute('value'),'73')
@@ -26,7 +28,7 @@ const {chromium}=require('playwright'),path=require('path'),{pathToFileURL}=requ
   if(process.argv[3])await p.screenshot({path:process.argv[3]})
   await tap('updateInstall');await tap('back')
   assert(await p.locator('[data-do=software]').isVisible())
-  assert.deepEqual(await p.evaluate(()=>calls),['updateWifi','updateCheck','updateCancel','updateDownload','updateInstall'])
+  assert.deepEqual(await p.evaluate(()=>calls),['updateWifi','updateCheck','updateCancel','appInfo','updateDownload','updateInstall'])
   console.log('PASS hotspot settings, check, cancel, download, integrity UI, idle-only install, back and three screen sizes')
  }finally{await b.close()}
 })()
