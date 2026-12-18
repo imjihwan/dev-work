@@ -180,7 +180,7 @@ public final class Front extends Activity {
  long checkAt;
  void updatePanel(){
   boolean keep=PanelHours.daytime(PanelHours.now())||preparing||m.locked()||m.phase==Studio.DONE||
-    radio.registering()||radio.scan!=null||updates.working();
+    radio.registering()||radio.searching()||updates.working();
   int flag=WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON;
   if(((getWindow().getAttributes().flags&flag)!=0)!=keep)getWindow().setFlags(keep?flag:0,flag);
  }
@@ -195,7 +195,7 @@ public final class Front extends Activity {
  }
  String pendingReport;
  boolean canReport(){
-  return visible&&!m.locked()&&!radio.registering()&&radio.scan==null&&!updates.working();
+  return visible&&!m.locked()&&!radio.registering()&&!radio.searching()&&!updates.working();
  }
  void diagnostics(){
   if(!canReport()){toast("검색이나 등록이 끝나면 기록을 공유할 수 있습니다");return;}
@@ -316,7 +316,7 @@ public final class Front extends Activity {
    long now=m.now();
    JSONObject o=new JSONObject().put("phase",m.phase).put("token",m.serial).put("selected",selected)
     .put("recent",recent).put("line",radio.line).put("home",homeRole).put("online",m.confirmed)
-    .put("label",radio.label).put("saved",!radio.saved.isEmpty()).put("scanning",radio.scan!=null)
+    .put("label",radio.label).put("saved",!radio.saved.isEmpty()).put("scanning",radio.searching())
     .put("registering",radio.registering()).put("update",updates.snapshot())
     .put("choices",new JSONObject(radio.names)).put("busy",Studio.occupied(m.state)&&!m.active())
     .put("restore",m.borrowed&&!m.active()).put("reason",m.reason).put("grams",m.grams)

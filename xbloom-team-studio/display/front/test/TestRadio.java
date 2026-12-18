@@ -70,7 +70,7 @@ class BluetoothDevice {
  int getBondState(){return 10;}
  String getAddress(){return address;}
  BluetoothGatt connectGatt(Front f,boolean b,BluetoothGattCallback cb,int transport){
-  BluetoothGatt g=new BluetoothGatt(this);g.automatic=b;return g;
+  TestRadio.check(!b);BluetoothGatt g=new BluetoothGatt(this);g.automatic=b;return g;
  }
 }
 class BluetoothGattCallback {
@@ -144,7 +144,7 @@ public class TestRadio {
  }
  static Radio client(){
   Radio r=new Radio(new Front());String addr="11:22:33:44:55:66";
-  r.found.put(addr,new BluetoothDevice(addr));r.names.put(addr,"XBLOOM Test");r.choose(addr);return r;
+  r.found.put(addr,new BluetoothDevice(addr));r.names.put(addr,"XBLOOM Test");r.lastSeen.put(addr,r.now());r.choose(addr);tick(r,Radio.SCAN_DRAIN_MS);return r;
  }
  static BluetoothGatt discover(Radio r){
   BluetoothGatt g=r.link;r.cb.onConnectionStateChange(g,0,2);
@@ -168,30 +168,38 @@ public class TestRadio {
   for(int i=0;i<serial.length();i++)b[10+i]=(byte)serial.charAt(i);
   int crc=Studio.crc(b,b.length-2);b[b.length-2]=(byte)crc;b[b.length-1]=(byte)(crc>>8);return b;
  }
+ static void reappear(Radio r,BluetoothDevice device){
+  check(r.scan!=null&&r.setup==Radio.Setup.FIND_AGAIN&&r.link==null);
+  r.scan.onScanResult(1,signal(device));
+  check(r.scan==null&&r.link==null);
+  tick(r,Radio.SCAN_DRAIN_MS);
+  check(r.link!=null&&!r.link.automatic&&r.link.dev==device);
+ }
  static void silentLinkTests(){
   // API 33 field trace: two scans, no link callbacks, state 0 through
   // the 35.101s deadline. The second attempt must not repeat this path.
   Radio r=client();BluetoothGatt old=r.link;
   tick(r,1813);tick(r,20000);tick(r,13288);
-  check(old.closed&&r.quietRetry&&r.link==null&&r.scan==null);
+  check(old.closed&&r.link==null&&r.scan==null);
   tick(r,2049);
+  reappear(r,old.dev);
   BluetoothGatt alt=r.link;
-  check(alt!=old&&alt.automatic&&alt.dev==old.dev&&r.scan==null&&r.saved.isEmpty());
+  check(alt!=old&&!alt.automatic&&alt.dev==old.dev&&r.scan==null&&r.saved.isEmpty());
   r.cb.onConnectionStateChange(old,0,2);
   check(alt.setup.isEmpty()&&alt.trace.isEmpty()&&!r.machine.confirmed);
   tick(r,2000);tick(r,23055);tick(r,60000);
   check(!r.registering()&&r.link==null&&r.saved.isEmpty()&&r.scan==null&&alt.closed);
-  check(r.line.contains("직접 연결 시간 초과")&&r.line.contains("자동 연결 시간 초과"));
-  r=client();tick(r,1845);tick(r,33210);tick(r,2049);check(r.link.automatic);
+  check(r.line.contains("직접 연결 시간 초과")&&r.line.contains("두 번 모두"));
+  r=client();tick(r,1845);tick(r,33210);tick(r,2049);reappear(r,old.dev);
   BluetoothGatt ok=first(r);frame(r,ok.rx,info);check(r.machine.confirmed);
   r=client();tick(r,1845);tick(r,33210);r.cancelRegistration();tick(r,5000);
-  check(!r.quietRetry&&!r.registering()&&r.link==null);
+  check(!r.registering()&&r.link==null);
   r=client();BluetoothGatt g=r.link;r.onAcl("99:22:33:44:55:66",true);tick(r,2000);
   check(g.setup.isEmpty());r.onAcl(g.dev.address,true);tick(r,1500);
   check(g.setup.equals("S")&&g.trace.isEmpty()&&r.saved.isEmpty()&&!r.machine.confirmed);
   r.cb.onConnectionStateChange(g,0,2);check(g.setup.equals("S"));
   r.cancelRegistration();r.onAcl(g.dev.address,true);tick(r,40000);check(r.link==null);
-  System.out.println("PASS silent 35.101s field trace: alternate client, no scan, recovered/denied, cancel, late callbacks and ACL isolation");
+  System.out.println("PASS silent 35.101s field trace: direct retry after fresh scan, recovered/denied, cancel, late callbacks and ACL isolation");
  }
  static void setupTests(){
   silentLinkTests();
@@ -228,10 +236,21 @@ public class TestRadio {
   fromScan.adapter.discovering=true;
   fromScan.scan.onScanResult(1,signal(d));fromScan.choose(addr);
   fromScan.cancelRegistration();tick(fromScan,3000);check(fromScan.link==null&&!fromScan.registering());
+  fromScan.search();check(fromScan.scan==null);
+  fromScan.choose(addr);check(fromScan.registering()&&fromScan.scan==null);
+  fromScan.cancelRegistration();tick(fromScan,Radio.SCAN_WINDOW_MS);check(fromScan.scan==null);
   fromScan.search();fromScan.scan.onScanResult(1,signal(d));fromScan.choose(addr);
   tick(fromScan,Radio.DISCOVERY_DRAIN_MS);check(fromScan.link!=null&&fromScan.link.dev==d);
   fromScan.cancelRegistration();
   System.out.println("PASS non-overlapping fresh/reacquired scan, Classic discovery release, bounded wait, cancellation, stale callbacks");
+  Radio burst=new Radio(new Front());
+  for(int i=0;i<5;i++){burst.search();check(burst.scan!=null);burst.stopScan();}
+  burst.saved=addr;
+  tick(burst,0);check(burst.scan==null&&burst.link==null);
+  tick(burst,Radio.SCAN_WINDOW_MS-1);check(burst.scan==null);
+  tick(burst,1);check(burst.scan!=null);reappear(burst,d);
+  check(burst.link!=null&&!burst.link.automatic);
+  System.out.println("PASS throttle rapid rescans and resume automatically at next available slot");
   Radio missing=client();BluetoothGatt transport=missing.link;
   BluetoothManager.connected="99:22:33:44:55:66";
   tick(missing,2500);check(transport.setup.isEmpty());
@@ -261,7 +280,9 @@ public class TestRadio {
   check(between.retryChoice!=null);between.adapterStopped();tick(between,60000);
   check(between.link==null&&!between.registering()&&between.scan==null);
   Radio remembered=client();remembered.saved=remembered.target;
-  remembered.adapterStopped();check(remembered.link!=null&&!remembered.saved.isEmpty());
+  remembered.adapterStopped();check(remembered.link==null&&!remembered.saved.isEmpty());
+  tick(remembered,0);check(remembered.scan!=null&&!remembered.searching());
+  remembered.forget();check(remembered.scan==null&&remembered.saved.isEmpty());
   System.out.println("PASS adapter loss, silent OFF, stale GATT, retry cancellation, manual restart and saved policy");
   Radio pending=client();BluetoothGatt stale=pending.link;check(!stale.automatic);
   tick(pending,Radio.FIRST_LINK_MS);tick(pending,2000);ScanCallback scan=pending.scan;
@@ -275,9 +296,33 @@ public class TestRadio {
   check(!registered.automatic&&registered.dev==nearby);frame(pending,registered.rx,info);
   check(pending.machine.confirmed&&pending.saved.equals(stale.dev.address));
   pending.cb.onConnectionStateChange(registered,0,0);tick(pending,2000);
-  check(!pending.link.automatic);pending.cb.onConnectionStateChange(pending.link,133,0);tick(pending,4000);
+  check(!pending.machine.confirmed&&!pending.searching()&&!pending.registering());
+  ScanCallback previous=pending.scan;
+  previous.onScanResult(1,signal(new BluetoothDevice("99:22:33:44:55:66")));
+  previous.onScanResult(1,new ScanResult(){
+   boolean isConnectable(){return false;}BluetoothDevice getDevice(){return nearby;}
+  });
+  check(pending.scan==previous&&pending.link==null);
+  BluetoothDevice freshDevice=new BluetoothDevice(nearby.address);
+  reappear(pending,freshDevice);
+  pending.cb.onConnectionStateChange(registered,0,0);
+  check(pending.link!=null);
+  pending.cb.onConnectionStateChange(pending.link,133,0);tick(pending,4000);
   check(pending.reacquiring!=null);pending.scan.onScanFailed(2);tick(pending,350);
-  check(pending.link.automatic&&pending.link.dev.address.equals(stale.dev.address));
+  check(pending.link==null&&pending.scan==null);
+  tick(pending,8000);ScanCallback expired=pending.scan;
+  tick(pending,30000);check(pending.link==null&&pending.scan==null);
+  tick(pending,15000);check(pending.scan!=null&&pending.scan!=expired);
+  expired.onScanResult(1,signal(freshDevice));check(pending.link==null);
+  reappear(pending,freshDevice);BluetoothGatt back=first(pending);
+  frame(pending,back.rx,info);check(pending.machine.confirmed&&pending.attempt==0);
+  Radio cold=new Radio(pending.app);tick(cold,0);reappear(cold,freshDevice);
+  BluetoothGatt impostor=first(cold);frame(cold,impostor.rx,notification(40521,"J15DIFFERENT1"));
+  check(!cold.machine.confirmed&&impostor.closed&&cold.identity.equals(pending.identity));
+  tick(cold,2000);ScanCallback cancelled=cold.scan;cold.forget();
+  cancelled.onScanResult(1,signal(freshDevice));tick(cold,30000);
+  check(cold.scan==null&&cold.link==null&&cold.saved.isEmpty());
+  System.out.println("PASS saved address rescan, timeout, scan error, stale events, cold boot, identity and forget");
   pending=client();tick(pending,Radio.FIRST_LINK_MS);tick(pending,2000);scan=pending.scan;
   for(int i=0;i<11;i++){
    tick(pending,7500);check(scan==pending.scan&&pending.registering()&&pending.link==null);
@@ -297,12 +342,12 @@ public class TestRadio {
   pending.cb.onConnectionStateChange(denied,0,2);
   for(int i=0;i<120;i++)tick(pending,1000);
   check(stopped.equals(pending.line)&&pending.scan==null&&pending.link==null&&pending.saved.isEmpty());
-  pending.choose(nearby.address);tick(pending,Radio.SCAN_DRAIN_MS);check(pending.link!=null&&pending.linkFailures==0);
+  pending.choose(nearby.address);reappear(pending,nearby);check(pending.link!=null&&pending.linkFailures==0);
   tick(pending,22000);check(!pending.link.closed);
   BluetoothGatt late=first(pending);frame(pending,late.rx,info);check(pending.machine.confirmed);
   pending=client();pending.cb.onConnectionStateChange(pending.link,133,0);tick(pending,2000);
   pending.scan.onScanResult(1,signal(nearby));check(pending.link==null);tick(pending,350);
-  check(pending.link.automatic);
+  check(!pending.link.automatic);
   pending.cb.onConnectionStateChange(pending.link,62,0);tick(pending,60000);
   check(!pending.registering()&&pending.line.contains("(133)")&&pending.line.contains("(62)"));
   pending=client();tick(pending,Radio.FIRST_LINK_MS);tick(pending,2000);scan=pending.scan;
@@ -312,11 +357,11 @@ public class TestRadio {
   // A recovered radio link still has its own service/MTU retry budget.
   pending=client();tick(pending,Radio.FIRST_LINK_MS);tick(pending,2000);pending.scan.onScanResult(1,signal(nearby));tick(pending,350);
   pending.cb.onConnectionStateChange(pending.link,0,2);tick(pending,10000);
-  check(pending.registering());tick(pending,4000);BluetoothGatt last=pending.link;
+  check(pending.registering());tick(pending,4000);reappear(pending,nearby);BluetoothGatt last=pending.link;
   pending.cb.onConnectionStateChange(last,0,2);pending.cb.onMtuChanged(last,185,0);
   check(last.setup.equals("MS"));pending.cb.onServicesDiscovered(last,0);
   enabled(pending,last.rx);sent(pending);frame(pending,last.rx,info);check(pending.machine.confirmed);
-  System.out.println("PASS direct timeout, exact-address scan, autoConnect, saved reconnect, no signal, cancellation, stale callback");
+  System.out.println("PASS direct timeout, exact-address scan, direct only, saved reconnect, no signal, cancellation, stale callback");
   // In 1.8.0 even a valid connection arriving at 14s had half a second
   // left for discovery. Each transition now starts its own timeout.
   Radio r=client();BluetoothGatt g=r.link;
@@ -339,7 +384,7 @@ public class TestRadio {
    check(g.closed&&r.registering()&&r.retryChoice==g.dev&&r.saved.isEmpty());
    tick(r,2000);
    if(fault==0){r.scan.onScanResult(1,signal(g.dev));tick(r,Radio.SCAN_DRAIN_MS);check(!r.link.automatic);BluetoothGatt f=first(r);frame(r,f.rx,info);check(r.machine.confirmed);continue;}
-   BluetoothGatt fresh=r.link;check(fresh!=g&&fresh.dev==g.dev);
+   reappear(r,g.dev);BluetoothGatt fresh=r.link;check(fresh!=g&&fresh.dev==g.dev);
    r.cb.onMtuChanged(g,185,0);r.cb.onServicesDiscovered(g,0);
    check(fresh.setup.isEmpty()&&r.mtu==23);
    r.cb.onConnectionStateChange(fresh,0,2);check(fresh.setup.equals("M"));
@@ -360,7 +405,7 @@ public class TestRadio {
   r=client();g=r.link;g.acceptServices=false;r.cb.onConnectionStateChange(g,0,2);
   check(g.closed&&r.registering());r.cancelRegistration();tick(r,30000);check(r.link==null);
   r=client();g=r.link;g.acceptMtu=false;r.cb.onConnectionStateChange(g,0,2);r.cb.onServicesDiscovered(g,0);
-  check(g.closed&&r.registering()&&g.trace.isEmpty());tick(r,2000);
+  check(g.closed&&r.registering()&&g.trace.isEmpty());tick(r,2000);reappear(r,g.dev);
   g=r.link;g.acceptMtu=false;r.cb.onConnectionStateChange(g,0,2);
   check(g.setup.equals("MS"));r.cb.onServicesDiscovered(g,0);tick(r,60000);
   check(g.closed&&r.link==null&&!r.registering()&&!r.machine.confirmed);
@@ -370,7 +415,7 @@ public class TestRadio {
   // Only an intact notification can establish a conservative payload limit.
   for(boolean fragmented:new boolean[]{false,true}){
    r=client();g=r.link;r.cb.onConnectionStateChange(g,0,2);r.cb.onServicesDiscovered(g,0);
-   tick(r,4000);tick(r,2000);g=r.link;r.cb.onConnectionStateChange(g,0,2);
+   tick(r,4000);tick(r,2000);reappear(r,g.dev);g=r.link;r.cb.onConnectionStateChange(g,0,2);
    tick(r,1800);r.cb.onServicesDiscovered(g,0);tick(r,4000);
    check(g.setup.equals("MS")&&r.mtu==23);enabled(r,g.rx);sent(r);trace(g,"FFE2 8100");
    frame(r,g.rx,ack);check(!r.machine.confirmed&&r.mtu==23);
@@ -421,7 +466,7 @@ public class TestRadio {
   r=client();g=first(r);frame(r,g.rx,ack);check(!r.machine.confirmed&&r.saved.isEmpty());
   check(!r.send(Studio.packet(8002)));tick(r,5000);enabled(r,g.aux);sent(r);tick(r,1200);
   trace(g,"FFE2 8100 FFE3 8100");tick(r,3800);check(g.closed&&r.link==null);
-  tick(r,649);check(r.link==null);tick(r,1);check(r.link.getDevice()==g.getDevice());
+  tick(r,649);check(r.link==null);tick(r,1);reappear(r,g.dev);check(r.link.getDevice()==g.getDevice());
   BluetoothGatt warm=discover(r);enabled(r,warm.rx);enabled(r,warm.aux);sent(r);
   trace(warm,"FFE2 FFE3 8100");
   r.cb.onCharacteristicChanged(g,g.rx,info);check(!r.machine.confirmed);
@@ -439,7 +484,7 @@ public class TestRadio {
 
   r=client();r.link.tx.props=8;r.link.aux=null;g=discover(r);enabled(r,g.rx);sent(r);tick(r,5000);
   read(r,true);sent(r);tick(r,1200);trace(g,"FFE2 8100+response read 8100+response");tick(r,3800);
-  check(r.line.contains("C7")||r.fastNext);tick(r,650);warm=discover(r);enabled(r,warm.rx);enabled(r,warm.aux);sent(r);
+  check(r.line.contains("C7")||r.fastNext);tick(r,650);reappear(r,g.dev);warm=discover(r);enabled(r,warm.rx);enabled(r,warm.aux);sent(r);
   tick(r,5000);read(r,true);sent(r);tick(r,5000);tick(r,20000);
   check(r.link==null&&r.line.contains("C7")&&!r.machine.confirmed&&r.saved.isEmpty());
 
@@ -456,9 +501,9 @@ public class TestRadio {
 
   // Same-device recovery also works after a previously successful registration.
   r=client();g=first(r);frame(r,g.rx,info);String id=r.identity;
-  r.cb.onConnectionStateChange(g,0,0);tick(r,2000);g=first(r);
+  r.cb.onConnectionStateChange(g,0,0);tick(r,2000);reappear(r,g.dev);g=first(r);
   tick(r,5000);read(r,true);r.cb.onDescriptorWrite(g,g.aux.d,5);sent(r);tick(r,1200);sent(r);
-  tick(r,5000);check(r.fastNext);tick(r,650);warm=discover(r);
+  tick(r,5000);check(r.fastNext);tick(r,650);reappear(r,g.dev);warm=discover(r);
   check(warm.dev==g.dev);enabled(r,warm.rx);enabled(r,warm.aux);sent(r);frame(r,warm.aux,info);
   check(r.machine.confirmed&&id.equals(r.identity));trace(warm,"FFE2 FFE3 8100");
 
