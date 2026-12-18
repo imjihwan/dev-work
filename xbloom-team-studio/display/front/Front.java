@@ -356,7 +356,7 @@ public final class Front extends Activity {
   writer.println(prefix+"CoffeeDesk BLE="+radio.line+" mtu="+radio.mtu+" confirmed="+m.confirmed);
   writer.println(prefix+"CoffeeDesk voiceReady="+voiceReady+" voiceStarted="+(voiceStream!=0));
  }
- public void onResume(){super.onResume();visible=true;immersive();updatePanel();arm(this);ui.removeCallbacks(loop);ui.post(loop);push(true);cards.resume();remote.resume();}
+ public void onResume(){super.onResume();visible=true;immersive();updatePanel();arm(this);ui.removeCallbacks(loop);ui.post(loop);push(true);cards.resume();remote.resume();updates.resume();}
  public void onPause(){
   visible=false;cards.pause();ui.removeCallbacks(loop);
   if(voice!=null&&voiceStream!=0){voice.stop(voiceStream);voiceStream=0;}

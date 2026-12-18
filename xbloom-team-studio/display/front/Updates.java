@@ -43,30 +43,109 @@ final class Updates {
   state=phase;message=msg;
   if(app.visible)app.push(false);
  }
- void close(){epoch++;worker.shutdownNow();}
+ // Silent metadata only. The BLE loop never waits for this job and a
+ // manual action supersedes its result. No download or installer on timers.
+ final Runnable timer=this::automatic;
+ final android.net.ConnectivityManager.NetworkCallback changes=new android.net.ConnectivityManager.NetworkCallback(){
+  public void onAvailable(android.net.Network n){
+   app.ui.post(()->{if(!closed && retryNeeded)schedule(3500);});
+  }
+ };
+ boolean listening,closed,inFlight,retryNeeded=true;
+ long nextCheck;
+ int failures;
+ void schedule(long delay){
+  app.ui.removeCallbacks(timer);
+  if(!closed&&app.visible)app.ui.postDelayed(timer,Math.max(0,delay));
+ }
+ void resume(){
+  if(!listening)try{
+   app.getSystemService(android.net.ConnectivityManager.class).registerDefaultNetworkCallback(changes);
+   listening=true;
+  }catch(RuntimeException ignored){} // Not required for periodic checks.
+  long left=nextCheck-android.os.SystemClock.elapsedRealtime();
+  schedule(retryNeeded?4500:Math.max(4500,left));
+ }
+ void automatic(){
+  if(closed||!app.visible)return;
+  if(inFlight||blocked()||working()||app.preparing||!app.hasWindowFocus()||
+     state.equals("installing")||state.equals("ready")||state.equals("available")){
+   schedule(30000);return;
+  }
+  final int at=epoch;
+  inFlight=true;
+  worker.execute(()->{
+   try{
+    FrontRelease result=FrontRelease.check();
+    app.ui.post(()->{
+     inFlight=false;
+     if(closed)return;
+     if(at!=epoch)return;
+     if(blocked()||app.preparing||!app.visible||!app.hasWindowFocus()){schedule(30000);return;}
+     received(result);
+    });
+   }catch(Exception e){
+    app.ui.post(()->{
+     inFlight=false;
+     if(closed)return;
+     if(at!=epoch)return;
+     retryLater();
+    });
+   }
+  });
+ }
+ void received(FrontRelease release){
+  next=FrontRelease.number(release.version)>FrontRelease.number(current.versionName)?release:null;
+  retryNeeded=false;failures=0;
+  nextCheck=android.os.SystemClock.elapsedRealtime()+6*3600000L;
+  schedule(6*3600000L);
+  if(next!=null)show("available","새 버전을 사용할 수 있어요.");
+  else show("current","최신 버전을 사용 중입니다.");
+ }
+ void retryLater(){
+  retryNeeded=true;
+  schedule(Math.min(900000L,30000L<<Math.min(5,failures++)));
+ }
+ void close(){
+  closed=true;epoch++;app.ui.removeCallbacks(timer);
+  if(listening)try{app.getSystemService(android.net.ConnectivityManager.class).unregisterNetworkCallback(changes);}catch(RuntimeException ignored){}
+  worker.shutdownNow();
+ }
  void cancel(){
   if(!working())return;
-  epoch++;next=null;show("idle","");
+  epoch++;next=null;show("idle","");schedule(60000);
  }
- void post(int token,Runnable action){app.ui.post(()->{if(epoch==token)action.run();});}
+ long checkFeedbackUntil;
+ void post(int token,Runnable action){
+  app.ui.post(()->{
+   if(epoch!=token)return;
+   // Keep the checking indication perceptible even for immediate DNS failures.
+   long ms=checkFeedbackUntil-android.os.SystemClock.elapsedRealtime();
+   if(state.equals("checking")&&ms>0)app.ui.postDelayed(()->{if(epoch==token)action.run();},ms);
+   else action.run();
+  });
+ }
  void fail(int token,Exception e){
   String why=e instanceof FrontRelease.Invalid?e.getMessage():e instanceof JSONException?
-    "버전 목록을 읽을 수 없습니다.":"핫스팟과 인터넷 연결을 확인한 뒤 다시 시도하세요.";
-  post(token,()->{next=null;show("error",why);});
+    "버전 목록을 읽을 수 없습니다.":NetworkHints.message(e);
+  post(token,()->{
+   boolean check=state.equals("checking");
+   if(check)retryLater();
+   next=null;show("error",why+(check&&e instanceof IOException&&!(e instanceof FrontRelease.Invalid)?" "+NetworkHints.status(app):""));
+  });
  }
  void act(String op){
   if(op.equals("updateCancel")){cancel();return;}
   if(blocked()||working()||!app.visible||!app.hasWindowFocus()||state.equals("installing"))return;
   if(op.equals("updateWifi")){app.open(Settings.ACTION_WIFI_SETTINGS);return;}
   if(op.equals("updateCheck")){
+   checkFeedbackUntil=android.os.SystemClock.elapsedRealtime()+650;
    int token=++epoch;next=null;progress=0;show("checking","새 버전을 확인하고 있어요.");
    worker.execute(()->{
     try{
      FrontRelease result=FrontRelease.check();
      post(token,()->{
-      next=result;
-      if(FrontRelease.number(result.version)>FrontRelease.number(current.versionName))show("available","새 버전을 사용할 수 있어요.");
-      else show("current","최신 버전을 사용 중입니다.");
+      received(result);
      });
     }catch(Exception e){fail(token,e);}
    });

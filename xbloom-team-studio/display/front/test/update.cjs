@@ -12,6 +12,8 @@ const {chromium}=require('playwright'),path=require('path'),{pathToFileURL}=requ
   await put({state:'idle'});await p.evaluate(()=>go('manage'));await tap('software')
   await tap('updateWifi');await tap('updateCheck')
   await put({state:'checking'});await tap('updateCancel')
+  await put({state:'error',message:'서버 이름을 찾지 못했습니다 (DNS).'})
+  assert(await p.locator('[data-do=appInfo]').isVisible())
   await put({state:'available',latest:'1.10.0',size:7800000,notes:'<img src=x onerror=alert(1)>'})
   assert.equal(await p.locator('.releaseNotes img').count(),0);await tap('updateDownload')
   await put({state:'downloading',percent:73});assert.equal(await p.locator('progress').getAttribute('value'),'73')

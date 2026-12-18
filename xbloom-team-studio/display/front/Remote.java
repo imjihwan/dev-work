@@ -43,16 +43,8 @@ final class Remote {
   else schedule(30000);
  }
  void signIn(){
-  if(!network()){app.toast("인터넷을 연결한 후 다시 시도하세요");return;}
   epoch++;active=false;
   try{connect(true);}catch(RuntimeException ignored){cancelLogin();app.toast("로그인 화면을 열 수 없습니다");}
- }
- boolean network(){
-  try{
-   android.net.ConnectivityManager cm=app.getSystemService(android.net.ConnectivityManager.class);
-   android.net.NetworkCapabilities c=cm.getNetworkCapabilities(cm.getActiveNetwork());
-   return c!=null&&c.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET);
-  }catch(RuntimeException ignored){return false;}
  }
  void disable(){
   ++epoch;drop();active=false;
@@ -116,6 +108,43 @@ final class Remote {
   settings.setMixedContentMode(android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW);
   settings.setSaveFormData(false);
   w.setWebViewClient(new android.webkit.WebViewClient(){
+   private void loginError(String reason){
+    if(w!=browser||stopped)return;
+    app.ui.post(()->{
+     if(w!=browser||stopped)return;
+     String detail=reason+"\n\n"+NetworkHints.status(app);
+     if(!interactive){drop();state=detail;success=0;return;}
+     drop();
+     if(prefs.contains("token"))schedule(30000);
+     if(!app.visible||app.isFinishing())return;
+     new AlertDialog.Builder(app).setTitle("팀 스튜디오에 접속하지 못했습니다")
+      .setMessage(detail).setPositiveButton("다시 시도",(d,i)->signIn())
+      .setNegativeButton("Wi-Fi 설정",(d,i)->app.open(android.provider.Settings.ACTION_WIFI_SETTINGS))
+      .setNeutralButton("앱 설정",(d,i)->app.action("appInfo","")).show();
+    });
+   }
+   public void onReceivedError(android.webkit.WebView v,android.webkit.WebResourceRequest r,android.webkit.WebResourceError error){
+    if(!r.isForMainFrame())return;
+    int code=error.getErrorCode();
+    String text=String.valueOf(error.getDescription());
+    if(text.contains("ERR_INTERNET_DISCONNECTED"))loginError("인터넷 연결이 끊겼습니다.");
+    else if(text.contains("ERR_NETWORK_ACCESS_DENIED")||text.contains("ERR_ACCESS_DENIED"))loginError("네트워크 접근이 거부되었습니다.");
+    else if(code==ERROR_HOST_LOOKUP)loginError("로그인 서버 이름을 찾지 못했습니다 (DNS).");
+    else if(code==ERROR_TIMEOUT)loginError("로그인 서버 응답 시간이 초과됐습니다.");
+    else if(code==ERROR_FAILED_SSL_HANDSHAKE)loginError("보안 연결 실패 · 인증서와 기기 시간을 확인하세요.");
+    else loginError("로그인 페이지 연결 실패 (WebView "+code+")");
+   }
+   public void onReceivedSslError(android.webkit.WebView v,android.webkit.SslErrorHandler h,android.net.http.SslError error){
+    h.cancel();
+    if(error.getUrl()!=null&&error.getUrl().equals(w.getUrl()))loginError("인증서 검증 실패 · 기기 날짜와 시간을 확인하세요.");
+   }
+   public void onReceivedHttpError(android.webkit.WebView v,android.webkit.WebResourceRequest r,android.webkit.WebResourceResponse response){
+    // The private site's 401 body IS the interactive sign-in page.
+    if(!r.isForMainFrame())return;
+    int code=response.getStatusCode();
+    if(code==401&&!interactive)needsLogin=true;
+    if(code>=500||code==429)loginError("로그인 서버 응답 오류 (HTTP "+code+")");
+   }
    public boolean shouldOverrideUrlLoading(android.webkit.WebView v,android.webkit.WebResourceRequest r){
     android.net.Uri uri=r.getUrl();String host=uri.getHost();
     return !"https".equals(uri.getScheme())||host==null||
@@ -193,10 +222,6 @@ final class Remote {
  void tick(){
   if(stopped||active||!app.visible||!prefs.contains("token"))return;
   if(dialog!=null)return;
-  if(!network()){
-   state="오프라인 · 연결되면 자동 전송";success=0;
-   schedule(15000);return;
-  }
   if(!ready){
    if(app.m.locked()||app.preparing){schedule(15000);return;}
    try{connect(false);}catch(RuntimeException ignored){}
