@@ -26,186 +26,94 @@ final class Remote {
  Remote(Front owner){
   app=owner;
   prefs=owner.getSharedPreferences("front.diagnostics",0);
+  if(!prefs.getBoolean("legacySessionRemoved",false))try{
+   // Only the legacy login used cookies in this app's private WebView profile.
+   android.webkit.CookieManager.getInstance().removeAllCookies(done->{
+    android.webkit.CookieManager.getInstance().flush();
+    prefs.edit().putBoolean("legacySessionRemoved",true).apply();
+   });
+  }catch(RuntimeException ignored){/* A missing WebView must not prevent launch. */}
  }
- void close(){stopped=true;epoch++;drop();app.ui.removeCallbacks(timer);worker.shutdownNow();}
+ void close(){stopped=true;epoch++;worker.shutdownNow();app.ui.removeCallbacks(timer);}
  void resume(){if(!active)schedule(750);}
  void schedule(long ms){
   app.ui.removeCallbacks(timer);
   if(!stopped && app.visible && prefs.contains("token"))app.ui.postDelayed(timer,ms);
  }
- void clearSession(){
-  android.webkit.CookieManager.getInstance().removeAllCookies(null);
-  android.webkit.WebStorage.getInstance().deleteAllData();
- }
- void cancelLogin(){
-  drop();
-  if(!prefs.contains("token"))clearSession();
-  else schedule(30000);
- }
- void signIn(){
-  epoch++;active=false;
-  try{connect(true);}catch(RuntimeException ignored){cancelLogin();app.toast("로그인 화면을 열 수 없습니다");}
- }
  void disable(){
-  ++epoch;drop();active=false;
-  clearSession();
-  success=0;failures=0;lastEvent=ackId=result="";
+  ++epoch;active=false;success=0;failures=0;lastEvent=ackId=result="";
   app.ui.removeCallbacks(timer);
-  prefs.edit().clear().apply();
+  prefs.edit().remove("token").remove("code").apply();
   state="연동 해제";app.toast(state);
  }
  void show(){
-  if(!prefs.contains("token")&&!ready){
-   new AlertDialog.Builder(app).setTitle("팀 스튜디오 로그인")
-    .setMessage("비공개 사이트에 접근할 수 있는 계정으로 로그인하세요. 이 기기에 로그인 세션이 유지됩니다. 공용 기기에는 전용 계정을 권장합니다.")
-    .setNegativeButton("취소",null).setPositiveButton("로그인",(d,v)->signIn()).show();
-  }else prompt();
+  if(!prefs.contains("token")){prompt();return;}
+  boolean pending=prefs.contains("code");
+  new AlertDialog.Builder(app).setTitle(pending?"연결 코드 확인 중":"팀 스튜디오 · 원격 진단")
+    .setMessage(state+"\n\n연결 상태와 최근 블루투스 기록 최대 192건을 공유합니다. 이 기기에서 해제해도 서버의 기록은 관리자가 삭제할 때까지 남습니다.")
+    .setPositiveButton("닫기",null)
+    .setNeutralButton("지금 확인",(d,v)->{if(!active)schedule(0);})
+    .setNegativeButton(pending?"연동 취소":"이 기기에서 해제",(d,v)->disable()).show();
  }
  void prompt(){
-  AlertDialog.Builder box=new AlertDialog.Builder(app).setTitle("팀 스튜디오 · 원격 진단");
-  if(prefs.contains("token")){
-   box.setNeutralButton("다시 로그인",(d,v)->signIn()).setMessage((needsLogin?"다시 로그인하세요":state)+"\n\n연결 상태와 최근 블루투스 기록 최대 192건을 공유합니다. 기기에서 해제해도 서버의 마지막 기록은 관리자 화면에서 삭제할 때까지 남습니다.")
-     .setPositiveButton("확인",null).setNegativeButton("이 기기에서 해제",(d,v)->disable()).show();
-   return;
-  }
   EditText input=new EditText(app);
   input.setHint("12자리 연결 코드");
+  input.setSingleLine(true);
   input.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS|InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
-  box.setView(input).setMessage("디스플레이 관리에서 발급한 코드를 입력하세요. 관리자에게 연결 상태와 최근 BLE 기록을 전송하고 대기 중 검색·재연결·업데이트 확인을 허용합니다. 추출과 설치는 원격으로 실행할 수 없습니다.")
-    .setOnCancelListener(d->cancelLogin()).setNegativeButton("취소",(d,v)->cancelLogin()).setPositiveButton("연동",(d,v)->{
-      String code=input.getText().toString().replaceAll("[\\s-]","").toUpperCase(Locale.ROOT);
-      if(!code.matches("[A-F0-9]{12}")){app.toast("12자리 코드를 확인하세요");prompt();return;}
-      String token=(UUID.randomUUID().toString()+UUID.randomUUID()).replace("-","");
-      prefs.edit().putString("token",token).putString("code",code).apply();
-      state="기기 인증 중";app.toast(state);schedule(0);
-    }).show();
- }
- // Transport is isolated from the kiosk WebView and its native bridge.
- // Android retains the sign-in session. No cookie or account token is exported.
- static final String ORIGIN="https://xbloom-team-studio-jh.plucky-clock-3869.chatgpt.site";
- static final String LOGIN=ORIGIN+"/api/front-login";
- android.webkit.WebView browser;
- android.app.Dialog dialog;
- boolean ready,needsLogin;
- android.webkit.WebMessagePort channel;
- Runnable timeout;
- void drop(){
-  if(timeout!=null)app.ui.removeCallbacks(timeout);
-  timeout=null;
-  if(channel!=null)try{channel.close();}catch(Exception ignored){}
-  channel=null;
-  if(dialog!=null){dialog.setOnDismissListener(null);dialog.dismiss();dialog=null;}
-  if(browser!=null){browser.stopLoading();browser.destroy();browser=null;}
-  ready=false;
- }
- void connect(boolean interactive){
-  drop();
-  final android.webkit.WebView w=new android.webkit.WebView(app);
-  browser=w;
-  android.webkit.WebSettings settings=w.getSettings();
-  settings.setJavaScriptEnabled(true);settings.setDomStorageEnabled(true);
-  settings.setAllowFileAccess(false);settings.setAllowContentAccess(false);
-  settings.setMixedContentMode(android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW);
-  settings.setSaveFormData(false);
-  w.setWebViewClient(new android.webkit.WebViewClient(){
-   private void loginError(String reason){
-    if(w!=browser||stopped)return;
-    app.ui.post(()->{
-     if(w!=browser||stopped)return;
-     String detail=reason+"\n\n"+NetworkHints.status(app);
-     if(!interactive){drop();state=detail;success=0;return;}
-     drop();
-     if(prefs.contains("token"))schedule(30000);
-     if(!app.visible||app.isFinishing())return;
-     new AlertDialog.Builder(app).setTitle("팀 스튜디오에 접속하지 못했습니다")
-      .setMessage(detail).setPositiveButton("다시 시도",(d,i)->signIn())
-      .setNegativeButton("Wi-Fi 설정",(d,i)->app.open(android.provider.Settings.ACTION_WIFI_SETTINGS))
-      .setNeutralButton("앱 설정",(d,i)->app.action("appInfo","")).show();
-    });
-   }
-   public void onReceivedError(android.webkit.WebView v,android.webkit.WebResourceRequest r,android.webkit.WebResourceError error){
-    if(!r.isForMainFrame())return;
-    int code=error.getErrorCode();
-    String text=String.valueOf(error.getDescription());
-    if(text.contains("ERR_INTERNET_DISCONNECTED"))loginError("인터넷 연결이 끊겼습니다.");
-    else if(text.contains("ERR_NETWORK_ACCESS_DENIED")||text.contains("ERR_ACCESS_DENIED"))loginError("네트워크 접근이 거부되었습니다.");
-    else if(code==ERROR_HOST_LOOKUP)loginError("로그인 서버 이름을 찾지 못했습니다 (DNS).");
-    else if(code==ERROR_TIMEOUT)loginError("로그인 서버 응답 시간이 초과됐습니다.");
-    else if(code==ERROR_FAILED_SSL_HANDSHAKE)loginError("보안 연결 실패 · 인증서와 기기 시간을 확인하세요.");
-    else loginError("로그인 페이지 연결 실패 (WebView "+code+")");
-   }
-   public void onReceivedSslError(android.webkit.WebView v,android.webkit.SslErrorHandler h,android.net.http.SslError error){
-    h.cancel();
-    if(error.getUrl()!=null&&error.getUrl().equals(w.getUrl()))loginError("인증서 검증 실패 · 기기 날짜와 시간을 확인하세요.");
-   }
-   public void onReceivedHttpError(android.webkit.WebView v,android.webkit.WebResourceRequest r,android.webkit.WebResourceResponse response){
-    // The private site's 401 body IS the interactive sign-in page.
-    if(!r.isForMainFrame())return;
-    int code=response.getStatusCode();
-    if(code==401&&!interactive)needsLogin=true;
-    if(code>=500||code==429)loginError("로그인 서버 응답 오류 (HTTP "+code+")");
-   }
-   public boolean shouldOverrideUrlLoading(android.webkit.WebView v,android.webkit.WebResourceRequest r){
-    android.net.Uri uri=r.getUrl();String host=uri.getHost();
-    return !"https".equals(uri.getScheme())||host==null||
-      !(host.equals(android.net.Uri.parse(ORIGIN).getHost())||host.equals("chatgpt.com")||host.endsWith(".chatgpt.com")||
-       host.equals("openai.com")||host.endsWith(".openai.com")||host.equals("accounts.google.com")||host.equals("login.microsoftonline.com")||host.equals("appleid.apple.com"));
-   }
-   public void onPageFinished(android.webkit.WebView v,String url){
-    if(w!=browser)return;
-    if(!LOGIN.equals(url)||!LOGIN.equals(w.getUrl())){
-     if(!interactive&&url.startsWith("https://"))needsLogin=true;
-     return;
-    }
-    w.evaluateJavascript("window.frontReady===true",value->{
-     if(w!=browser||!"true".equals(value)||!LOGIN.equals(w.getUrl()))return;
-     ready=true;needsLogin=false;
-     if(interactive){
-      dialog.setOnDismissListener(null);
-      ((android.view.ViewGroup)w.getParent()).removeView(w);dialog.dismiss();dialog=null;
-      if(prefs.contains("token"))schedule(0);else prompt();
-     }else if(!active)schedule(0);
-    });
-   }
-   public boolean onRenderProcessGone(android.webkit.WebView v,android.webkit.RenderProcessGoneDetail d){
-    if(browser==w){drop();active=false;schedule(30000);}
-    return true;
-   }
+  input.setImportantForAutofill(android.view.View.IMPORTANT_FOR_AUTOFILL_NO);
+  input.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_DONE | android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
+  input.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.AllCaps(),new android.text.InputFilter.LengthFilter(32)});
+  AlertDialog box=new AlertDialog.Builder(app).setTitle("팀 스튜디오 연결")
+    .setView(input).setMessage("휴대폰에서 팀 스튜디오의 ‘디스플레이 관리’를 열고 발급한 코드를 5분 안에 입력하세요.\n\n관리자와 기기 상태 및 최근 BLE 기록을 공유하고 대기 중 검색·재연결·업데이트 확인을 허용합니다. 추출과 설치는 원격으로 실행할 수 없습니다.")
+    .setNegativeButton("취소",null).setPositiveButton("연동",null).create();
+  box.show();
+  android.widget.Button submit=box.getButton(AlertDialog.BUTTON_POSITIVE);
+  submit.setOnClickListener(v->{
+   String code=input.getText().toString().replaceAll("[\\s-]","").toUpperCase(Locale.ROOT);
+   if(!code.matches("[A-F0-9]{12}")){input.setError("숫자와 A~F로 된 12자리를 확인하세요");return;}
+   submit.setEnabled(false);box.dismiss();
+   String token=(UUID.randomUUID().toString()+UUID.randomUUID()).replace("-","");
+   ++epoch;success=0;failures=0;active=false;lastEvent=ackId=result="";
+   prefs.edit().putString("token",token).putString("code",code).apply();
+   state="연결 코드 확인 중";app.toast(state);schedule(0);
   });
-  if(interactive){
-   dialog=new android.app.Dialog(app,android.R.style.Theme_DeviceDefault_Light_NoActionBar);
-   dialog.setContentView(w);dialog.setOnDismissListener(d->cancelLogin());dialog.show();
-  }
-  w.loadUrl(LOGIN);
+  input.setOnEditorActionListener((v,id,e)->{
+   if(id!=android.view.inputmethod.EditorInfo.IME_ACTION_DONE)return false;
+   submit.performClick();return true;
+  });
  }
- void send(int generation,long start,String last,boolean pairing,boolean continuous,String body){
-  if(generation!=epoch||stopped)return;
+ // No web sign-in, user cookies or site-wide credentials. Only the device key
+ // and (during enrollment) the owner's short-lived code leave the panel.
+ static final String ENDPOINT="https://coffeedesk-front-sync.plucky-clock-3869.chatgpt.site/v1/sync";
+ static JSONObject exchange(String body)throws Exception{
+  byte[] payload=body.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+  if(payload.length>65536)throw new IOException("oversize");
+  javax.net.ssl.HttpsURLConnection c=(javax.net.ssl.HttpsURLConnection)new java.net.URL(ENDPOINT).openConnection();
   try{
-   if(!ready||browser==null||!LOGIN.equals(browser.getUrl()))throw new IOException();
-   android.webkit.WebMessagePort[] ports=browser.createWebMessageChannel();
-   channel=ports[0];
-   timeout=()->{
-    if(channel!=ports[0])return;
-    drop();finish(generation,start,last,pairing,continuous,null,true);
-   };
-   app.ui.postDelayed(timeout,12000);
-   channel.setWebMessageCallback(new android.webkit.WebMessagePort.WebMessageCallback(){
-    public void onMessage(android.webkit.WebMessagePort port,android.webkit.WebMessage message){
-     if(channel!=ports[0])return;
-     app.ui.removeCallbacks(timeout);timeout=null;
-     channel=null;port.close();
-     String data=message.getData();
-     JSONObject reply=null;boolean failed=false;
-     if(!"revoked".equals(data)){
-      try{reply=new JSONObject(data);failed=!reply.optBoolean("ok");}
-      catch(Exception e){failed=true;}
-     }
-     if(failed){needsLogin="login".equals(data);drop();}
-     finish(generation,start,last,pairing,continuous,reply,failed);
+   c.setInstanceFollowRedirects(false);c.setUseCaches(false);
+   c.setConnectTimeout(7000);c.setReadTimeout(13000);
+   c.setRequestMethod("POST");c.setDoOutput(true);
+   c.setRequestProperty("Content-Type","application/json");
+   c.setRequestProperty("Accept","application/json");
+   c.setFixedLengthStreamingMode(payload.length);
+   try(OutputStream out=c.getOutputStream()){out.write(payload);}
+   int status=c.getResponseCode();
+   if((status!=200&&status!=401)||c.getContentType()==null||
+      !c.getContentType().startsWith("application/json"))throw new IOException("relay unavailable");
+   ByteArrayOutputStream buf=new ByteArrayOutputStream();
+   try(InputStream in=status==401?c.getErrorStream():c.getInputStream()){
+    if(in==null)throw new IOException("missing response");
+    byte[] bytes=new byte[512];int n;
+    while((n=in.read(bytes))!=-1){
+     if(buf.size()+n>2048)throw new IOException("oversize reply");
+     buf.write(bytes,0,n);
     }
-   });
-   browser.postWebMessage(new android.webkit.WebMessage(body,new android.webkit.WebMessagePort[]{ports[1]}),android.net.Uri.parse(ORIGIN));
-  }catch(Exception e){drop();finish(generation,start,last,pairing,continuous,null,true);}
+   }
+   JSONObject reply=new JSONObject(buf.toString("UTF-8"));
+   if(status==401&&reply.optBoolean("revoked"))return null;
+   if(status!=200||!reply.optBoolean("ok"))throw new IOException("sync failed");
+   return reply;
+  }finally{c.disconnect();}
  }
  boolean busy(){
   return !app.visible||!app.hasWindowFocus()||app.preparing||app.updates.blocked()||
@@ -221,13 +129,6 @@ final class Remote {
  }
  void tick(){
   if(stopped||active||!app.visible||!prefs.contains("token"))return;
-  if(dialog!=null)return;
-  if(!ready){
-   if(app.m.locked()||app.preparing){schedule(15000);return;}
-   try{connect(false);}catch(RuntimeException ignored){}
-   failures=Math.min(failures+1,5);state="서버 연결 대기 · 자동 재시도";
-   schedule(Math.min(120000,5000L<<failures));return;
-  }
   final int generation=epoch;
   final long start=SystemClock.elapsedRealtime();
   final String token=prefs.getString("token",""),code=prefs.getString("code","");
@@ -247,8 +148,8 @@ final class Remote {
    worker.execute(()->{
     try{
      if(copy!=null)body.getJSONObject("panel").put("events",new JSONArray(copy));
-     String data=body.toString();
-     app.ui.post(()->send(generation,start,last,!code.isEmpty(),continuous,data));
+     JSONObject response=exchange(body.toString());
+     app.ui.post(()->finish(generation,start,last,!code.isEmpty(),continuous,response,false));
     }catch(Exception e){app.ui.post(()->finish(generation,start,last,false,false,null,true));}
    });
   }catch(Exception e){active=false;schedule(30000);}
@@ -258,15 +159,20 @@ final class Remote {
   active=false;
   if(failed){
    state="서버 연결 대기 · 자동 재시도";
+   if(prefs.contains("code")&&failures==0&&app.visible)app.toast("연결 대기 중 · 인터넷이 연결되면 다시 시도합니다");
    failures=Math.min(failures+1,5);
    schedule(Math.min(120000,5000L<<failures));return;
   }
   if(reply==null){
    boolean pending=prefs.contains("code");
-   drop();clearSession();
-   prefs.edit().clear().apply();success=0;lastEvent=ackId=result="";
+   epoch++;failures=0;
+   prefs.edit().remove("token").remove("code").apply();success=0;lastEvent=ackId=result="";
    state=pending?"코드가 만료되었거나 올바르지 않습니다":"관리자가 연동을 해제했습니다";
-   if(app.visible)app.toast(state);return;
+   if(app.visible){
+    app.toast(state);
+    if(pending&&app.hasWindowFocus()&&!busy())prompt();
+   }
+   return;
   }
   state="연동됨 · 마지막 전송 "+new java.text.SimpleDateFormat("HH:mm:ss",Locale.KOREA).format(new Date());
   failures=0;
