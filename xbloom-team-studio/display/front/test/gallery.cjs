@@ -24,7 +24,7 @@ const {chromium}=require('playwright'),path=require('path'),{pathToFileURL}=requ
   await tap('recipe:6');await snap('Multi'+suffix)
   await tap('back');await tap('recipe:5');await snap('Hot'+suffix)
   await tap('back');await tap('drink:1');await snap('Single'+suffix);await tap('recipe:7');await snap('Recipe'+suffix)
-  await put({phase:6,token:6,selected:7,age:6});await snap('Ready'+suffix)
+  await put({phase:6,token:6,selected:7,age:6});await p.locator('[data-do=start]:enabled').waitFor();await snap('Ready'+suffix)
   await put({phase:8,token:9,selected:7,elapsed:48,stage:16,grams:96});await snap('Brew'+suffix)
   await put({phase:11,token:10,selected:7});await snap('Done'+suffix)
  }

@@ -161,24 +161,27 @@ function recipes(){
 function prepSteps(r){
  return '<div class="steps"><h2>추출 전 준비</h2>'+
  mini('bean',(r.g?'원두 넣기':'필터에 분쇄 원두 넣기')+'<b>'+r.d+' g</b>')+
- mini('filter','필터와 드리퍼 장착하기')+
- mini(r.ice?'ice':'cup',r.ice?'컵에 얼음 담아 놓기<b>'+r.ice+' g</b>':'받침대에 컵 놓기')+'</div>'
+ mini('filter','필터를 끼운 드리퍼 장착하기')+
+ mini(r.ice?'ice':'cup',r.ice?'얼음을 담은 컵 놓기<b>'+r.ice+' g</b>':'받침대에 컵 놓기')+'</div>'
 }
 function chart(r){
  const max=Math.max(...r.p.map(p=>p[0]))
  const bars=r.p.map(p=>'<div><div class="column"><b>'+p[0]+'</b><i style="height:'+Math.max(5,Math.round(68*p[0]/max))+'%"></i></div><span>'+(p[1]===98?'끓는점':p[1]===20?'상온':p[1]+'°')+'</span><span>'+p[4]+'초</span></div>').join('')
  return '<div class="pane chart"><div class="split"><h2>물 주입 '+r.p.length+'회</h2><strong>'+water(r)+' ml</strong></div><div class="bars">'+bars+'</div><div class="spec"><span>'+(r.g?'분쇄도 '+r.g+' · '+r.r+' RPM':'분쇄 안 함')+'</span><span>비율 1 : '+Number((water(r)/r.d).toFixed(2))+'</span></div>'+(r.b?'<div class="bypass">'+icon('drop')+' 추출 후 자동 가수 '+r.b[0]+' ml · '+(r.b[1]===20?'상온':r.b[1]+'°C')+'</div>':'')+'</div>'
 }
+let showChart=false
 function review(){
  const r=menu[selected]
- return page('<div class="recipeHead">'+pic(r.ice?1:0)+'<div class="grow">'+tag(r)+'<h1>'+nameOf(r)+'</h1></div></div>'+
- '<div class="pair">'+prepSteps(r)+chart(r)+'</div>'+
- actionRow(s.restore?btn('','Auto 복귀 중','secondary','disabled'):s.busy?btn('','머신 사용 중','secondary','disabled'):s.sendBusy?btn('','전송 확인 중','secondary','disabled'):s.online?btn('prepare','준비 완료 '+icon('arrow'),'primary'):'<p class="offline">'+(s.saved?'머신과 연결을 확인하고 있어요.':'머신 미등록 · 상단 로고를 3초간 눌러 설정')+'</p>'),'뒤로',link(),'review '+flavor(r))
+ return page('<div class="recipeHead">'+pic(r.ice?1:0)+'<div class="grow">'+tag(r)+'<h1>'+nameOf(r)+'</h1>'+
+  '<p>물 '+water(r)+' ml · '+r.p.length+'회 주입'+(r.b?' · 자동 가수 '+r.b[0]+' ml':'')+'</p></div></div>'+
+ '<div class="reviewBody">'+(showChart?chart(r):prepSteps(r))+'</div>'+
+ (s.online&&!s.busy&&!s.restore&&!s.sendBusy?'<p class="nextHint">다음 화면에서 추출을 시작해요</p>':'')+
+ actionRow(btn('details',showChart?'준비 목록':'상세 보기','secondary','aria-expanded="'+showChart+'"')+(s.restore?btn('','Auto 복귀 중','secondary','disabled'):s.busy?btn('','머신 사용 중','secondary','disabled'):s.sendBusy?btn('','전송 확인 중','secondary','disabled'):s.online?btn('prepare','머신 준비하기 '+icon('arrow'),'primary'):'<p class="offline">'+(s.saved?'머신과 연결을 확인하고 있어요.':'머신 미등록 · 상단 로고를 3초간 눌러 설정')+'</p>')),'뒤로',link(),'review '+flavor(r))
 }
 // Keep the dial and stop control mounted during scale updates.
 function running(r,p,patch=false){
- const w=water(r),g=s.grams,elapsed=s.elapsed,valid=elapsed>=0&&g>=0
- let text=p===7?'시작 확인 중':elapsed<0?(r.g?'분쇄 중':'추출 준비 중'):'추출 중'
+ const w=water(r),g=s.grams,elapsed=s.elapsed,waiting=p===7||elapsed<0,valid=!waiting&&g>=0
+ let text=p===7?'시작 확인 중':elapsed<0?(r.g?'분쇄 중':'주입 준비 중'):'추출 중'
  let acc=0,idx=valid?r.p.findIndex(a=>(acc+=a[0])>=g):-1
  if(valid&&g>0)text=g>=w?'마무리 중':idx===0&&r.p[0][4]?'뜸 들이기':'주입 '+(idx+1)+' / '+r.p.length
  if(s.stage===30)text='본체 확인 필요'
@@ -194,36 +197,50 @@ function running(r,p,patch=false){
   }
   return '<i style="flex-grow:'+ml+';--fill:'+fill+'%"></i>'
  }).join('')
- const guide=p===7&&s.stage!==30?'시작 요청을 보냈어요. 머신 응답을 기다려 주세요.':s.quiet?'응답이 늦습니다. 본체를 확인하세요.':s.stage===30?'머신 본체의 안내를 확인하세요.':elapsed<0?'첫 물 주입부터 시간을 셉니다.':'추출이 끝날 때까지 컵을 두세요.'
+ const attention=!!s.quiet||s.stage===30
+ const guide=s.stage===30?'머신의 안내를 확인해 주세요.':s.quiet?'응답이 늦어요. 머신을 확인해 주세요.':p===7?'시작 요청을 보냈어요.':waiting?'첫 물 주입부터 시간을 재요.':'추출이 끝날 때까지 컵을 두세요.'
+ const symbol=attention?'alert':p===7?'play':r.g?'bean':'drop'
+ const value=waiting?r.d+' g':valid?g+' g':'–'
  if(patch){
   const dial=root.querySelector('.dial')
   if(dial.style.getPropertyValue('--pct')!==pct+'%')dial.style.setProperty('--pct',pct+'%')
   const set=(node,value)=>{if(node.textContent!==value)node.textContent=value}
-  set(dial.querySelector('b'),clock(Math.max(0,elapsed)))
+  dial.classList.toggle('waiting',waiting)
+  dial.classList.toggle('needsHelp',attention)
+  const mark=dial.querySelector('.stageMark')
+  if(mark.dataset.icon!==symbol){mark.dataset.icon=symbol;mark.innerHTML=icon(symbol)}
+  set(dial.querySelector('b'),waiting?'':clock(elapsed))
   set(dial.querySelector('span'),text)
-  set(root.querySelector('.readout .split b'),valid?g+' g':'–')
+  set(root.querySelector('.readout .split em'),waiting?'원두량':'현재 무게')
+  set(root.querySelector('.readout .split b'),value)
   const hint=root.querySelector('.brewHint')
   set(hint,guide);hint.classList.toggle('attention',!!s.quiet||s.stage===30)
   return
  }
- return page('<div class="pair"><div class="dial" style="--pct:'+pct+'%"><div><small>추출 시간</small><b>'+clock(Math.max(0,elapsed))+'</b><span>'+text+'</span></div></div>'+
- '<div class="readout">'+tag(r)+'<h2>'+nameOf(r)+'</h2><div class="tracks">'+tracks+'</div><div class="split"><span>현재 무게 <b>'+(valid?g+' g':'–')+'</b></span><span>주입 설정 <b>'+w+' ml</b></span></div></div></div>'+
+ return page('<div class="pair"><div class="dial'+(waiting?' waiting':'')+(attention?' needsHelp':'')+'" style="--pct:'+pct+'%"><div><i class="stageMark" data-icon="'+symbol+'">'+icon(symbol)+'</i><small>추출 시간</small><b>'+(waiting?'':clock(elapsed))+'</b><span role="status">'+text+'</span></div></div>'+
+ '<div class="readout">'+tag(r)+'<h2>'+nameOf(r)+'</h2><div class="tracks">'+tracks+'</div><div class="split"><span><em>'+(waiting?'원두량':'현재 무게')+'</em><b>'+value+'</b></span><span>주입 설정 <b>'+w+' ml</b></span></div></div></div>'+
  actionRow(btn('cancel',icon('stop')+' 추출 중지','danger')+'<p class="brewHint '+(s.quiet||s.stage===30?'attention':'')+'">'+guide+'</p>'),'',link(),'running '+flavor(r))
 }
-const prepLabels=['','대기 상태 확인 중','Pro 모드 확인 중','원두량 전송 중','컵 설정 전송 중','레시피 확인 중']
-function prepStatus(){
- const step=s.phase<=2?1:s.phase<=4?2:3
- const labels=['머신 확인','설정 전송','레시피 확인']
- return '<div class="prepTrack">'+labels.map((label,i)=>'<span class="'+(i+1===step?'current':i<step?'passed':'')+'"><i></i>'+label+'</span>').join('')+'</div>'+
-  '<p class="prepHint">'+(s.age>=4?'머신 응답을 기다리고 있어요 · '+s.age+'초':prepLabels[s.phase])+'</p>'
+// Keep the selected drink and the bottom controls in place until the machine is ready.
+function prepStatus(ready=false){
+ const step=s.phase<=2?0:s.phase<=4?1:2
+ const labels=['머신 확인','설정 전송',ready?'준비 완료':'응답 대기']
+ const hint=ready?'컵과 드리퍼를 확인해 주세요':s.phase===6?'마지막 확인 중이에요':s.age>=4?'머신 응답을 기다리고 있어요 · '+s.age+'초':'준비되면 추출 시작 버튼이 켜져요'
+ return '<div class="prepTrack" aria-hidden="true">'+labels.map((label,i)=>'<span class="'+(ready||i<step?'passed':i===step?'current':'')+'"><i></i>'+label+'</span>').join('')+'</div>'+
+  '<p class="prepHint">'+hint+'</p>'
+}
+const waitingButton='<i class="waitRing" aria-hidden="true"></i>머신 준비 중'
+function machineSetup(r,ready){
+ const button=ready?btn('start',waitingButton,'primary','disabled data-token="'+s.token+'"'):btn('',waitingButton,'primary','disabled')
+ return page('<div class="center">'+pic(r.ice?1:0)+'<div class="readyTitle">'+tag(r)+'<h1>'+nameOf(r)+'</h1></div>'+amounts(r)+
+   '<div class="prepStatus" role="status">'+prepStatus()+'</div></div>'+
+   actionRow(btn('cancel','취소')+button),'',ready?'<div class="small" id="timer"></div>':link(),'ready '+(ready?'':'preparing ')+flavor(r))
 }
 function live(){
  const r=menu[s.selected]||menu[selected]||menu[0],p=s.phase
  let line=esc(s.reason),heading='머신 준비 중',acts='',body='<div class="loader"></div>'
- if(p===6){
-  return page('<div class="center">'+pic(r.ice?1:0)+'<div class="readyTitle">'+tag(r)+'<h1>'+nameOf(r)+'</h1></div>'+amounts(r)+'<h2>컵과 드리퍼를 확인해 주세요</h2></div>'+
-    actionRow(btn('cancel','취소')+btn('start',s.sendBusy?'전송 확인 중':icon('play')+' 추출 시작','primary','data-token="'+s.token+'"')),'','<div class="small" id="timer"></div>','ready '+flavor(r))
- }else if(p===7||p===8)return running(r,p)
+ if(p>=1&&p<=6)return machineSetup(r,p===6)
+ if(p===7||p===8)return running(r,p)
  else if(p===9){heading='중지 확인 중';line='머신이 멈출 때까지 기다려 주세요.'}
  else if(p===11){
   return page('<div class="pair"><div class="served">'+pic(r.ice?1:0)+'<h1>추출 완료</h1><p>'+nameOf(r)+'</p></div><div class="steps"><h2>다음 분을 위해 정리해 주세요</h2>'+mini('filter','사용한 필터 버리기')+mini('drop','드리퍼 헹구기')+mini('tray','받침대에 남은 가루 털기')+'</div></div>'+
@@ -231,9 +248,6 @@ function live(){
  }else if(p>=10){
   heading=p===10?'본체 확인 필요':'머신 안내';body='<div class="alertIcon">'+icon('alert')+'</div>'
   acts=p===10?btn('settings','Android 설정')+btn('recheck','머신 다시 확인','primary'):btn('dismiss','처음으로','primary')
- }else{
-  return page('<div class="center"><div class="loader"></div><h1>머신 준비 중</h1>'+
-    '<div class="prepStatus" role="status">'+prepStatus()+'</div>'+btn('cancel','준비 취소')+'</div>','',link(),'preparing')
  }
  return page('<div class="center">'+body+'<h1>'+heading+'</h1><p>'+line+'</p></div>'+actionRow(acts),'',link())
 }
@@ -291,10 +305,15 @@ function render(){
  else root.innerHTML=settings()
  clearTimeout(armTimer)
  const start=root.querySelector('[data-do=start]')
- if(start&&s.sendBusy)start.disabled=true
- else if(start&&performance.now()<holdUntil){
-  start.disabled=true
-  armTimer=setTimeout(()=>{start.disabled=false},Math.ceil(holdUntil-performance.now()))
+ if(start&&!s.sendBusy){
+  const enable=()=>{
+   if(!start.isConnected||request||s.phase!==6||s.sendBusy)return
+   if(performance.now()<holdUntil){armTimer=setTimeout(enable,Math.ceil(holdUntil-performance.now()));return}
+   root.querySelector('.prepStatus').innerHTML=prepStatus(true)
+   start.innerHTML=icon('play')+' 추출 시작'
+   start.disabled=false
+  }
+  enable()
  }
  listResize.disconnect()
  const catalog=root.querySelector('.catalog')
@@ -335,7 +354,7 @@ window.applyState=json=>{
  if(!s.phase&&!previous.phase&&!newMenu&&view!=='manage'&&root.firstElementChild&&
     s.recent===previous.recent&&s.sendBusy===previous.sendBusy&&s.busy===previous.busy&&s.online===previous.online&&
     s.restore===previous.restore&&s.saved===previous.saved&&s.registering===previous.registering)return
- if(s.phase>=1&&s.phase<=5&&previous.phase>=1&&previous.phase<=5){
+ if(s.phase>=1&&s.phase<=5&&previous.phase>=1&&previous.phase<=5&&!newMenu&&s.selected===previous.selected){
   const status=root.querySelector('.prepStatus')
   if(status){
    if(s.phase!==previous.phase)status.innerHTML=prepStatus()
@@ -345,7 +364,7 @@ window.applyState=json=>{
  }
  // Keep a held button stable only for updates to the same preparation.
  const sameSession=s.token===previous.token&&s.selected===previous.selected
- if(s.phase===6&&previous.phase===6&&sameSession&&s.sendBusy===previous.sendBusy){updateTime();return}
+ if(s.phase===6&&previous.phase===6&&sameSession&&!newMenu&&s.sendBusy===previous.sendBusy){updateTime();return}
  if((s.phase===7||s.phase===8)&&(previous.phase===7||previous.phase===8)&&
     s.selected===previous.selected&&!newMenu&&root.querySelector('.dial')){
   if(s.phase!==previous.phase||s.grams!==previous.grams||s.elapsed!==previous.elapsed||
@@ -452,7 +471,7 @@ document.addEventListener('pointerup',e=>{
  // Dispatch on release without waiting for WebView compatibility mouse events.
  const b=finger.button
  if(e.pointerType==='touch'&&b?.isConnected&&!b.disabled&&
-    /^(roast|recent|recipe|drink|dose|back|logo)(:|$)/.test(b.dataset.do)&&
+    /^(roast|recent|recipe|drink|dose|details|back|logo)(:|$)/.test(b.dataset.do)&&
     Math.hypot(e.clientX-finger.x,e.clientY-finger.y)<=22&&
     document.elementFromPoint(e.clientX,e.clientY)?.closest('button')===b){
   finger=null
@@ -483,7 +502,8 @@ root.addEventListener('click',e=>{
  if(act==='more')return nextRows(b)
  if(act==='top'){root.scrollTop=0;return}
  if(act==='dose'){dose=+v;return go('list')}
- if(act==='recipe'||act==='recent'){listTop=root.scrollTop;selected=+v;returnTo=view;return go('review')}
+ if(act==='details'&&view==='review'&&!s.phase){showChart=!showChart;root.scrollTop=0;render();return}
+ if(act==='recipe'||act==='recent'){showChart=false;listTop=root.scrollTop;selected=+v;returnTo=view;return go('review')}
  if(act==='ask'||act==='stay'){showForget=act==='ask';render();return}
  if(act==='replace'){historyView='home';manageTop=0}
  if(act==='homeRole'&&!preview)return send('home')

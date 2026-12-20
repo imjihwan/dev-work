@@ -18,7 +18,28 @@ const path=require('node:path'),fs=require('node:fs'),assert=require('node:asser
   for(const [width,height] of [[492,788],[788,492]]){
    await p.setViewportSize({width,height})
    for(const [i,r] of menu.entries()){
+    await put(i,0)
+    await p.evaluate(i=>{selected=i;showChart=false;go('review')},i)
+    const main=p.locator('.actions .primary')
+    const frame=await main.boundingBox()
+    const stable=async()=>{
+     const r=await main.boundingBox()
+     for(const k of ['x','y','width','height'])assert(Math.abs(r[k]-frame[k])<1,JSON.stringify({width,i,frame,r}))
+     assert(await p.evaluate(()=>root.scrollHeight<=root.clientHeight+1))
+    }
+    assert.equal(await p.locator('.chart').count(),0)
+    await p.locator('[data-do=details]').click()
+    assert(await p.locator('.chart').isVisible());await stable()
+    await put(i,1);await stable()
+    await put(i,5,{age:5});await stable()
+    assert(await main.isDisabled())
+    assert.equal(await p.locator('.readyTitle h1').textContent(),await p.evaluate(i=>clean(menu[i]),i))
+    assert.match(await p.locator('.prepHint').textContent(),/5초/)
+    assert(!(await p.locator('.prepTrack').textContent()).includes('준비 완료'))
     await put(i,6,{age:7})
+    await p.locator('[data-do=start]:enabled').waitFor()
+    assert.match(await p.locator('.prepTrack').textContent(),/준비 완료/)
+    await stable()
     const expected=[['원두',r.d+' g'],['주입량',r.p.reduce((t,v)=>t+v[0],0)+' ml']]
     if(r.ice)expected.push(['얼음',r.ice+' g'])
     if(r.b)expected.push(['자동 가수',r.b[0]+' ml'])
@@ -30,11 +51,17 @@ const path=require('node:path'),fs=require('node:fs'),assert=require('node:asser
    }
   }
   const idx=menu.findIndex(r=>r.ice&&r.p.length===5)
+  await put(idx,7,{stage:31,elapsed:-1,grams:-1})
+  assert(await p.locator('.dial b').isHidden())
+  await put(idx,8,{stage:34,elapsed:-1,grams:-1})
+  assert(await p.locator('.dial b').isHidden())
+  assert.equal(await p.locator('.dial span').textContent(),'분쇄 중')
   const fills=async grams=>{
    await put(idx,8,{stage:16,elapsed:48,grams})
    return p.locator('.tracks i').evaluateAll(nodes=>nodes.map(n=>parseFloat(n.style.getPropertyValue('--fill'))))
   }
   assert.deepEqual(await fills(-1),[0,0,0,0,0])
+  assert(await p.locator('.dial b').isVisible())
   assert.deepEqual(await fills(110),[100,100,100,50,0])
   assert.deepEqual(await fills(190),[100,100,100,100,100])
   await put(idx,11)

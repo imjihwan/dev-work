@@ -50,9 +50,9 @@ const {chromium}=require('playwright'),path=require('path'),{pathToFileURL}=requ
   const nav=width===492?64:56,primary=width===492?80:68
   await target('back',nav);await target('logo',nav);await target('recent:5',width===492?68:60)
   await fits('roast');await tap('roast:0');await fits('menu');await typeSize('.entry h3',width===492?24:20)
-  await tap('drink:1');await fits('ice');await tap('recipe:7');await fits('review');await typeSize('.check b',width===492?28:24);await typeSize('.bars span',width===492?18:16)
+  await tap('drink:1');await fits('ice');await tap('recipe:7');await fits('review');await typeSize('.check b',width===492?28:24);await tap('details');await fits('details');await typeSize('.bars span',width===492?18:16)
   await tap('back');await tap('drink:0');await tap('recipe:6');await fits('multi')
-  await typeSize('.bars span',width===492?16:14)
+  await tap('details');await typeSize('.bars span',width===492?16:14);await tap('details')
   await typeSize('.check',width===492?21:18)
   await target('prepare',primary)
   await put({phase:6,token:6,selected:6})

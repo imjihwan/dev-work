@@ -10,8 +10,8 @@ const {chromium}=require('playwright'),path=require('path'),{pathToFileURL}=requ
   assert(await page.evaluate(()=>root.scrollWidth<=root.clientWidth+1&&[...document.images].every(i=>i.complete&&i.naturalWidth>0)),name)
  }
  await tap('roast');await tap('roast:0');await tap('drink:0');await tap('recipe:0')
- await tap('prepare');await page.waitForTimeout(1050);await tap('start')
- await page.getByText('분쇄 중').waitFor();assert.equal(await page.locator('.dial b').textContent(),'00:00')
+ await tap('prepare');await page.getByText('머신 준비 중').waitFor();await page.locator('[data-do=start]:enabled').waitFor({timeout:7000});await tap('start')
+ await page.getByText('시작 확인 중').waitFor();await page.getByText('분쇄 중').waitFor();assert(await page.locator('.dial b').isHidden())
  await page.getByText('추출 중',{exact:true}).waitFor();await page.waitForTimeout(1100);assert.equal(await page.locator('.dial b').textContent(),'00:01')
  await tap('cancel');await page.getByText('머신이 멈췄습니다.',{exact:false}).waitFor();await tap('dismiss')
  for(let [width,height] of [[800,1280],[1280,800],[720,1280],[600,960],[1024,600],[412,732],[800,480],[360,640]]){
