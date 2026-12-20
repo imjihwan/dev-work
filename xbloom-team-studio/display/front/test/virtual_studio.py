@@ -58,18 +58,31 @@ async def main():
         async def handle(connection,b):
             cmd=int.from_bytes(b[3:5],'little')
             log('write',cmd,'bytes',len(b),'mtu',connection.att_mtu)
-            if mode()=='slowbrew' and cmd!=8100:
+            # Delays in seconds: one-way link, idle, recipe ready, grinder start.
+            # The simulated link is additional to the emulator's actual GATT path.
+            profiles={'slowbrew':(0,1.3,4.9,3.5),'quick':(.03,.2,.3,.5),
+                      'lag':(.2,1.3,4.9,3.5),'verylate':(.25,.4,11.,.8)}
+            profile=mode()
+            if profile in profiles and cmd!=8100:
+                link,idle,ready,start_delay=profiles[profile]
+                log('profile',profile,'one_way',link)
+                async def after_link():
+                    await asyncio.sleep(link)
+                    log('received',cmd)
                 # Emulator only. Delay notifications independently from ATT writes.
                 async def status_later(v,delay):
-                    await asyncio.sleep(delay)
+                    await asyncio.sleep(link+delay)
+                    log('machine response',v)
+                    await asyncio.sleep(link)
                     if connection in device.connections.values():
                         log('status',v)
                         await device.notify_subscribers(rx,msg(8023,v.to_bytes(4,'little')))
                 if cmd in (8022,4507,40519): clear_timeline()
-                if cmd==8022: schedule(status_later(1,1.3))
-                elif cmd in (8001,8004): schedule(status_later(31,4.9))
+                schedule(after_link())
+                if cmd==8022: schedule(status_later(1,idle))
+                elif cmd in (8001,8004): schedule(status_later(31,ready))
                 elif cmd==8002:
-                    for v,delay in [(34,3.5),(16,5),(36,13)]:
+                    for v,delay in [(34,start_delay),(16,start_delay+1.5),(36,start_delay+(9.5 if profile=="slowbrew" else 3))]:
                         schedule(status_later(v,delay))
                 elif cmd in (4507,40519): schedule(status_later(1,1))
                 elif cmd not in (8102,8104): log('UNEXPECTED COMMAND')

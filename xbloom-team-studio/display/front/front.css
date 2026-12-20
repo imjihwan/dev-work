@@ -75,7 +75,7 @@ header{min-height:4.7rem;border-bottom:1px solid var(--line);flex-shrink:0}
 }
 @media(prefers-reduced-motion:reduce){.glint,.invitation{animation:none}}
 .photo{width:100%;aspect-ratio:1;position:relative;overflow:hidden;mix-blend-mode:screen}
-.photo img{filter:contrast(1.08);position:absolute;width:200%;left:0;top:0}
+.photo img{position:absolute;width:200%;left:0;top:0}
 .pic1 img,.pic3 img{left:-100%}.pic2 img,.pic3 img{top:-100%}
 @font-face{font-family:Desk;src:url(LOCAL_FONT) format('truetype');font-weight:500;font-display:swap}
 .page,#idleAlert{font-family:Desk,"Noto Sans KR",sans-serif;font-weight:500;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
@@ -635,7 +635,7 @@ header button:active{background:#ffffff23}
  .drinkTab.isDown .photo{transform:scale(1.065);transition-duration:95ms}
  .hero.enter .lockup,.hero.returning .lockup{animation:brandIn .32s cubic-bezier(.16,.82,.25,1)}
  .roasts.enter .title,.review.enter .recipeHead,.catalog.enter .menuTop{animation:arrive .21s ease-out}
- .roasts.enter .choice .roastCopy,.roasts.enter .choice .photo{animation:liftIn .26s cubic-bezier(.19,.82,.25,1) backwards}
+ .roasts.enter .choice .roastCopy{animation:liftIn .16s ease-out backwards}
  .roasts.enter .choice:nth-child(2)>:is(.photo,.roastCopy){animation-delay:24ms}
  .roasts.enter .choice:nth-child(3)>:is(.photo,.roastCopy){animation-delay:48ms}
  .roasts.enter .choice:nth-child(4)>:is(.photo,.roastCopy){animation-delay:72ms}
@@ -643,13 +643,13 @@ header button:active{background:#ffffff23}
  .review.enter .chart{animation-delay:42ms}
  .page.returning>:is(.title,.grid,.menuBody,.pair){animation:showRecipes .16s ease-out}
  .catalog:is(.enter,.switching) .drinkTab[aria-pressed=true] svg{animation:selectDrink .24s cubic-bezier(.28,1.5,.48,1)}
- .catalog:is(.enter,.switching) .list{animation:showRecipes .18s ease-out}
+ .catalog.switching .list{animation:showRecipes .14s ease-out}
  .catalog.switching .drinkTab[aria-pressed=true] .photo{animation:liftIn .21s ease-out}
  @keyframes brandIn{from{opacity:.35;transform:translate(-50%,-50%) scale(.94)}}
  @keyframes liftIn{from{opacity:.42;translate:0 9px}}
  @keyframes showRecipes{from{opacity:.46}}
  @keyframes selectDrink{from{transform:scale(.5);opacity:.35}}
- .touchLight{position:fixed;z-index:12;pointer-events:none;width:clamp(84px,23vmin,134px);aspect-ratio:1;border-radius:50%;transform:translate(-50%,-50%);contain:strict}
+ .touchLight{color:var(--bean,var(--accent));position:fixed;z-index:12;pointer-events:none;width:clamp(84px,23vmin,134px);aspect-ratio:1;border-radius:50%;transform:translate(-50%,-50%);contain:strict}
  .touchLight:before,.touchLight:after{content:"";position:absolute;inset:0;border-radius:inherit}
  .touchLight:before{background:radial-gradient(circle,currentColor,transparent 69%);opacity:.33;animation:touchBloom .16s ease-out}
  .touchLight:after{border:1.5px solid currentColor;opacity:.62;transform:scale(.43)}
@@ -713,7 +713,7 @@ button[data-do=prepare],button[data-do=start],button[data-do=cancel]{
  touch-action:none;display:flex;align-items:center;justify-content:center;gap:.5em
 }
 button[data-do=prepare] svg,button[data-do=start] svg,button[data-do=cancel] svg{pointer-events:none}
-.page button.isDown:not(.navLogo){box-shadow:inset 0 0 0 2px #ffd59f,inset 0 0 0 120px #ffd59f1c;transition-duration:0s}
+.page button.isDown:not(.navLogo){box-shadow:inset 0 0 0 2px #ffd59f;transition-duration:0s}
 .page .actions button.primary.isDown{background:#ffe2b7;box-shadow:inset 0 0 0 3px #fff4dc}
 .page button[aria-busy=true]{opacity:1;cursor:progress}
 .actions .primary[aria-busy=true]{background:#f8cc97}
@@ -742,3 +742,5 @@ button[data-do=prepare] svg,button[data-do=start] svg,button[data-do=cancel] svg
 .running .actions .danger{flex:0 0 43%;padding-inline:.32em;white-space:nowrap;gap:.25em}
 .running .brewHint{font-size:var(--detail,1rem);line-height:1.4;word-break:keep-all}
 @media(max-width:410px){.running .actions .danger{font-size:1.1rem}.running .brewHint{font-size:.95rem}}
+
+.roastArt{position:absolute;inset:0;overflow:hidden;pointer-events:none;contain:strict;transform:translateZ(0)}

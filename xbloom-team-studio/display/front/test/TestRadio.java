@@ -450,6 +450,21 @@ public class TestRadio {
   Radio r=client();BluetoothGatt g=first(r);
   frame(r,g.rx,info);tick(r,30000);check(r.machine.confirmed);trace(g,"FFE2 8100");
 
+  int[] refresh={0};
+  r.statusChanged=()->refresh[0]++;
+  byte[] ready=Studio.packet(8023,Studio.le(4).putInt(31).array());
+  ready[1]=2;ready[2]=7;ready[9]=(byte)193;
+  int crc=Studio.crc(ready,ready.length-2);
+  ready[14]=(byte)crc;ready[15]=(byte)(crc>>8);
+  r.machine.enter(Studio.LOAD);
+  frame(r,g.rx,ready);
+  check(refresh[0]==1&&r.machine.phase==Studio.READY);
+  frame(r,g.rx,ready);check(refresh[0]==1);
+  r.cb.onConnectionStateChange(g,0,0);
+  check(refresh[0]==2&&r.machine.phase==Studio.CHECK);
+  frame(r,g.rx,ready);check(refresh[0]==2);trace(g,"FFE2 8100");
+  System.out.println("PASS immediate READY/disconnect refresh, repeated status and stale events coalesced");
+
   r=client();g=first(r);frame(r,g.rx,Arrays.copyOf(info,20));
   frame(r,g.rx,info);
   check(r.machine.confirmed);trace(g,"FFE2 8100");

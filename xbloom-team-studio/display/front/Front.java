@@ -111,7 +111,7 @@ public final class Front extends Activity {
  };
  public void onCreate(Bundle b){
   super.onCreate(b);
-  radio=new Radio(this);m=radio.machine;
+  radio=new Radio(this);m=radio.machine;radio.statusChanged=this::refreshSoon;
   if(Build.VERSION.SDK_INT>=33){
    IntentFilter acl=new IntentFilter(android.bluetooth.BluetoothDevice.ACTION_ACL_CONNECTED);
    acl.addAction(android.bluetooth.BluetoothDevice.ACTION_ACL_DISCONNECTED);
@@ -265,6 +265,7 @@ public final class Front extends Activity {
     // Publish only after any intermediate update cancellation has finished.
     receipt=id;
     push(false);
+    if(m.active())refreshSoon();
    });
   }
  }
@@ -359,12 +360,25 @@ public final class Front extends Activity {
    web.evaluateJavascript("window.applyState&&window.applyState("+JSONObject.quote(o.toString())+")",null);
   }catch(Exception ignored){}
  }
+ // BLE callbacks already run on the main looper. Post once outside the
+ // decoder so a complete batch of frames is processed before we publish.
+ boolean refreshQueued;
+ void refreshSoon(){
+  if(!visible||refreshQueued)return;
+  refreshQueued=true;ui.removeCallbacks(loop);ui.post(loop);
+ }
  final Runnable loop=new Runnable(){public void run(){
+  refreshQueued=false;
   if(!visible)return;
   radio.tick();push(false);
   long t=SystemClock.elapsedRealtime();
   if(t>=checkAt){checkAt=t+900;updatePanel();}
-  ui.postDelayed(this,120);
+  if(refreshQueued)return;
+  // Wake at the next protocol deadline instead of rounding up by a full poll.
+  // Preserve the tested settling and packet gaps. Never advance on a timer alone.
+  long wait=m.phase==Studio.IDLE&&m.confirmed&&!m.borrowed&&!radio.transmitting()?400:120;
+  if(m.phase>=Studio.HOME&&m.phase<=Studio.CUP&&m.due>t)wait=Math.min(wait,m.due-t);
+  ui.postDelayed(this,wait);
  }};
  void loadVoice(){
   try{
@@ -396,7 +410,7 @@ public final class Front extends Activity {
  }
  public void onResume(){super.onResume();visible=true;immersive();updatePanel();arm(this);ui.removeCallbacks(loop);ui.post(loop);push(true);cards.resume();remote.resume();updates.resume();}
  public void onPause(){
-  visible=false;foregroundEpoch++;cards.pause();ui.removeCallbacks(loop);
+  visible=false;refreshQueued=false;foregroundEpoch++;cards.pause();ui.removeCallbacks(loop);
   if(voice!=null&&voiceStream!=0){voice.stop(voiceStream);voiceStream=0;}
   if(loaded)web.evaluateJavascript("window.hideCardTap&&window.hideCardTap()",null);
   super.onPause();

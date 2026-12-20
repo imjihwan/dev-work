@@ -5,6 +5,9 @@ function animateWinter(hero){
  const canvas=hero.querySelector('.snow'),g=canvas.getContext('2d')
  const steam=hero.querySelector('.vapour'),v=steam.getContext('2d')
  const fog=v.createImageData(104,72)
+ for(let k=0;k<fog.data.length;k+=4){
+  fog.data[k]=255;fog.data[k+1]=241;fog.data[k+2]=221
+ }
  let seed=631,w,h,aspect,tree,table
  const rand=()=>((seed=(1664525*seed+1013904223)>>>0)/4294967296)
  const snow=Array.from({length:270},(_,i)=>({x:rand(),y:rand(),p:rand()*6.28,s:i<190?.46:i<254?.78:1.32,a:.27+rand()*.7}))
@@ -14,12 +17,13 @@ function animateWinter(hero){
   return (noise[b]*(1-u)+noise[(b+1)&4095]*u)*(1-a)+(noise[(b+64)&4095]*(1-u)+noise[(b+65)&4095]*u)*a
  }
  function mist(t){
-  for(let j=0;j<72;j++)for(let i=0;i<104;i++){
-   const z=(72-j)/72,x=(i-52-10*z*Math.sin(5*z-t*1.3))/24,y=z*4-t*1.08
-   const f=field(x+field(x,y)*1.7,y+field(y,x)*.8)*.68+.32*field(2*x,2*y)
-   const k=(j*104+i)*4
-   fog.data[k]=255;fog.data[k+1]=241;fog.data[k+2]=221
-   fog.data[k+3]=85*Math.exp(-x*x)*Math.sin(z*Math.PI)*Math.max(0,f-.25)
+  for(let j=0;j<72;j++){
+   const z=(72-j)/72,offset=52+10*z*Math.sin(5*z-t*1.3),y=z*4-t*1.08,alpha=85*Math.sin(z*Math.PI)
+   for(let i=0;i<104;i++){
+    const x=(i-offset)/24
+    const f=field(x+field(x,y)*1.7,y+field(y,x)*.8)*.68+.32*field(2*x,2*y)
+    fog.data[(j*104+i)*4+3]=alpha*Math.exp(-x*x)*Math.max(0,f-.25)
+   }
   }
   v.putImageData(fog,0,0)
  }
@@ -36,7 +40,7 @@ function animateWinter(hero){
  function draw(now){
   if(!hero.isConnected)return
   requestAnimationFrame(draw)
-  if(document.hidden||now-last<48)return
+  if(document.hidden||pressedButton||now-last<48)return
   last=now
   const ratio=hero.clientWidth/hero.clientHeight
   if(!w||aspect!==ratio||!tree.width){

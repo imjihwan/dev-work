@@ -175,7 +175,8 @@ function review(){
  '<div class="pair">'+prepSteps(r)+chart(r)+'</div>'+
  actionRow(s.restore?btn('','Auto 복귀 중','secondary','disabled'):s.busy?btn('','머신 사용 중','secondary','disabled'):s.sendBusy?btn('','전송 확인 중','secondary','disabled'):s.online?btn('prepare','준비 완료 '+icon('arrow'),'primary'):'<p class="offline">'+(s.saved?'머신과 연결을 확인하고 있어요.':'머신 미등록 · 상단 로고를 3초간 눌러 설정')+'</p>'),'뒤로',link(),'review '+flavor(r))
 }
-function running(r,p){
+// Keep the dial and stop control mounted during scale updates.
+function running(r,p,patch=false){
  const w=water(r),g=s.grams,elapsed=s.elapsed,valid=elapsed>=0&&g>=0
  let text=p===7?'시작 확인 중':elapsed<0?(r.g?'분쇄 중':'추출 준비 중'):'추출 중'
  let acc=0,idx=valid?r.p.findIndex(a=>(acc+=a[0])>=g):-1
@@ -183,12 +184,28 @@ function running(r,p){
  if(s.stage===30)text='본체 확인 필요'
  const pct=valid?Math.min(100,g*100/w):0
  let passed=0
- const tracks=r.p.map(([ml])=>{
+ const bars=patch?root.querySelectorAll('.tracks i'):null
+ const tracks=r.p.map(([ml],i)=>{
   const fill=valid?Math.max(0,Math.min(100,(g-passed)*100/ml)):0
   passed+=ml
+  if(patch){
+   if(bars[i].style.getPropertyValue('--fill')!==fill+'%')bars[i].style.setProperty('--fill',fill+'%')
+   return ''
+  }
   return '<i style="flex-grow:'+ml+';--fill:'+fill+'%"></i>'
  }).join('')
  const guide=p===7&&s.stage!==30?'시작 요청을 보냈어요. 머신 응답을 기다려 주세요.':s.quiet?'응답이 늦습니다. 본체를 확인하세요.':s.stage===30?'머신 본체의 안내를 확인하세요.':elapsed<0?'첫 물 주입부터 시간을 셉니다.':'추출이 끝날 때까지 컵을 두세요.'
+ if(patch){
+  const dial=root.querySelector('.dial')
+  if(dial.style.getPropertyValue('--pct')!==pct+'%')dial.style.setProperty('--pct',pct+'%')
+  const set=(node,value)=>{if(node.textContent!==value)node.textContent=value}
+  set(dial.querySelector('b'),clock(Math.max(0,elapsed)))
+  set(dial.querySelector('span'),text)
+  set(root.querySelector('.readout .split b'),valid?g+' g':'–')
+  const hint=root.querySelector('.brewHint')
+  set(hint,guide);hint.classList.toggle('attention',!!s.quiet||s.stage===30)
+  return
+ }
  return page('<div class="pair"><div class="dial" style="--pct:'+pct+'%"><div><small>추출 시간</small><b>'+clock(Math.max(0,elapsed))+'</b><span>'+text+'</span></div></div>'+
  '<div class="readout">'+tag(r)+'<h2>'+nameOf(r)+'</h2><div class="tracks">'+tracks+'</div><div class="split"><span>현재 무게 <b>'+(valid?g+' g':'–')+'</b></span><span>주입 설정 <b>'+w+' ml</b></span></div></div></div>'+
  actionRow(btn('cancel',icon('stop')+' 추출 중지','danger')+'<p class="brewHint '+(s.quiet||s.stage===30?'attention':'')+'">'+guide+'</p>'),'',link(),'running '+flavor(r))
@@ -283,9 +300,8 @@ function render(){
  const catalog=root.querySelector('.catalog')
  if(catalog){
   listResize.observe(catalog.querySelector('.menuBody'));listResize.observe(catalog.querySelector('header'))
-  updateGuide()
  }
- root.scrollTop=old
+ if(old)root.scrollTop=old
  if(catalog)scheduleGuide()
  updateTime()
 }
@@ -321,15 +337,20 @@ window.applyState=json=>{
     s.restore===previous.restore&&s.saved===previous.saved&&s.registering===previous.registering)return
  if(s.phase>=1&&s.phase<=5&&previous.phase>=1&&previous.phase<=5){
   const status=root.querySelector('.prepStatus')
-  if(status){status.innerHTML=prepStatus();return}
+  if(status){
+   if(s.phase!==previous.phase)status.innerHTML=prepStatus()
+   else if(s.age>=4&&s.age!==previous.age)status.querySelector('.prepHint').textContent='머신 응답을 기다리고 있어요 · '+s.age+'초'
+   return
+  }
  }
  // Keep a held button stable only for updates to the same preparation.
  const sameSession=s.token===previous.token&&s.selected===previous.selected
  if(s.phase===6&&previous.phase===6&&sameSession&&s.sendBusy===previous.sendBusy){updateTime();return}
- if((s.phase===7||s.phase===8)&&(previous.phase===7||previous.phase===8)&&root.querySelector('.dial')){
-  const next=document.createElement('div');next.innerHTML=live()
-  root.querySelector('.pair').replaceWith(next.querySelector('.pair'))
-  root.querySelector('.brewHint').replaceWith(next.querySelector('.brewHint'));return
+ if((s.phase===7||s.phase===8)&&(previous.phase===7||previous.phase===8)&&
+    s.selected===previous.selected&&!newMenu&&root.querySelector('.dial')){
+  if(s.phase!==previous.phase||s.grams!==previous.grams||s.elapsed!==previous.elapsed||
+     s.stage!==previous.stage||s.quiet!==previous.quiet)running(menu[s.selected]||menu[selected]||menu[0],s.phase,true)
+  return
  }
  if(s.phase===11&&previous.phase===11&&sameSession)return
  if(!s.phase&&logoActive&&finger?.logo?.isConnected){refreshLogo=true;return}
@@ -365,11 +386,13 @@ function touchFeedback(e){
  button.classList.add('isDown')
  if(reduceMotion.matches||s.phase||view==='manage')return
  // Keep the touch point independent of the scrolling list and the next render.
- const light=document.createElement('span'),style=getComputedStyle(button)
+ const light=document.createElement('span')
  light.className='touchLight'
  light.setAttribute('aria-hidden','true')
  light.style.left=e.clientX+'px';light.style.top=e.clientY+'px'
- light.style.color=style.getPropertyValue('--bean').trim()||style.getPropertyValue('--accent').trim()||'#ffd29b'
+ // Avoid flushing computed styles after applying the press.
+ light.classList.add(...Array.from(button.classList).filter(c=>/^tone[0-3]$/.test(c)))
+ if(button.closest('.iced'))light.classList.add('iced')
  document.body.appendChild(light)
  touchLight=light
 }
@@ -419,10 +442,22 @@ document.addEventListener('pointerup',e=>{
   submitButton(control)
   return
  }
- if(!e.isPrimary||blocked||!finger?.logo?.isConnected||view==='manage'||s.phase)return
- const duration=performance.now()-finger.at
- if(duration>=500)blocked=true
- if(duration>=3000){historyView=view;manageTop=root.scrollTop;go('manage')}
+ if(!e.isPrimary||blocked||!finger||finger.id!==e.pointerId||view==='manage'||s.phase)return
+ if(finger.logo?.isConnected){
+  const duration=performance.now()-finger.at
+  if(duration>=500)blocked=true
+  if(duration>=3000){historyView=view;manageTop=root.scrollTop;go('manage')}
+  if(blocked)return
+ }
+ // Dispatch on release without waiting for WebView compatibility mouse events.
+ const b=finger.button
+ if(e.pointerType==='touch'&&b?.isConnected&&!b.disabled&&
+    /^(roast|recent|recipe|drink|dose|back|logo)(:|$)/.test(b.dataset.do)&&
+    Math.hypot(e.clientX-finger.x,e.clientY-finger.y)<=22&&
+    document.elementFromPoint(e.clientX,e.clientY)?.closest('button')===b){
+  finger=null
+  b.click()
+ }
 })
 root.addEventListener('click',e=>{
  const b=e.target.closest('button');if(!b||b.disabled)return
@@ -542,4 +577,28 @@ setInterval(()=>{
  if(s.phase===11&&idle>=10000){lastInput=Date.now();send('dismiss')}
  updateTime()
 },500)
+// Decode the shared image sheets off the first selection path.
+if(native&&window.requestIdleCallback){
+ requestIdleCallback(async()=>{
+  // The idle logo does not use the large Korean menu font.
+  try{await document.fonts.load('500 20px Desk','원두 선택')}catch{}
+  for(const src of [beansImg,drinksImg]){
+   if(view!=='home'||s.phase||document.hidden)return
+   const img=new Image();img.src=src
+   try{await img.decode()}catch{}
+  }
+  if(view!=='home'||s.phase||document.hidden||pressedButton)return
+  const idle=root.querySelector('.hero')
+  if(!idle)return
+  // Prime the first GPU draw behind the opaque idle scene once. No controls,
+  // recipe data or listeners. Navigation removes this layer with the scene.
+  const art=document.createElement('div')
+  art.className='roastArt'
+  art.setAttribute('aria-hidden','true')
+  art.innerHTML='<div class="page roasts"><div class="grid">'+label.map((_,i)=>
+   '<div class="choice tone'+i+'">'+pic(i,true)+'</div>').join('')+'</div></div>'
+  idle.before(art)
+  setTimeout(()=>art.remove(),1200)
+ },{timeout:1800})
+}
 if(preview)demo('init')

@@ -17,6 +17,9 @@ final class Radio implements Studio.Port {
  final BluetoothManager manager;
  final BluetoothAdapter adapter;
  final Studio machine=new Studio(this);
+ // Main looper only. Coalesce bursts of status changes in Front, never stream
+ // every individual scale notification through the WebView.
+ Runnable statusChanged=()->{};
  final Handler handler=new Handler(Looper.getMainLooper());
  BluetoothGatt link;
  BluetoothGattCharacteristic tx,rx,aux;
@@ -109,6 +112,7 @@ final class Radio implements Studio.Port {
   setup=null;pending=null;greeting=0;writing=false;rx=aux=null;machine.disconnected();target="";
   line=retryChoice==null?msg:atLink?msg+" · 한 번 더 시도합니다":msg+" · 자동 재시도 예정";
   retry=now()+Math.min(15000,2000L<<Math.min(3,attempt++));
+  statusChanged.run();
  }
  boolean registering(){return saved.isEmpty()&&(link!=null||retryChoice!=null||reacquiring!=null);}
  // Only manual searches block management actions and keep the screen awake.
@@ -471,7 +475,9 @@ final class Radio implements Studio.Port {
     line="xBloom Studio 연결됨";machine.confirmed=true;names.clear();found.clear();lastSeen.clear();
    }
   }
+  int phase=machine.phase,state=machine.state;
   machine.receive(b);
+  if(phase!=machine.phase||state!=machine.state||Studio.cmd(b)==40521)statusChanged.run();
  }
  void posted(BluetoothGatt g,Runnable r){
   handler.post(()->{if(g!=link)return;try{r.run();}catch(Exception e){close("블루투스 통신을 확인하세요");}});
@@ -545,6 +551,7 @@ final class Radio implements Studio.Port {
    if(c!=tx||!writing)return;
    if(!machine.confirmed||status!=0)trace("CALLBACK write status="+status);
    writing=false;if(status!=0)close("머신 전송 실패");
+   if(machine.confirmed||status!=0)statusChanged.run();
   });}
   void update(BluetoothGatt g,BluetoothGattCharacteristic c,byte[] data){
    if(data==null)return;byte[] copy=data.clone();
