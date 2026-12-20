@@ -177,7 +177,7 @@ final class Updates {
      show("ready","파일과 앱 서명을 확인했습니다.");
      // Never open the installer from a completed download, permission change,
      // stale operation, or background activity.
-     if(!download&&app.visible&&app.hasWindowFocus()&&!blocked())install();
+     if(!download&&app.admin.allowed()&&app.visible&&app.hasWindowFocus()&&!blocked())install();
     });
    }catch(Exception e){apk.delete();fail(token,e);}
   });

@@ -1,4 +1,4 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="kr.ncax.front" android:versionCode="36" android:versionName="2.0.9">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="kr.ncax.front" android:versionCode="37" android:versionName="2.1.0">
  <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35"/>
  <uses-feature android:name="android.hardware.bluetooth_le" android:required="false"/>
  <queries><package android:name="com.sunmi.pay.hardware_v3"/></queries>
@@ -17,6 +17,10 @@
  <uses-permission android:name="android.permission.TURN_SCREEN_ON"/>
  <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM"/>
  <application android:allowBackup="false" android:icon="@drawable/front" android:label="NC AX 커피" android:theme="@android:style/Theme.Material.NoActionBar" android:usesCleartextTraffic="false">
+  <receiver android:name=".AdminLock$Receiver" android:permission="android.permission.BIND_DEVICE_ADMIN" android:exported="true" android:label="NC AX 커피">
+   <meta-data android:name="android.app.device_admin" android:resource="@xml/desk_admin"/>
+   <intent-filter><action android:name="android.app.action.DEVICE_ADMIN_ENABLED"/></intent-filter>
+  </receiver>
   <receiver android:name=".Front$Morning" android:exported="false">
    <intent-filter>
     <action android:name="android.intent.action.BOOT_COMPLETED"/>

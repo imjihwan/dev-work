@@ -23,6 +23,7 @@ public final class Front extends Activity {
  Radio radio;Studio m;
  Updates updates;
  DisplaySchedule schedule;
+ AdminLock admin;
  Remote remote;
  CardReader cards;
  SoundPool voice;
@@ -84,13 +85,14 @@ public final class Front extends Activity {
  }
  @Override protected void onNewIntent(Intent i){
   super.onNewIntent(i);
+  admin.leave();
   if(radio.registering())radio.cancelRegistration();
   if(loaded&&!m.locked())web.evaluateJavascript("if(typeof go==='function')go('home')",null);
  }
  void immersive(){
   getWindow().getDecorView().setSystemUiVisibility(5894);
  }
- public void onWindowFocusChanged(boolean yes){super.onWindowFocusChanged(yes);if(yes)immersive();}
+ public void onWindowFocusChanged(boolean yes){super.onWindowFocusChanged(yes);if(yes){immersive();if(visible&&admin!=null)admin.resume();}}
  boolean aclListening;
  final BroadcastReceiver aclReceiver=new BroadcastReceiver(){
   @Override public void onReceive(Context context,Intent intent){
@@ -120,6 +122,7 @@ public final class Front extends Activity {
    try{registerReceiver(aclReceiver,acl,Context.RECEIVER_EXPORTED);aclListening=true;}
    catch(RuntimeException e){radio.trace("ACL listener unavailable");}
   }
+  admin=new AdminLock(this);
   schedule=new DisplaySchedule(this);
   updates=new Updates(this);
   remote=new Remote(this);
@@ -136,7 +139,7 @@ public final class Front extends Activity {
    web.setWebViewClient(new WebViewClient(){
     public boolean shouldOverrideUrlLoading(WebView v,WebResourceRequest r){return true;}
     public boolean shouldOverrideUrlLoading(WebView v,String url){return true;}
-    public void onPageFinished(WebView v,String u){loaded=true;push(true);}
+    public void onPageFinished(WebView v,String u){loaded=true;admin.resume();push(true);}
     public boolean onRenderProcessGone(WebView v,RenderProcessGoneDetail d){loaded=false;fallback();return true;}
    });
    web.addJavascriptInterface(new Local(),"Desk");
@@ -144,10 +147,10 @@ public final class Front extends Activity {
   }catch(Exception e){fallback();}
  }
  void fallback(){
-  loaded=false;Button b=new Button(this);b.setText("화면을 열 수 없습니다. Android WebView 확인 · 홈 설정으로 이동");
-  b.setOnClickListener(v->open(Settings.ACTION_HOME_SETTINGS));setContentView(b);
+  loaded=false;admin.leave();Button b=new Button(this);b.setText("화면을 열 수 없습니다. Android WebView 확인 · 홈 설정으로 이동");
+  b.setOnClickListener(v->admin.authorize(()->open(Settings.ACTION_HOME_SETTINGS)));setContentView(b);
  }
- void open(String action){try{startActivity(new Intent(action));}catch(Exception e){toast("Android 설정을 열 수 없습니다");}}
+ void open(String action){if(!admin.allowed())return;try{startActivity(new Intent(action));}catch(Exception e){toast("Android 설정을 열 수 없습니다");}}
  void toast(String text){Toast.makeText(this,text,Toast.LENGTH_SHORT).show();}
  static boolean defaultHome(Context c){
   if(Build.VERSION.SDK_INT>=29)return c.getSystemService(RoleManager.class).isRoleHeld(RoleManager.ROLE_HOME);
@@ -222,7 +225,10 @@ public final class Front extends Activity {
    .setNegativeButton("닫기",null).show();
  }
  void exportReport(String report,boolean share){
-  if(!canReport()){toast("연결 상태가 바뀌었습니다. 잠시 후 다시 시도하세요.");return;}
+  admin.authorize(()->shareReport(report,share));
+ }
+ void shareReport(String report,boolean share){
+  if(!admin.allowed()||!canReport()){toast("연결 상태가 바뀌었습니다. 잠시 후 다시 시도하세요.");return;}
   try{
    if(share){
     android.net.Uri uri=UpdateFile.snapshot(this,report);
@@ -238,6 +244,9 @@ public final class Front extends Activity {
   }catch(Exception e){pendingReport=null;toast("기록을 내보낼 수 없습니다");}
  }
  final class Local {
+  @JavascriptInterface public void refreshPolicy(){ui.post(()->{
+   if(visible&&loaded){admin.resume();push(true);}
+  });}
   @JavascriptInterface public void preparing(boolean active){ui.post(()->{preparing=active;if(visible)updatePanel();});}
   @JavascriptInterface public void act(String op,String value){ui.post(()->{if(visible&&loaded)action(op,value);});}
   @JavascriptInterface public void command(String op,String value,int token,String id){
@@ -275,8 +284,16 @@ public final class Front extends Activity {
    });
   }
  }
- void action(String op,String val){
+ void action(String op,String val){action(op,val,false);}
+ void action(String op,String val,boolean authorized){
   try{
+   // Only system escapes are gated. Menu navigation, recipes and BLE stay available.
+   boolean system=op.equals("settings")||op.equals("bluetooth")||op.equals("home")||
+    op.equals("appInfo")||op.equals("permissions")||op.equals("import")||op.equals("export")||
+    op.equals("updateWifi")||op.equals("updateInstall")||op.equals("scan")&&!radio.allowed();
+   if(system&&!authorized){
+    admin.authorize(()->action(op,val,true));return;
+   }
    if(op.equals("resync"))push(true);
    else if(op.startsWith("update"))updates.act(op);
    else if(op.equals("recheck")&&m.phase==Studio.CHECK){radio.close("상태 확인을 위해 다시 연결합니다");radio.retry=0;}
@@ -293,6 +310,8 @@ public final class Front extends Activity {
        for(String p:permissions())if(checkSelfPermission(p)!=PackageManager.PERMISSION_GRANTED){requestPermissions(permissions(),41);return;}
        open(Settings.ACTION_BLUETOOTH_SETTINGS);
       }else radio.search();break;
+     case "changePin":admin.configure();break;
+     case "kiosk":admin.toggle();break;
      case "holidays":schedule.choose();break;
      case "diagnostics":diagnostics();break;
      case "remote":remote.show();break;
@@ -342,16 +361,17 @@ public final class Front extends Activity {
   }catch(Exception e){pending=null;toast(code==71?"불러올 수 없는 레시피입니다. 기존 목록을 유지합니다.":"백업을 저장하지 못했습니다");}
   push(true);
  }
- boolean homeRole;
+ boolean homeRole,lockActive;
  void push(boolean full){
   if(!loaded||web==null)return;
   try{
    if(m.phase==Studio.DONE&&selected>=0&&recorded!=m.serial){
     recorded=m.serial;recent=menu.getJSONObject(selected).getString("n");radio.prefs.edit().putString("recent",recent).apply();
    }
-   if(full)homeRole=isHome();
+   if(full){homeRole=isHome();lockActive=admin.locked();}
    long now=m.now();
    JSONObject o=new JSONObject().put("phase",m.phase).put("token",m.serial).put("selected",selected)
+    .put("owner",admin.owner()).put("kiosk",admin.enabled()).put("hasPin",admin.hasPin()).put("locked",lockActive)
     .put("displayStatus",schedule.status()).put("nextDisplay",schedule.next())
     .put("companyCount",schedule.count()).put("calendarSync",schedule.synced())
     .put("sendBusy",(m.phase==Studio.IDLE||m.phase==Studio.READY)&&radio.transmitting())
@@ -401,7 +421,7 @@ public final class Front extends Activity {
   }catch(RuntimeException ignored){voiceReady=false;}
  }
  boolean canShowCard(){
-  return visible&&loaded&&hasWindowFocus()&&m.phase==Studio.IDLE&&!m.locked();
+  return visible&&loaded&&!admin.allowed()&&admin.pad==null&&hasWindowFocus()&&m.phase==Studio.IDLE&&!m.locked();
  }
  void cardSeen(){
   if(!canShowCard())return;
@@ -413,14 +433,15 @@ public final class Front extends Activity {
  }
  @Override public void dump(String prefix,FileDescriptor fd,PrintWriter writer,String[] args){
   super.dump(prefix,fd,writer,args);
+  writer.println(prefix+"CoffeeDesk kiosk="+admin.enabled()+" owner="+admin.owner()+" locked="+admin.locked());
   writer.println(prefix+"CoffeeDesk schedule="+schedule.status()+" next="+schedule.next()+" synced="+schedule.synced());
   writer.println(prefix+"CoffeeDesk reader="+cards.status());
   writer.println(prefix+"CoffeeDesk BLE="+radio.line+" mtu="+radio.mtu+" confirmed="+m.confirmed);
   writer.println(prefix+"CoffeeDesk voiceReady="+voiceReady+" voiceStarted="+(voiceStream!=0));
  }
- public void onResume(){super.onResume();visible=true;immersive();updatePanel();arm(this,schedule.hours);ui.removeCallbacks(loop);ui.post(loop);push(true);cards.resume();remote.resume();updates.resume();}
+ public void onResume(){super.onResume();visible=true;admin.resume();immersive();updatePanel();arm(this,schedule.hours);ui.removeCallbacks(loop);ui.post(loop);push(true);cards.resume();remote.resume();updates.resume();}
  public void onPause(){
-  visible=false;refreshQueued=false;foregroundEpoch++;cards.pause();ui.removeCallbacks(loop);
+  visible=false;admin.leave();refreshQueued=false;foregroundEpoch++;cards.pause();ui.removeCallbacks(loop);
   if(voice!=null&&voiceStream!=0){voice.stop(voiceStream);voiceStream=0;}
   if(loaded)web.evaluateJavascript("window.hideCardTap&&window.hideCardTap()",null);
   super.onPause();
@@ -435,13 +456,13 @@ public final class Front extends Activity {
  }
  protected void onDestroy(){
   if(aclListening){unregisterReceiver(aclReceiver);aclListening=false;}
-  loaded=false;remote.close();updates.close();cards.close();ui.removeCallbacksAndMessages(null);radio.close("");
+  loaded=false;admin.close();remote.close();updates.close();cards.close();ui.removeCallbacksAndMessages(null);radio.close("");
   voiceReady=false;
   if(voice!=null){voice.release();voice=null;}
   if(web!=null)web.destroy();super.onDestroy();
  }
  @Override public void onBackPressed(){
-  if(!loaded){open(Settings.ACTION_HOME_SETTINGS);return;}
+  if(!loaded){admin.authorize(()->open(Settings.ACTION_HOME_SETTINGS));return;}
   web.evaluateJavascript("window.back&&window.back()",null);
  }
 }

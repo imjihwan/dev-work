@@ -800,3 +800,17 @@ button[data-do=prepare] svg,button[data-do=start] svg,button[data-do=cancel] svg
 @media(max-width:410px){.running .actions .danger{font-size:1.1rem}.running .brewHint{font-size:.95rem}}
 
 .roastArt{position:absolute;inset:0;overflow:hidden;pointer-events:none;contain:strict;transform:translateZ(0)}
+
+/* Android 11's original WebView does not size an absolutely positioned
+   sprite from aspect-ratio and has no flex gap. */
+@supports not (aspect-ratio:1){
+ .photo:before{content:"";display:block;padding-top:100%}
+ .page.roasts{height:100%}
+ .roasts .grid{flex:1 0 auto;grid-auto-rows:1fr}
+ .roasts .title{margin:.8rem 0}
+ .roasts .choice{justify-content:space-evenly}
+ .dial{height:min(39vw,52vh)}
+ .touchLight{height:clamp(84px,23vmin,134px)}
+ @media(max-aspect-ratio:6/5){.dial{height:min(68vw,39vh)}}
+ @media(min-width:450px) and (min-height:740px){.running .dial{height:min(64vw,37vh)}}
+}
