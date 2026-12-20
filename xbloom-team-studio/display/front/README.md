@@ -1,4 +1,4 @@
-# CoffeeDesk Front 2.0.5
+# CoffeeDesk Front 2.0.6
 
 토스 프론트에서 xBloom Studio를 직접 제어하는 Android 홈 앱입니다. 기기 안에 레시피 8개를 저장하며 BLE로 머신과 통신합니다. 별도 서버나 회사 Wi-Fi가 필요 없습니다.
 
@@ -22,7 +22,7 @@
 
 1.9.0부터 관리 설정 → 업데이트에서 갤럭시 핫스팟 연결, 새 버전 확인, 다운로드 및 설치 승인을 진행할 수 있습니다. 1.8.1 이하 기기에는 처음 한 번 APK를 직접 설치하세요. [사용 절차](사용안내.md)를 참고하세요.
 
-배포 시 AndroidManifest.xml의 versionName과 versionCode를 함께 올리고 기존 서명 키로 빌드합니다. GitHub 공개 정식 릴리스에 태그 `coffeedesk-front-v2.0.5` 형식과 파일명 `CoffeeDesk-Front.apk`를 사용합니다. 릴리스 본문 앞 280자가 표시됩니다. 개인 공유 링크, 개인 레시피, 키 파일은 게시하지 마세요. 초안 상태에서 APK를 첨부하고 서명과 SHA-256을 검증한 뒤 공개합니다.
+배포 시 AndroidManifest.xml의 versionName과 versionCode를 함께 올리고 기존 서명 키로 빌드합니다. GitHub 공개 정식 릴리스에 태그 `coffeedesk-front-v2.0.6` 형식과 파일명 `CoffeeDesk-Front.apk`를 사용합니다. 릴리스 본문 앞 280자가 표시됩니다. 개인 공유 링크, 개인 레시피, 키 파일은 게시하지 마세요. 초안 상태에서 APK를 첨부하고 서명과 SHA-256을 검증한 뒤 공개합니다.
 
 앱은 imjihwan/dev-work의 최근 릴리스 최대 100개 중 해당 태그의 가장 높은 정식 버전을 선택합니다. 패키지 이름, 버전 이름, 증가한 버전 코드, 설치된 앱과 동일한 서명자, GitHub가 제공하는 크기와 SHA-256을 검사합니다. 별도 토큰은 필요하지 않습니다. 허용된 GitHub HTTPS 주소로만 접속하며 WebView는 네트워크에 접근할 수 없습니다.
 
@@ -42,6 +42,7 @@ Windows PowerShell 7, Node.js, JDK 17, Android SDK Platform 35와 Build Tools 35
     node bundle.cjs build/assets
     node test/update.cjs build/assets
     node test/motion.cjs build/assets
+    node test/response.cjs build/assets
     node test/card-reader.cjs
     node test/card.cjs build/assets
     node test/flows.cjs build/assets
@@ -67,11 +68,15 @@ Android 13 에뮬레이터와 netsim을 시작하고 앱을 설치합니다. Pyt
 4. 연결 후 drop을 쓰면 연결을 한 번 끊습니다. 앱이 저장된 머신에 자동으로 다시 연결되는지 확인합니다.
 5. 등록 해제 후 wrong을 쓰고 재등록하면 다른 기종 응답으로 인해 C8이 표시되어야 합니다. stop을 쓰면 가상 머신이 종료됩니다.
 
-가상 머신은 기기 정보 요청만 처리합니다. 실제 커피 머신과 통신하지 않습니다.
+가상 머신은 기본적으로 기기 정보 요청만 처리합니다. 실제 커피 머신과 통신하지 않습니다.
+
+### 준비 및 시작 지연 재현
+
+제어 파일에 `slowbrew`를 쓰고 등록한 가상 머신에서 ‘준비 완료’를 연속으로 누릅니다. 가상 머신이 레시피를 받은 후 4.9초 뒤 준비를 확인합니다. 이때 ‘추출 시작’을 연속으로 눌러도 시작 명령 8002는 한 번만 기록되어야 합니다. 모의 분쇄가 3.5초 뒤 시작되고 첫 물 주입부터 시간이 표시됩니다. `test/response.cjs`는 터치 중 상태 변경, 응답 지연, 요청 거절 후 복구와 중복 전송 방지를 별도로 검사합니다.
 
 ### 신호가 계속 잡히지만 연결되지 않는 경우
 
-가상 머신을 시작하기 전에 제어 파일에 blocked를 씁니다. 빈 허용 목록을 사용해 검색은 허용하고 연결은 받아들이지 않습니다. 관리 설정에서 XBLOOM LAB을 한 번 선택합니다. 1.9.2에서는 직접 연결과 자동 연결이 반복됩니다. 2.0.5에서는 두 번의 연결 실패 후 미등록 상태로 돌아가고 추가 시도가 없어야 합니다. 등록 도중 차단을 해제하려면 away로 광고를 중지한 다음 unavailable이 출력되면 normal로 다시 시작합니다. Android의 오류 코드와 응답 시점은 장치에 따라 달라질 수 있습니다.
+가상 머신을 시작하기 전에 제어 파일에 blocked를 씁니다. 빈 허용 목록을 사용해 검색은 허용하고 연결은 받아들이지 않습니다. 관리 설정에서 XBLOOM LAB을 한 번 선택합니다. 1.9.2에서는 직접 연결과 자동 연결이 반복됩니다. 2.0.6에서는 두 번의 연결 실패 후 미등록 상태로 돌아가고 추가 시도가 없어야 합니다. 등록 도중 차단을 해제하려면 away로 광고를 중지한 다음 unavailable이 출력되면 normal로 다시 시작합니다. Android의 오류 코드와 응답 시점은 장치에 따라 달라질 수 있습니다.
 
 ### 짧은 광고 구간에서 재연결 확인
 

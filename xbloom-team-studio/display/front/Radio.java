@@ -395,6 +395,7 @@ final class Radio implements Studio.Port {
   int both=BluetoothGattCharacteristic.PROPERTY_WRITE|BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE;
   return (tx.getProperties()&both)==both;
  }
+ public boolean transmitting(){return writing||pending!=null;}
  public boolean send(byte[] frame){return write(frame,false);}
  private boolean write(byte[] frame,boolean withResponse){
   if(link==null||tx==null||writing||pending!=null||frame.length>mtu-3)return false;

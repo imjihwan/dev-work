@@ -2,6 +2,8 @@ package kr.ncax.front;
 import java.util.*;
 import java.nio.file.*;
 public class Test implements Studio.Port {
+ boolean transmitting;
+ public boolean transmitting(){return transmitting;}
  long time=100; ArrayList<String> writes=new ArrayList<>();
  Studio m=new Studio(this);
  public long now(){return time;}
@@ -24,6 +26,21 @@ public class Test implements Studio.Port {
   check(hex(Studio.auto(false)).equals("580102f72c1000000001000000002a90"));
   check(hex(Studio.auto(true)).equals("580102f72c100000000191327856ff58"));
   check(hex(coffee().loadFrame()).equals("580101411f2700000001182d5d0200dd00641e5f5d0200f600001e645b02000000001e3ea04f34"));
+  m.confirmed=true;m.status(1);m.prepare(coffee(),185);m.status(1);
+  transmitting=true;step(2200);check(last()==8022&&m.phase==Studio.HOME);
+  transmitting=false;step(1);check(last()==8102);
+  transmitting=true;step(1000);check(last()==8102&&m.phase==Studio.DOSE);
+  transmitting=false;step(1);check(last()==8104);
+  transmitting=true;step(900);check(last()==8104&&m.phase==Studio.CUP);
+  transmitting=false;step(1);check(last()==8001);m.status(31);step(400);
+  transmitting=true;m.start(m.serial);check(m.phase==Studio.READY);
+  transmitting=false;step(1);check(last()==8001);m.start(m.serial);check(last()==8002);
+  transmitting=true;m.cancel();m.status(34);step(500);check(m.phase==Studio.STOP&&last()==8002);
+  transmitting=false;step(1);int stopped=writes.size();check(last()==4507);
+  step(100);m.cancel();check(writes.size()==stopped);m.status(1);
+  arm();transmitting=true;m.cancel();m.disconnected();transmitting=false;
+  m.confirmed=true;step(300);check(m.phase==Studio.CHECK&&last()==8001);m.status(1);
+  System.out.println("PASS late writes, explicit start, single stop, disconnect clears unsent stop");
   arm();int count=writes.size();m.start(m.serial);check(writes.size()==count);
   step(400);int token=m.serial;m.start(token-1);check(writes.size()==count);
   m.start(token);m.start(token);check(last()==8002&&writes.size()==count+1);

@@ -28,6 +28,8 @@ public final class Front extends Activity {
  int voiceClip,voiceStream;
  boolean voiceReady;
  boolean visible,loaded;
+ String receipt="", commandNotice="";
+ volatile int foregroundEpoch;
  JSONArray menu,pending;
  String last="",recent="";
  int selected=-1,recorded=-1;
@@ -232,12 +234,43 @@ public final class Front extends Activity {
  final class Local {
   @JavascriptInterface public void preparing(boolean active){ui.post(()->{preparing=active;if(visible)updatePanel();});}
   @JavascriptInterface public void act(String op,String value){ui.post(()->{if(visible&&loaded)action(op,value);});}
+  @JavascriptInterface public void command(String op,String value,int token,String id){
+   long issued=SystemClock.elapsedRealtime();
+   int epoch=foregroundEpoch;
+   ui.post(()->{
+    if(!loaded)return;
+    commandNotice="";
+    boolean stop="cancel".equals(op);
+    // Never queue a late preparation/start across an activity switch or a new phase.
+    // Stop remains available if the machine moves from starting to running.
+    if(!visible||epoch!=foregroundEpoch||(!stop&&(!hasWindowFocus()||m.serial!=token||
+        SystemClock.elapsedRealtime()-issued>2500))){
+     commandNotice="화면 상태가 바뀌었습니다. 다시 확인해 주세요.";
+    }else if(stop&&m.active()){
+     m.cancel();
+    }else if("prep".equals(op)&&m.phase==Studio.IDLE){
+     if(!m.confirmed)commandNotice="머신 연결을 확인하고 있어요.";
+     else if(radio.transmitting())commandNotice="이전 전송을 마치는 중입니다.";
+     else if(m.locked()||Studio.occupied(m.state))commandNotice="머신이 사용 중입니다.";
+     else try{
+      int idx=Integer.parseInt(value);
+      Studio.Recipe recipe=parse(menu.getJSONObject(idx));
+      updates.cancel();selected=idx;m.prepare(recipe,radio.mtu);
+      if(m.phase==Studio.IDLE)commandNotice="레시피 설정을 확인해 주세요.";
+     }catch(Exception e){commandNotice="레시피를 불러오지 못했습니다.";}
+    }else if("start".equals(op)&&m.phase==Studio.READY){
+     m.start(token);
+     if(m.phase==Studio.READY)commandNotice="시작할 수 없습니다. 머신 상태를 확인해 주세요.";
+    }
+    // Publish only after any intermediate update cancellation has finished.
+    receipt=id;
+    push(false);
+   });
+  }
  }
  void action(String op,String val){
   try{
-   if(op.equals("start"))m.start(Integer.parseInt(val));
-   else if(op.equals("cancel"))m.cancel();
-   else if(op.equals("resync"))push(true);
+   if(op.equals("resync"))push(true);
    else if(op.startsWith("update"))updates.act(op);
    else if(op.equals("recheck")&&m.phase==Studio.CHECK){radio.close("상태 확인을 위해 다시 연결합니다");radio.retry=0;}
    else if(op.equals("settings"))open(Settings.ACTION_SETTINGS);
@@ -258,10 +291,6 @@ public final class Front extends Activity {
      case "choose":radio.choose(val);break;
      case "cancelRegistration":radio.cancelRegistration();break;
      case "forget":radio.forget();break;
-     case "prep":
-      if(!hasWindowFocus()||m.phase!=Studio.IDLE||!m.confirmed||Studio.occupied(m.state))break;
-      updates.cancel();
-      int idx=Integer.parseInt(val);Studio.Recipe recipe=parse(menu.getJSONObject(idx));selected=idx;m.prepare(recipe,radio.mtu);break;
      case "import":
       Intent in=new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
       startActivityForResult(in,71);break;
@@ -315,6 +344,8 @@ public final class Front extends Activity {
    if(full)homeRole=isHome();
    long now=m.now();
    JSONObject o=new JSONObject().put("phase",m.phase).put("token",m.serial).put("selected",selected)
+    .put("sendBusy",(m.phase==Studio.IDLE||m.phase==Studio.READY)&&radio.transmitting())
+    .put("receipt",receipt).put("commandNotice",commandNotice)
     .put("recent",recent).put("line",radio.line).put("home",homeRole).put("online",m.confirmed)
     .put("label",radio.label).put("saved",!radio.saved.isEmpty()).put("scanning",radio.searching())
     .put("registering",radio.registering()).put("update",updates.snapshot())
@@ -365,7 +396,7 @@ public final class Front extends Activity {
  }
  public void onResume(){super.onResume();visible=true;immersive();updatePanel();arm(this);ui.removeCallbacks(loop);ui.post(loop);push(true);cards.resume();remote.resume();updates.resume();}
  public void onPause(){
-  visible=false;cards.pause();ui.removeCallbacks(loop);
+  visible=false;foregroundEpoch++;cards.pause();ui.removeCallbacks(loop);
   if(voice!=null&&voiceStream!=0){voice.stop(voiceStream);voiceStream=0;}
   if(loaded)web.evaluateJavascript("window.hideCardTap&&window.hideCardTap()",null);
   super.onPause();

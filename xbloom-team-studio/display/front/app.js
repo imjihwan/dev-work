@@ -21,7 +21,7 @@ window.hideCardTap=()=>{
  modal.remove()
 }
 window.cardTap=()=>{
- if(s.phase||s.restore||view==='manage'||document.hidden||document.getElementById('cardTap'))return false
+ if(request||s.phase||s.restore||view==='manage'||document.hidden||document.getElementById('cardTap'))return false
  cancelPress()
  lastInput=Date.now()
  document.getElementById('idleAlert')?.remove()
@@ -50,6 +50,52 @@ let lastToken=-1,holdUntil=0
 function send(op,v=''){
  if(native)Desk.act(op,String(v))
  else if(preview)demo(op,v)
+}
+// A tap is accepted locally first. Only Android can confirm machine progress.
+let request=null,requestSeq=0,noticeTimer,armTimer,preparingView=null
+const commandSelector='button[data-do="prepare"],button[data-do="start"],button[data-do="cancel"]'
+function notice(message){
+ clearTimeout(noticeTimer)
+ document.getElementById('commandNotice')?.remove()
+ if(!message)return
+ const el=document.createElement('div')
+ el.id='commandNotice';el.setAttribute('role','status');el.textContent=message
+ document.body.appendChild(el)
+ noticeTimer=setTimeout(()=>el.remove(),3500)
+}
+function finishRequest(){
+ if(!request)return
+ clearTimeout(request.slow);clearTimeout(request.sync)
+ request=null
+}
+function submitButton(b){
+ if(request||!b.isConnected||b.disabled||document.hidden)return
+ const act=b.dataset.do
+ if(act==='prepare'&&(s.phase||view!=='review'||!s.online||s.busy||s.restore))return
+ if(act==='start'&&(performance.now()<holdUntil||s.phase!==6||+b.dataset.token!==s.token))return
+ if(act==='cancel'&&(s.phase<1||s.phase>8))return
+ const op=act==='prepare'?'prep':act
+ const value=op==='prep'?selected:op==='start'?s.token:''
+ const req=request={id:Date.now()+'-'+(++requestSeq),op,token:s.token}
+ notice('')
+ b.disabled=true;b.setAttribute('aria-busy','true')
+ const hint=op==='prep'?'준비 확인 중':op==='start'?'시작 요청 중':s.phase<6?'취소 요청 중':'중지 요청 중'
+ b.innerHTML='<i class="waitRing" aria-hidden="true"></i><span role="status">'+hint+'</span>'
+ req.slow=setTimeout(()=>{
+  if(request===req)notice('요청을 처리하고 있어요. 잠시만 기다려 주세요.')
+ },1500)
+ // Only request a snapshot if the bridge stalls. Never repeat a machine command.
+ req.sync=setTimeout(()=>{
+  if(request!==req)return
+  notice('응답이 늦어지고 있어요. 머신 상태를 확인해 주세요.')
+  if(native)Desk.act('resync','')
+ },4000)
+ try{
+  if(native&&Desk.command)Desk.command(op,String(value),s.token,req.id)
+  else send(op,value)
+ }catch(error){
+  finishRequest();render();notice('요청을 보내지 못했습니다. 머신 상태를 확인해 주세요.')
+ }
 }
 const link=()=>'<div class="status '+(s.online&&!s.busy?'ok':'')+'"><i class="dot"></i>'+(s.online?(s.busy?'머신 사용 중':'연결됨'):s.registering?'등록 중':s.saved?'연결 확인 중':'머신 미등록')+'</div>'
 const page=(body,back='뒤로',side=link(),cls='')=>{
@@ -127,7 +173,7 @@ function review(){
  const r=menu[selected]
  return page('<div class="recipeHead">'+pic(r.ice?1:0)+'<div class="grow">'+tag(r)+'<h1>'+nameOf(r)+'</h1></div></div>'+
  '<div class="pair">'+prepSteps(r)+chart(r)+'</div>'+
- actionRow(s.restore?btn('','Auto 복귀 중','secondary','disabled'):s.busy?btn('','머신 사용 중','secondary','disabled'):s.online?btn('prepare','준비 완료 '+icon('arrow'),'primary'):'<p class="offline">'+(s.saved?'머신과 연결을 확인하고 있어요.':'머신 미등록 · 상단 로고를 3초간 눌러 설정')+'</p>'),'뒤로',link(),'review '+flavor(r))
+ actionRow(s.restore?btn('','Auto 복귀 중','secondary','disabled'):s.busy?btn('','머신 사용 중','secondary','disabled'):s.sendBusy?btn('','전송 확인 중','secondary','disabled'):s.online?btn('prepare','준비 완료 '+icon('arrow'),'primary'):'<p class="offline">'+(s.saved?'머신과 연결을 확인하고 있어요.':'머신 미등록 · 상단 로고를 3초간 눌러 설정')+'</p>'),'뒤로',link(),'review '+flavor(r))
 }
 function running(r,p){
  const w=water(r),g=s.grams,elapsed=s.elapsed,valid=elapsed>=0&&g>=0
@@ -142,17 +188,24 @@ function running(r,p){
   passed+=ml
   return '<i style="flex-grow:'+ml+';--fill:'+fill+'%"></i>'
  }).join('')
- const guide=s.quiet?'응답이 늦습니다. 본체를 확인하세요.':s.stage===30?'머신 본체의 안내를 확인하세요.':elapsed<0?'첫 물 주입부터 시간을 셉니다.':'추출이 끝날 때까지 컵을 두세요.'
+ const guide=p===7&&s.stage!==30?'시작 요청을 보냈어요. 머신 응답을 기다려 주세요.':s.quiet?'응답이 늦습니다. 본체를 확인하세요.':s.stage===30?'머신 본체의 안내를 확인하세요.':elapsed<0?'첫 물 주입부터 시간을 셉니다.':'추출이 끝날 때까지 컵을 두세요.'
  return page('<div class="pair"><div class="dial" style="--pct:'+pct+'%"><div><small>추출 시간</small><b>'+clock(Math.max(0,elapsed))+'</b><span>'+text+'</span></div></div>'+
- '<div class="readout">'+tag(r)+'<h2>'+nameOf(r)+'</h2><div class="tracks">'+tracks+'</div><div class="split"><span>현재 무게 <b>'+(valid?g+' g':'–')+'</b></span><span>주입 설정 <b>'+w+' ml</b></span></div><p class="'+(s.quiet||s.stage===30?'attention':'')+'">'+guide+'</p></div></div>'+
- actionRow(btn('cancel',icon('stop')+' 추출 중지','danger')),'',link(),'running '+flavor(r))
+ '<div class="readout">'+tag(r)+'<h2>'+nameOf(r)+'</h2><div class="tracks">'+tracks+'</div><div class="split"><span>현재 무게 <b>'+(valid?g+' g':'–')+'</b></span><span>주입 설정 <b>'+w+' ml</b></span></div></div></div>'+
+ actionRow(btn('cancel',icon('stop')+' 추출 중지','danger')+'<p class="brewHint '+(s.quiet||s.stage===30?'attention':'')+'">'+guide+'</p>'),'',link(),'running '+flavor(r))
+}
+const prepLabels=['','대기 상태 확인 중','Pro 모드 확인 중','원두량 전송 중','컵 설정 전송 중','레시피 확인 중']
+function prepStatus(){
+ const step=s.phase<=2?1:s.phase<=4?2:3
+ const labels=['머신 확인','설정 전송','레시피 확인']
+ return '<div class="prepTrack">'+labels.map((label,i)=>'<span class="'+(i+1===step?'current':i<step?'passed':'')+'"><i></i>'+label+'</span>').join('')+'</div>'+
+  '<p class="prepHint">'+(s.age>=4?'머신 응답을 기다리고 있어요 · '+s.age+'초':prepLabels[s.phase])+'</p>'
 }
 function live(){
  const r=menu[s.selected]||menu[selected]||menu[0],p=s.phase
  let line=esc(s.reason),heading='머신 준비 중',acts='',body='<div class="loader"></div>'
  if(p===6){
   return page('<div class="center">'+pic(r.ice?1:0)+'<div class="readyTitle">'+tag(r)+'<h1>'+nameOf(r)+'</h1></div>'+amounts(r)+'<h2>컵과 드리퍼를 확인해 주세요</h2></div>'+
-    actionRow(btn('cancel','취소')+btn('start',icon('play')+' 추출 시작','primary','data-token="'+s.token+'"')),'','<div class="small" id="timer"></div>','ready '+flavor(r))
+    actionRow(btn('cancel','취소')+btn('start',s.sendBusy?'전송 확인 중':icon('play')+' 추출 시작','primary','data-token="'+s.token+'"')),'','<div class="small" id="timer"></div>','ready '+flavor(r))
  }else if(p===7||p===8)return running(r,p)
  else if(p===9){heading='중지 확인 중';line='머신이 멈출 때까지 기다려 주세요.'}
  else if(p===11){
@@ -162,8 +215,8 @@ function live(){
   heading=p===10?'본체 확인 필요':'머신 안내';body='<div class="alertIcon">'+icon('alert')+'</div>'
   acts=p===10?btn('settings','Android 설정')+btn('recheck','머신 다시 확인','primary'):btn('dismiss','처음으로','primary')
  }else{
-  line=['','대기 상태 확인 중','Pro 모드 확인 중','원두량 전송 중','컵 설정 전송 중','레시피 확인 중'][p]
-  acts=btn('cancel','준비 취소')
+  return page('<div class="center"><div class="loader"></div><h1>머신 준비 중</h1>'+
+    '<div class="prepStatus" role="status">'+prepStatus()+'</div>'+btn('cancel','준비 취소')+'</div>','',link(),'preparing')
  }
  return page('<div class="center">'+body+'<h1>'+heading+'</h1><p>'+line+'</p></div>'+actionRow(acts),'',link())
 }
@@ -210,7 +263,8 @@ function settings(){
 function render(){
  document.getElementById('idleAlert')?.remove()
  if(!menu.length)return
- if(native&&Desk.preparing)Desk.preparing(!s.phase&&view==='review')
+ const reviewing=!s.phase&&view==='review'
+ if(native&&Desk.preparing&&reviewing!==preparingView){preparingView=reviewing;Desk.preparing(reviewing)}
  let old=root.scrollTop
  if(s.phase)root.innerHTML=live()
  else if(view==='home'){root.innerHTML=hero();animateWinter(root.querySelector('.hero'))}
@@ -218,6 +272,13 @@ function render(){
  else if(view==='list')root.innerHTML=recipes()
  else if(view==='review')root.innerHTML=review()
  else root.innerHTML=settings()
+ clearTimeout(armTimer)
+ const start=root.querySelector('[data-do=start]')
+ if(start&&s.sendBusy)start.disabled=true
+ else if(start&&performance.now()<holdUntil){
+  start.disabled=true
+  armTimer=setTimeout(()=>{start.disabled=false},Math.ceil(holdUntil-performance.now()))
+ }
  listResize.disconnect()
  const catalog=root.querySelector('.catalog')
  if(catalog){
@@ -240,6 +301,7 @@ function go(dest){
 window.applyState=json=>{
  const q=typeof json==='string'?JSON.parse(json):json
  if(q.phase||q.restore)hideCardTap()
+ const newMenu=q.menu&&JSON.stringify(menu)!==JSON.stringify(q.menu)
  if(q.menu){menu=q.menu;delete q.menu;if(selected>=menu.length)selected=0}
  if(q.token!==lastToken){
   if(q.phase===6)holdUntil=performance.now()+350
@@ -247,12 +309,27 @@ window.applyState=json=>{
   root.scrollTop=0;lastToken=q.token
  }
  const previous=s;s=q
+ if(request){
+  const ack=q.receipt===request.id
+  if(!ack&&q.phase===previous.phase&&q.token===request.token)return
+  finishRequest();notice(ack?q.commandNotice:'')
+  render();return
+ }
+ // Status packets can arrive between down and up. Preserve active hit targets.
+ if(!s.phase&&!previous.phase&&!newMenu&&view!=='manage'&&root.firstElementChild&&
+    s.recent===previous.recent&&s.sendBusy===previous.sendBusy&&s.busy===previous.busy&&s.online===previous.online&&
+    s.restore===previous.restore&&s.saved===previous.saved&&s.registering===previous.registering)return
+ if(s.phase>=1&&s.phase<=5&&previous.phase>=1&&previous.phase<=5){
+  const status=root.querySelector('.prepStatus')
+  if(status){status.innerHTML=prepStatus();return}
+ }
  // Keep a held button stable only for updates to the same preparation.
  const sameSession=s.token===previous.token&&s.selected===previous.selected
- if(s.phase===6&&previous.phase===6&&sameSession){updateTime();return}
- if(s.phase===8&&previous.phase===8&&root.querySelector('.dial')){
+ if(s.phase===6&&previous.phase===6&&sameSession&&s.sendBusy===previous.sendBusy){updateTime();return}
+ if((s.phase===7||s.phase===8)&&(previous.phase===7||previous.phase===8)&&root.querySelector('.dial')){
   const next=document.createElement('div');next.innerHTML=live()
-  root.querySelector('.pair').replaceWith(next.querySelector('.pair'));return
+  root.querySelector('.pair').replaceWith(next.querySelector('.pair'))
+  root.querySelector('.brewHint').replaceWith(next.querySelector('.brewHint'));return
  }
  if(s.phase===11&&previous.phase===11&&sameSession)return
  if(!s.phase&&logoActive&&finger?.logo?.isConnected){refreshLogo=true;return}
@@ -260,6 +337,7 @@ window.applyState=json=>{
  render()
 }
 window.back=()=>{
+ if(request)return
  if(document.getElementById('cardTap'))return hideCardTap()
  if(s.phase){if(s.phase>=11)send('dismiss');return}
  if(view==='manage'&&showUpdate){showUpdate=false;render();root.scrollTop=settingsScroll;return}
@@ -305,11 +383,13 @@ function resetPress(){
 function cancelPress(){blocked=true;releaseTouch(true);resetPress()}
 document.addEventListener('pointerdown',e=>{
  if(!e.target.closest('#idleAlert'))lastInput=Date.now()
- if(!e.isPrimary){cancelPress();return}
+ if(!e.isPrimary||request){cancelPress();return}
  releaseTouch(true);resetPress()
  const logo=e.target.closest('.lockup,.navLogo')
- finger={x:e.clientX,y:e.clientY,at:performance.now(),logo}
- blocked=s.phase===6&&finger.at<holdUntil
+ const control=e.button===0?e.target.closest(commandSelector):null
+ finger={x:e.clientX,y:e.clientY,at:performance.now(),button:e.target.closest('button'),logo,control,id:e.pointerId,token:s.token}
+ if(control&&!control.disabled)control.setPointerCapture(e.pointerId)
+ blocked=!!control?.disabled||control?.dataset.do==='start'&&finger.at<holdUntil
  if(!blocked)touchFeedback(e)
  if(!logo)return
  logoActive=true
@@ -321,7 +401,7 @@ document.addEventListener('pointerdown',e=>{
  holdReady=setTimeout(()=>{cue.textContent='손을 떼면 관리 설정이 열립니다'},3000)
 })
 document.addEventListener('pointermove',e=>{
- if(finger&&!blocked&&Math.hypot(e.clientX-finger.x,e.clientY-finger.y)>22)cancelPress()
+ if(finger&&!blocked&&e.pointerId===finger.id&&Math.hypot(e.clientX-finger.x,e.clientY-finger.y)>(finger.control?36:22))cancelPress()
 })
 document.addEventListener('pointercancel',cancelPress)
 window.addEventListener('blur',cancelPress)
@@ -329,6 +409,16 @@ root.addEventListener('contextmenu',e=>{if(e.target.closest('.welcome,.navLogo')
 document.addEventListener('pointerup',e=>{
  releaseTouch(blocked)
  resetPress()
+ if(e.isPrimary&&finger?.control&&e.pointerId===finger.id){
+  const {control,x,y,token}=finger
+  finger=null
+  if(blocked||!control.isConnected||control.disabled||Math.hypot(e.clientX-x,e.clientY-y)>36)return
+  const box=control.getBoundingClientRect()
+  if(e.clientX<box.left-6||e.clientX>box.right+6||e.clientY<box.top-6||e.clientY>box.bottom+6)return
+  if(token!==s.token&&control.dataset.do!=='cancel')return
+  submitButton(control)
+  return
+ }
  if(!e.isPrimary||blocked||!finger?.logo?.isConnected||view==='manage'||s.phase)return
  const duration=performance.now()-finger.at
  if(duration>=500)blocked=true
@@ -337,7 +427,13 @@ document.addEventListener('pointerup',e=>{
 root.addEventListener('click',e=>{
  const b=e.target.closest('button');if(!b||b.disabled)return
  const [act,...rest]=b.dataset.do.split(':'),v=rest.join(':');lastInput=Date.now()
- if(blocked&&e.detail&&act!=='cancel')return
+ if(request||e.detail&&(blocked||!finger||finger.button!==b))return
+ // Pointer controls already fired on release. A synthetic click must never
+ // trigger a newly painted button at the old coordinates.
+ if(b.matches(commandSelector)){
+  if(!e.detail&&act!=='start')submitButton(b)
+  return
+ }
  if(act==='back')return window.back()
  if(act==='software'){settingsScroll=root.scrollTop;showUpdate=true;root.scrollTop=0;render();return}
  if(act==='logo'){
@@ -354,15 +450,9 @@ root.addEventListener('click',e=>{
  if(act==='dose'){dose=+v;return go('list')}
  if(act==='recipe'||act==='recent'){listTop=root.scrollTop;selected=+v;returnTo=view;return go('review')}
  if(act==='ask'||act==='stay'){showForget=act==='ask';render();return}
- if(act==='prepare'){b.disabled=true;send('prep',selected);return}
- if(act==='start'){
-  if(blocked||!finger||performance.now()-finger.at>900||performance.now()<holdUntil||s.phase!==6||+b.dataset.token!==s.token)return
-  b.disabled=true;send('start',s.token);return
- }
  if(act==='replace'){historyView='home';manageTop=0}
  if(act==='homeRole'&&!preview)return send('home')
  if(act==='dismiss')view='home'
- if(act==='cancel')b.disabled=true
  if(preview&&['homeRole','appInfo','settings','bluetooth','import','export','scan','forget'].includes(act)){showForget=false;render();return}
  send(act,v)
 })
@@ -435,6 +525,7 @@ function countdown(node,left,total,label){
  node.classList.toggle('ending',seconds<=5)
 }
 setInterval(()=>{
+ if(request){updateTime();return}
  const idle=Date.now()-lastInput
  const limit=view==='review'?180000:30000
  if(!s.phase&&view!=='home'&&view!=='manage'&&idle>=limit)go('home')

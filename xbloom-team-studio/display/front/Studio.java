@@ -7,14 +7,14 @@ import java.nio.charset.StandardCharsets;
 // Single owner on the Android main looper. No buffered control writes or
 // deferred starts. The host must verify the selected Studio on every link.
 final class Studio {
- interface Port { boolean send(byte[] frame); long now(); }
+ interface Port { boolean send(byte[] frame); long now(); default boolean transmitting(){return false;} }
  final Port port;
  Studio(Port p){port=p;}
  long now(){return port.now();}
  static final int IDLE=0,HOME=1,PRO=2,DOSE=3,CUP=4,LOAD=5,READY=6,START=7,RUN=8,STOP=9,CHECK=10,DONE=11,ERROR=12;
  int phase=IDLE,state=-1,mode=-1,echo=-1,grams=-1,refresh=0;
  long since,due,echoAt,modeAt,pourAt=-1,restoreAt,contact;
- boolean borrowed,restoring,query,confirmed;
+ boolean borrowed,restoring,query,confirmed,stopPending,stopRunning;
  String reason="";
  int serial=0;
  Recipe recipe;
@@ -101,11 +101,11 @@ final class Studio {
  boolean locked(){return active()||borrowed;}
  void enter(int next){phase=next;since=now();serial++;}
  void disconnected(){
-  confirmed=false;state=mode=echo=-1;borrowed=restoring=query=false;
+  stopPending=false;confirmed=false;state=mode=echo=-1;borrowed=restoring=query=false;
   if(active())fail("연결이 끊겼습니다. 본체에서 작동과 정지를 확인하세요.",phase>=LOAD);
  }
  void fail(String why,boolean uncertain){
-  reason=why;enter(uncertain?CHECK:ERROR);
+  stopPending=false;reason=why;enter(uncertain?CHECK:ERROR);
   if(!uncertain&&borrowed)restoreAt=now()+900;
  }
  void clear(){
@@ -116,7 +116,7 @@ final class Studio {
   fail("전송을 확인하지 못했습니다. 본체를 확인하세요.",uncertain);return false;
  }
  void prepare(Recipe r,int mtu){
-  if(locked()||!confirmed||occupied(state)||!r.valid())return;
+  if(locked()||!confirmed||port.transmitting()||occupied(state)||!r.valid())return;
   recipe=r;grams=-1;pourAt=-1;reason="";
   if(Math.max(24,r.loadFrame().length)+3>mtu){fail("블루투스 전송 크기가 부족합니다. 다시 연결하세요.",false);return;}
   enter(HOME);refresh=0;probe();
@@ -125,15 +125,23 @@ final class Studio {
   state=echo=-1;query=true;due=now()+2000;write(packet(8022),false);
  }
  void start(int token){
-  if(confirmed&&phase==READY&&state==31&&serial==token&&now()-since>=350&&now()-since<30000){
+  if(confirmed&&!port.transmitting()&&phase==READY&&state==31&&serial==token&&now()-since>=350&&now()-since<30000){
    enter(START);grams=-1;write(packet(8002),true);
   }
  }
  void cancel(){
   if(phase>=HOME&&phase<LOAD){fail("준비를 취소했습니다.",false);return;}
   if(phase<LOAD||phase>RUN)return;
-  int op=phase==RUN||running(state)?4507:40519;
-  enter(STOP);write(packet(op),true);
+  stopRunning=phase==RUN||running(state);
+  enter(STOP);stopPending=true;
+  flushStop();
+ }
+ // Never retry a sent frame. If Android is still writing, give Stop the
+ // first free slot on this connection only, within the existing deadline.
+ void flushStop(){
+  if(!stopPending||port.transmitting())return;
+  stopPending=false;
+  write(packet(stopRunning||running(state)?4507:40519),true);
  }
  void receive(byte[] b){
   int code=cmd(b);
@@ -198,10 +206,13 @@ final class Studio {
    return;
   }
   if(phase==STOP&&age>5000){fail("중지 응답이 없습니다. 즉시 본체에서 정지하세요.",true);return;}
+  if(phase==STOP){flushStop();return;}
   if(phase==START&&age>8000){fail("본체에서 시작 또는 취소를 확인하세요.",true);return;}
   if(phase==READY&&age>=30000){cancel();return;}
   if(phase==LOAD&&age>10000){fail("전송 결과를 본체에서 확인하세요.",true);return;}
-  if(phase<HOME||phase>CUP||t<due)return;
+  // Android can finish a GATT write later than the recipe pacing interval.
+  // Radio closes a stalled link at 3.5 s. No preparation survives that close.
+  if(phase<HOME||phase>CUP||t<due||port.transmitting())return;
   if(phase==HOME||phase==PRO){
    if(state==-1&&echo!=-1){
     if(t-echoAt<800)return;

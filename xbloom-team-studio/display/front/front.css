@@ -707,3 +707,38 @@ header button:active{background:#ffffff23}
  @keyframes cardPop{from{transform:scale(.65);opacity:0}}
  @keyframes drawCheck{from{stroke-dashoffset:28}}
 }
+
+/* Keep the fixed machine controls independent of page scroll and the WebView click delay. */
+button[data-do=prepare],button[data-do=start],button[data-do=cancel]{
+ touch-action:none;display:flex;align-items:center;justify-content:center;gap:.5em
+}
+button[data-do=prepare] svg,button[data-do=start] svg,button[data-do=cancel] svg{pointer-events:none}
+.page button.isDown:not(.navLogo){box-shadow:inset 0 0 0 2px #ffd59f,inset 0 0 0 120px #ffd59f1c;transition-duration:0s}
+.page .actions button.primary.isDown{background:#ffe2b7;box-shadow:inset 0 0 0 3px #fff4dc}
+.page button[aria-busy=true]{opacity:1;cursor:progress}
+.actions .primary[aria-busy=true]{background:#f8cc97}
+.waitRing{width:1em;height:1em;border:.12em solid currentColor;border-right-color:transparent;border-radius:50%;flex:none}
+@media(prefers-reduced-motion:no-preference){.waitRing{animation:spin .8s linear infinite}}
+#commandNotice{position:fixed;z-index:12;left:50%;top:13vh;transform:translateX(-50%);pointer-events:none;
+ width:max-content;max-width:90vw;padding:.9em 1.2em;border-radius:1em;background:#303942;color:#fff7e9;
+ font-size:max(16px,1.05rem);line-height:1.45;text-align:center;word-break:keep-all;box-shadow:0 .5rem 1rem #0004}
+.preparing .center{width:100%;gap:1.5rem}
+.prepStatus{width:min(100%,27rem)}
+.prepTrack{display:flex;gap:.45em;color:#a1a8b3;font-size:max(15px,1rem)}
+.prepTrack span{flex:1}
+.prepTrack i{display:block;height:.28rem;border-radius:1rem;background:#333c45;margin-bottom:.6rem}
+.prepTrack .passed{color:var(--green)}
+.prepTrack .current{color:var(--gold);font-weight:700}
+.prepTrack :is(.current,.passed) i{background:currentColor}
+.prepHint{margin-top:1rem;font-size:max(17px,1.15rem);color:#f4e9da}
+.preparing [data-do=cancel]{width:min(65%,16rem);min-height:var(--action);font-size:var(--actionText);background:#222933}
+@media(max-height:560px){
+ .preparing .center{gap:.7rem}
+ .preparing .loader{width:2.5rem;height:2.5rem}
+ .prepHint{margin-top:.55rem}
+}
+
+/* Start is on the right. A repeated tap there must not hit Stop. */
+.running .actions .danger{flex:0 0 43%;padding-inline:.32em;white-space:nowrap;gap:.25em}
+.running .brewHint{font-size:var(--detail,1rem);line-height:1.4;word-break:keep-all}
+@media(max-width:410px){.running .actions .danger{font-size:1.1rem}.running .brewHint{font-size:.95rem}}

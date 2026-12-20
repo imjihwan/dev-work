@@ -48,9 +48,32 @@ async def main():
             log('connected')
             connection.on('disconnection',lambda *args:log('disconnected',*args))
         device.on('connection',on_connect)
+        timeline=set()
+        def clear_timeline():
+            for task in list(timeline): task.cancel()
+        def schedule(coro):
+            task=asyncio.create_task(coro)
+            timeline.add(task)
+            task.add_done_callback(timeline.discard)
         async def handle(connection,b):
             cmd=int.from_bytes(b[3:5],'little')
             log('write',cmd,'bytes',len(b),'mtu',connection.att_mtu)
+            if mode()=='slowbrew' and cmd!=8100:
+                # Emulator only. Delay notifications independently from ATT writes.
+                async def status_later(v,delay):
+                    await asyncio.sleep(delay)
+                    if connection in device.connections.values():
+                        log('status',v)
+                        await device.notify_subscribers(rx,msg(8023,v.to_bytes(4,'little')))
+                if cmd in (8022,4507,40519): clear_timeline()
+                if cmd==8022: schedule(status_later(1,1.3))
+                elif cmd in (8001,8004): schedule(status_later(31,4.9))
+                elif cmd==8002:
+                    for v,delay in [(34,3.5),(16,5),(36,13)]:
+                        schedule(status_later(v,delay))
+                elif cmd in (4507,40519): schedule(status_later(1,1))
+                elif cmd not in (8102,8104): log('UNEXPECTED COMMAND')
+                return
             if cmd!=8100 or b!=msg_request:
                 log('UNEXPECTED COMMAND')
                 return
