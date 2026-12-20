@@ -22,6 +22,7 @@ public final class Front extends Activity {
  final Handler ui=new Handler(Looper.getMainLooper());
  Radio radio;Studio m;
  Updates updates;
+ DisplaySchedule schedule;
  Remote remote;
  CardReader cards;
  SoundPool voice;
@@ -119,6 +120,7 @@ public final class Front extends Activity {
    try{registerReceiver(aclReceiver,acl,Context.RECEIVER_EXPORTED);aclListening=true;}
    catch(RuntimeException e){radio.trace("ACL listener unavailable");}
   }
+  schedule=new DisplaySchedule(this);
   updates=new Updates(this);
   remote=new Remote(this);
   radio.trace("APP version="+updates.current.versionName+" api="+Build.VERSION.SDK_INT);
@@ -154,11 +156,11 @@ public final class Front extends Activity {
   return component!=null&&c.getPackageName().equals(component.getPackageName());
  }
  boolean isHome(){return defaultHome(this);}
- static void arm(Context context){
+ static void arm(Context context,PanelHours hours){
   long now=PanelHours.now();
   AlarmManager manager=context.getSystemService(AlarmManager.class);
   PendingIntent pending=PendingIntent.getBroadcast(context,6,new Intent(context,Morning.class),PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE);
-  long next=System.currentTimeMillis()+PanelHours.sunrise(now)-now;
+  long next=hours.sunrise(now);
   try{
    if(Build.VERSION.SDK_INT<31||manager.canScheduleExactAlarms()){
     manager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,next,pending);return;
@@ -170,9 +172,11 @@ public final class Front extends Activity {
   @SuppressWarnings("deprecation")
   @Override public void onReceive(Context c,Intent i){
    if(!defaultHome(c))return;
-   arm(c);
+   PanelHours hours=DisplaySchedule.load(c);
+   arm(c,hours);
+   if(i.getAction()!=null)return;
    PowerManager pm=c.getSystemService(PowerManager.class);
-   if(!PanelHours.daytime(PanelHours.now())||pm.isInteractive())return;
+   if(!hours.daytime(PanelHours.now())||pm.isInteractive())return;
    // Wake the existing launcher without launching another activity or dismissing the keyguard.
    PowerManager.WakeLock screen=pm.newWakeLock(PowerManager.SCREEN_BRIGHT_WAKE_LOCK|PowerManager.ACQUIRE_CAUSES_WAKEUP,"CoffeeDesk:Morning");
    screen.acquire(10000L);
@@ -181,7 +185,9 @@ public final class Front extends Activity {
  boolean preparing;
  long checkAt;
  void updatePanel(){
-  boolean keep=PanelHours.daytime(PanelHours.now())||preparing||m.locked()||m.phase==Studio.DONE||
+  long now=PanelHours.now();
+  if(visible)schedule.tick(now);
+  boolean keep=schedule.hours.daytime(now)||preparing||m.locked()||m.phase==Studio.DONE||
     radio.registering()||radio.searching()||updates.working();
   int flag=WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON;
   if(((getWindow().getAttributes().flags&flag)!=0)!=keep)getWindow().setFlags(keep?flag:0,flag);
@@ -287,6 +293,7 @@ public final class Front extends Activity {
        for(String p:permissions())if(checkSelfPermission(p)!=PackageManager.PERMISSION_GRANTED){requestPermissions(permissions(),41);return;}
        open(Settings.ACTION_BLUETOOTH_SETTINGS);
       }else radio.search();break;
+     case "holidays":schedule.choose();break;
      case "diagnostics":diagnostics();break;
      case "remote":remote.show();break;
      case "choose":radio.choose(val);break;
@@ -345,6 +352,8 @@ public final class Front extends Activity {
    if(full)homeRole=isHome();
    long now=m.now();
    JSONObject o=new JSONObject().put("phase",m.phase).put("token",m.serial).put("selected",selected)
+    .put("displayStatus",schedule.status()).put("nextDisplay",schedule.next())
+    .put("companyCount",schedule.count()).put("calendarSync",schedule.synced())
     .put("sendBusy",(m.phase==Studio.IDLE||m.phase==Studio.READY)&&radio.transmitting())
     .put("receipt",receipt).put("commandNotice",commandNotice)
     .put("recent",recent).put("line",radio.line).put("home",homeRole).put("online",m.confirmed)
@@ -404,11 +413,12 @@ public final class Front extends Activity {
  }
  @Override public void dump(String prefix,FileDescriptor fd,PrintWriter writer,String[] args){
   super.dump(prefix,fd,writer,args);
+  writer.println(prefix+"CoffeeDesk schedule="+schedule.status()+" next="+schedule.next()+" synced="+schedule.synced());
   writer.println(prefix+"CoffeeDesk reader="+cards.status());
   writer.println(prefix+"CoffeeDesk BLE="+radio.line+" mtu="+radio.mtu+" confirmed="+m.confirmed);
   writer.println(prefix+"CoffeeDesk voiceReady="+voiceReady+" voiceStarted="+(voiceStream!=0));
  }
- public void onResume(){super.onResume();visible=true;immersive();updatePanel();arm(this);ui.removeCallbacks(loop);ui.post(loop);push(true);cards.resume();remote.resume();updates.resume();}
+ public void onResume(){super.onResume();visible=true;immersive();updatePanel();arm(this,schedule.hours);ui.removeCallbacks(loop);ui.post(loop);push(true);cards.resume();remote.resume();updates.resume();}
  public void onPause(){
   visible=false;refreshQueued=false;foregroundEpoch++;cards.pause();ui.removeCallbacks(loop);
   if(voice!=null&&voiceStream!=0){voice.stop(voiceStream);voiceStream=0;}

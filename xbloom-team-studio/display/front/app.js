@@ -253,7 +253,7 @@ function live(){
 }
 let showUpdate=false,settingsScroll=0
 function updatePage(){
- const u=s.update||{current:'2.0.4',state:'idle'},status=u.state
+ const u=s.update||{current:'2.0.9',state:'idle'},status=u.state
  const waiting=['downloading','checking','verifying'].includes(status),busy=waiting||status==='installing'
  const hint=u.blocked?'머신 작업이나 레시피 변경을 마친 뒤 확인하세요.':u.message||'대기 중 새 버전을 자동으로 확인합니다.'
  const blocked=preview||u.blocked?'disabled':''
@@ -275,11 +275,19 @@ function updatePage(){
   '</div><p class="small">'+(preview?'미리보기에서는 업데이트할 수 없습니다.':'새 버전은 자동으로 확인합니다. 다운로드와 설치에는 승인이 필요합니다.')+'</p>',
   '관리 설정','', 'settings software')
 }
+function displayHours(){
+ const wake=s.home&&s.nextDisplay?'다음 자동 켜짐 '+esc(s.nextDisplay):s.nextDisplay?'다음 운영 시작 '+esc(s.nextDisplay):''
+ return '<div class="pane"><h2>화면 운영 시간</h2><p>평일 06:00–18:00 · 한국 시간<br>주말과 공휴일에는 대기 시 꺼져요.</p>'+
+  (s.displayStatus?'<p><strong>'+esc(s.displayStatus)+'</strong>'+(wake?'<br>'+wake:'')+'</p>':'')+
+  (!s.home&&!preview?'<p>자동으로 켜려면 기본 런처로 설정하세요.</p>':'')+
+  btn('holidays','회사 휴무일 관리'+(Number(s.companyCount)>0?' · '+esc(s.companyCount)+'일':''),'secondary',preview?'disabled':'')+
+  '<div class="small">'+(s.calendarSync?'공휴일 달력 확인 · '+esc(s.calendarSync):'내장 공휴일 달력 사용 중')+'</div></div>'
+}
 function settings(){
  if(showUpdate)return updatePage()
  const controls=preview?'<p>미리보기는 실제 머신에 연결되지 않습니다.</p>':''
  let choices=Object.keys(s.choices||{}).map(addr=>btn('choose:'+addr,esc(s.choices[addr])+' '+icon('next'),'secondary')).join('')
- return page('<div class="split wrap">'+title('관리 설정')+btn('software','<span>'+(['available','ready'].includes(s.update?.state)?'새 버전':'업데이트')+'</span><b>v'+esc(['available','ready'].includes(s.update?.state)?s.update.latest:s.update?.current||'2.0.4')+'</b>'+icon('next'),'secondary softwareEntry')+'</div>'+controls+'<div class="pair"><div class="stack">'+
+ return page('<div class="split wrap">'+title('관리 설정')+btn('software','<span>'+(['available','ready'].includes(s.update?.state)?'새 버전':'업데이트')+'</span><b>v'+esc(['available','ready'].includes(s.update?.state)?s.update.latest:s.update?.current||'2.0.9')+'</b>'+icon('next'),'secondary softwareEntry')+'</div>'+controls+'<div class="pair"><div class="stack">'+
  '<div class="pane"><h2>xBloom Studio</h2><p aria-live="polite">'+(s.label?esc(s.label)+'<br>':'')+esc(s.line)+'</p>'+
  (s.saved?(showForget?'<p>저장된 머신을 해제할까요?</p><div class="row">'+btn('stay','유지')+btn('forget','해제','danger')+'</div>':btn('ask','머신 등록 해제')):
  s.registering?btn('cancelRegistration','등록 취소'):
@@ -288,8 +296,8 @@ function settings(){
  btn('diagnostics','연결 기록 보기 · 공유','secondary',s.registering||s.scanning?'disabled':'')+
  btn('bluetooth','블루투스 설정')+btn('appInfo','앱 권한 설정')+'</div></div><div class="stack">'+
  '<div class="pane"><h2>홈 화면</h2>'+btn('homeRole',s.home?'기본 홈 앱 변경':'기본 런처로 설정')+btn('settings','Android 설정')+'</div>'+
- '<div class="pane"><h2>레시피 '+menu.length+'개</h2>'+
- (s.pending?'<p>'+esc(s.first)+' 등 '+s.pending+'개로 현재 목록을 교체할까요?</p>'+btn('discard','취소')+btn('replace','목록 교체','primary'):btn('import','JSON 불러오기')+btn('export','목록 백업'))+'</div></div></div><p class="small">CoffeeDesk Front '+esc(s.update?.current||'2.0.4')+' · 한국 시간 06:00–18:00 상시 표시 · 야간 대기 시 화면 꺼짐</p>','돌아가기',link(),'settings')
+ displayHours()+'<div class="pane"><h2>레시피 '+menu.length+'개</h2>'+
+ (s.pending?'<p>'+esc(s.first)+' 등 '+s.pending+'개로 현재 목록을 교체할까요?</p>'+btn('discard','취소')+btn('replace','목록 교체','primary'):btn('import','JSON 불러오기')+btn('export','목록 백업'))+'</div></div></div><p class="small">CoffeeDesk Front '+esc(s.update?.current||'2.0.9')+'</p>','돌아가기',link(),'settings')
 }
 function render(){
  document.getElementById('idleAlert')?.remove()

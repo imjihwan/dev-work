@@ -1,4 +1,4 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="kr.ncax.front" android:versionCode="35" android:versionName="2.0.8">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="kr.ncax.front" android:versionCode="36" android:versionName="2.0.9">
  <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35"/>
  <uses-feature android:name="android.hardware.bluetooth_le" android:required="false"/>
  <queries><package android:name="com.sunmi.pay.hardware_v3"/></queries>
@@ -10,13 +10,22 @@
  <uses-permission android:name="android.permission.BLUETOOTH_SCAN" android:usesPermissionFlags="neverForLocation"/>
  <uses-permission android:name="android.permission.BLUETOOTH_CONNECT"/>
  <uses-permission android:name="android.permission.WAKE_LOCK"/>
+ <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
  <uses-permission android:name="android.permission.INTERNET"/>
  <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
  <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
  <uses-permission android:name="android.permission.TURN_SCREEN_ON"/>
  <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM"/>
  <application android:allowBackup="false" android:icon="@drawable/front" android:label="NC AX 커피" android:theme="@android:style/Theme.Material.NoActionBar" android:usesCleartextTraffic="false">
-  <receiver android:name=".Front$Morning" android:exported="false"/>
+  <receiver android:name=".Front$Morning" android:exported="false">
+   <intent-filter>
+    <action android:name="android.intent.action.BOOT_COMPLETED"/>
+    <action android:name="android.intent.action.TIME_SET"/>
+    <action android:name="android.intent.action.TIMEZONE_CHANGED"/>
+    <action android:name="android.intent.action.MY_PACKAGE_REPLACED"/>
+    <action android:name="android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED"/>
+   </intent-filter>
+  </receiver>
   <provider android:name=".UpdateFile" android:authorities="kr.ncax.front.update" android:exported="false" android:grantUriPermissions="true"/>
   <activity android:name=".Front" android:exported="true" android:launchMode="singleTask" android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|uiMode|density" android:resizeableActivity="true" android:enableOnBackInvokedCallback="false">
    <intent-filter>
