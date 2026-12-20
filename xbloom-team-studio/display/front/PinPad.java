@@ -27,7 +27,7 @@ final class PinPad extends Dialog {
   Window w=getWindow();
   w.addFlags(WindowManager.LayoutParams.FLAG_SECURE);
   w.getDecorView().setSystemUiVisibility(5894);
-  setTitle("시스템 인증");
+  setTitle("키오스크 인증");
   setCanceledOnTouchOutside(false);
   DisplayMetrics dm=getContext().getResources().getDisplayMetrics();
   int height=(int)(dm.heightPixels/dm.density);
@@ -78,7 +78,7 @@ final class PinPad extends Dialog {
  }
  private void reset(){
   size=0;Arrays.fill(digits,(byte)0);busy=false;
-  title.setText(setup?(first==null?(changing?"새 PIN 설정":"시스템 PIN 설정"):"PIN 다시 입력"):(changing?"현재 PIN 확인":"시스템 PIN"));
+  title.setText(setup?(first==null?(changing?"새 PIN 설정":"키오스크 PIN 설정"):"PIN 다시 입력"):(changing?"현재 PIN 확인":"키오스크 PIN"));
   hint.setText(setup?(first==null?"관리자만 사용할 숫자 4자리를 정하세요":"같은 숫자 4자리를 한 번 더 입력하세요"):"숫자 4자리를 입력하세요");
   draw();
  }

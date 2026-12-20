@@ -150,7 +150,7 @@ public final class Front extends Activity {
   loaded=false;admin.leave();Button b=new Button(this);b.setText("화면을 열 수 없습니다. Android WebView 확인 · 홈 설정으로 이동");
   b.setOnClickListener(v->admin.authorize(()->open(Settings.ACTION_HOME_SETTINGS)));setContentView(b);
  }
- void open(String action){if(!admin.allowed())return;try{startActivity(new Intent(action));}catch(Exception e){toast("Android 설정을 열 수 없습니다");}}
+ void open(String action){if(!admin.canOpenSystem())return;try{startActivity(new Intent(action));}catch(Exception e){toast("Android 설정을 열 수 없습니다");}}
  void toast(String text){Toast.makeText(this,text,Toast.LENGTH_SHORT).show();}
  static boolean defaultHome(Context c){
   if(Build.VERSION.SDK_INT>=29)return c.getSystemService(RoleManager.class).isRoleHeld(RoleManager.ROLE_HOME);
@@ -228,7 +228,7 @@ public final class Front extends Activity {
   admin.authorize(()->shareReport(report,share));
  }
  void shareReport(String report,boolean share){
-  if(!admin.allowed()||!canReport()){toast("연결 상태가 바뀌었습니다. 잠시 후 다시 시도하세요.");return;}
+  if(!admin.canOpenSystem()||!canReport()){toast("연결 상태가 바뀌었습니다. 잠시 후 다시 시도하세요.");return;}
   try{
    if(share){
     android.net.Uri uri=UpdateFile.snapshot(this,report);

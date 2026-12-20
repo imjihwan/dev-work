@@ -43,7 +43,8 @@ public final class AdminLock {
  }
  boolean hasPin(){return prefs.contains("verifier");}
  boolean allowed(){return app.visible&&until>SystemClock.elapsedRealtime();}
- boolean enabled(){return enabled;}
+ boolean enabled(){return owner&&enabled;}
+ boolean canOpenSystem(){return app.visible&&(!enabled()||allowed());}
  boolean owner(){return owner;}
  boolean locked(){return am.getLockTaskModeState()==ActivityManager.LOCK_TASK_MODE_LOCKED;}
  void resume(){
@@ -67,10 +68,14 @@ public final class AdminLock {
  }
  // Each request authorizes one operation. Opening the coffee menu never
  // suspends lock task, and changing a PIN never opens a system session.
- void authorize(Runnable success){ask(false,true,success);}
+ void authorize(Runnable success){
+  if(!app.visible)return;
+  if(!enabled()){success.run();return;}
+  ask(false,true,success);
+ }
  void configure(){
-  boolean change=hasPin();
-  ask(change,false,()->{app.push(true);app.toast(change?"시스템 PIN을 변경했습니다.":"시스템 PIN을 설정했습니다.");});
+  if(!enabled()||!hasPin())return;
+  ask(true,false,()->{app.push(true);app.toast("키오스크 PIN을 변경했습니다.");});
  }
  private void ask(boolean change,boolean exit,Runnable success){
   if(!app.visible||pad!=null||allowed())return;
@@ -117,8 +122,8 @@ public final class AdminLock {
   if(!enabled&&!app.isHome()){app.toast("먼저 기본 런처로 설정해 주세요.");return;}
   boolean turnOn=!enabled;
   confirm=new AlertDialog.Builder(app).setTitle(turnOn?"키오스크를 켤까요?":"키오스크를 끌까요?")
-   .setMessage(turnOn?"홈, 최근 앱과 알림창을 제한합니다. 관리 설정에서 시스템 PIN을 입력하면 해제할 수 있어요.":
-     "홈, 최근 앱과 알림창을 다시 사용할 수 있습니다. 앱 안의 Android 설정은 계속 PIN으로 보호됩니다.")
+   .setMessage(turnOn?"홈, 최근 앱과 알림창을 제한합니다. 관리 설정에서 키오스크 PIN을 입력하면 해제할 수 있어요.":
+     "홈, 최근 앱과 알림창을 다시 사용할 수 있습니다. Android 설정도 바로 열립니다.")
    .setNegativeButton("취소",null).setPositiveButton("계속",(dialog,which)->ask(false,false,()->{
     if(!app.visible||!owner||!hasPin())return;
     if(!turnOn){

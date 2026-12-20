@@ -159,6 +159,7 @@ final class Updates {
   }
  }
  void prepare(boolean download){
+  int foreground=app.foregroundEpoch;
   int token=++epoch;FrontRelease release=next;progress=0;
   show(download?"downloading":"verifying",download?"설치 파일을 받고 있어요.":"설치 파일을 다시 확인하고 있어요.");
   worker.execute(()->{
@@ -177,7 +178,7 @@ final class Updates {
      show("ready","파일과 앱 서명을 확인했습니다.");
      // Never open the installer from a completed download, permission change,
      // stale operation, or background activity.
-     if(!download&&app.admin.allowed()&&app.visible&&app.hasWindowFocus()&&!blocked())install();
+     if(!download&&app.foregroundEpoch==foreground&&app.admin.canOpenSystem()&&app.hasWindowFocus()&&!blocked())install();
     });
    }catch(Exception e){apk.delete();fail(token,e);}
   });
