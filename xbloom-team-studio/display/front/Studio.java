@@ -15,7 +15,19 @@ final class Studio {
  int phase=IDLE,state=-1,mode=-1,echo=-1,grams=-1,refresh=0;
  long since,due,echoAt,modeAt,pourAt=-1,restoreAt,contact;
  boolean borrowed,restoring,query,confirmed,stopPending,stopRunning;
+ // A rejected Auto upload may be retried once in Pro, by user request only.
+ boolean directAuto,loadingSeen,offerPro,requestedPro;
+ int fault,waterFeed=-1,tank=-1;
+ boolean lowDuringPour,stopIssued,linkLost;
  String reason="";
+ boolean lowWater(){return lowDuringPour||waterFeed!=1&&tank==0;}
+ boolean canPro(){return phase==ERROR&&offerPro&&fault==0&&state==65&&mode==1&&confirmed&&!borrowed&&!port.transmitting();}
+ boolean canAbort(){return phase==CHECK&&confirmed&&!linkLost&&!stopIssued&&fault!=0&&(state==31||state==30||running(state));}
+ void retryPro(int token,int mtu){
+  if(token!=serial||!canPro()||recipe==null)return;
+  prepare(recipe,mtu);
+  requestedPro=phase==HOME;
+ }
  int serial=0;
  Recipe recipe;
  static final int[] path={0,1,2,2,1,0,0,1,2,0,1,2},agitate={1,0,0,2,2,0,2,1,1,3,3,3};
@@ -102,14 +114,15 @@ final class Studio {
  void enter(int next){phase=next;since=now();serial++;}
  void disconnected(){
   stopPending=false;confirmed=false;state=mode=echo=-1;borrowed=restoring=query=false;
-  if(active())fail("연결이 끊겼습니다. 본체에서 작동과 정지를 확인하세요.",phase>=LOAD);
+  linkLost=true;waterFeed=tank=-1;lowDuringPour=offerPro=requestedPro=false;
+  if(active())fail(fault!=0?reason:"연결이 끊겼습니다. 본체에서 작동과 정지를 확인하세요.",phase>=LOAD);
  }
  void fail(String why,boolean uncertain){
   stopPending=false;reason=why;enter(uncertain?CHECK:ERROR);
   if(!uncertain&&borrowed)restoreAt=now()+900;
  }
  void clear(){
-  if(!active()){recipe=null;reason="";enter(IDLE);}
+  if(!active()){recipe=null;reason="";fault=0;offerPro=lowDuringPour=false;enter(IDLE);}
  }
  boolean write(byte[] b,boolean uncertain){
   if(confirmed&&port.send(b))return true;
@@ -117,7 +130,8 @@ final class Studio {
  }
  void prepare(Recipe r,int mtu){
   if(locked()||!confirmed||port.transmitting()||occupied(state)||!r.valid())return;
-  recipe=r;grams=-1;pourAt=-1;reason="";
+  recipe=r;grams=-1;pourAt=-1;reason="";fault=0;
+  directAuto=loadingSeen=offerPro=requestedPro=lowDuringPour=stopIssued=linkLost=false;
   if(Math.max(24,r.loadFrame().length)+3>mtu){fail("블루투스 전송 크기가 부족합니다. 다시 연결하세요.",false);return;}
   enter(HOME);refresh=0;probe();
  }
@@ -131,8 +145,8 @@ final class Studio {
  }
  void cancel(){
   if(phase>=HOME&&phase<LOAD){fail("준비를 취소했습니다.",false);return;}
-  if(phase<LOAD||phase>RUN)return;
-  stopRunning=phase==RUN||running(state);
+  if((phase<LOAD||phase>RUN)&&!canAbort())return;
+  stopIssued=true;stopRunning=phase==RUN||running(state);
   enter(STOP);stopPending=true;
   flushStop();
  }
@@ -143,6 +157,23 @@ final class Studio {
   stopPending=false;
   write(packet(stopRunning||running(state)?4507:40519),true);
  }
+ // Keep the cause through an immediate idle notification, even if both
+ // notifications arrived in one GATT read before the screen was painted.
+ void problem(int code){
+  if(!active()&&phase!=ERROR)return;
+  if(fault==code||fault!=0&&(code==81||code==40517||fault==15))return;
+  fault=code;offerPro=false;
+  switch(code){
+   case 15:reason="원두량과 투입구를 확인해 주세요.";break;
+   case 12:reason=waterFeed==1?"직수 연결과 본체를 확인해 주세요.":"물통에 물을 채워 주세요.";break;
+   case 40517:reason="원두와 투입구 상태를 확인해 주세요.";break;
+   case 8203:reason="분쇄도 조절 장치와 본체 안내를 확인해 주세요.";break;
+   case 8204:reason="레시피의 원두량과 물 양을 확인해 주세요.";break;
+   default:reason="본체에 표시된 경고를 확인해 주세요.";
+  }
+  if(phase==STOP||phase==CHECK||phase==ERROR)return;
+  fail(reason,phase>=LOAD);
+ }
  void receive(byte[] b){
   int code=cmd(b);
   if(code==40521&&b.length>=67){
@@ -150,9 +181,25 @@ final class Studio {
    int i=d.getInt(61);String txt=b.length>=71?new String(b,61,8,StandardCharsets.US_ASCII):"";
    mode=i==0x56783291||txt.equals("91327856")?1:i==0||txt.equals("00000000")?0:-1;
    modeAt=now();
+   waterFeed=b[46]&255;
+   if(b[43]==0||b[43]==1)tank=b[43];
+  }
+  if(code==40522&&b.length>=13&&(b[10]==0||b[10]==1)){
+   tank=b[10];
+   if(tank==1)lowDuringPour=false;
+  }
+  if(code==40517||code==8203||code==8204){
+   if(active()||phase==ERROR&&recipe!=null)problem(code);
+   return;
+  }
+  if((phase==START||phase==RUN)&&(code==40502||code==40510)){
+   if(phase==START)enter(RUN);
+   if(code==40510&&pourAt<0)pourAt=now();
+   contact=now();
   }
   if(code==8022&&b.length==28&&(phase==HOME||phase==PRO)&&query){
    int e=b[25]&255;
+   if(e==12||e==15||e==81){status(e);return;}
    if((e==1||e==65)&&(echo==-1||echo==e)){echo=e;echoAt=now();}
    else {query=false;echo=-1;}
   }
@@ -160,8 +207,8 @@ final class Studio {
    float g=ByteBuffer.wrap(b).order(ByteOrder.LITTLE_ENDIAN).getFloat(10);
    if(g>=0&&g<=1000000){contact=now();if(pourAt>=0)grams=(int)(g/1000);}
   }
-  if(code==8023&&b.length==16){
-   int v=ByteBuffer.wrap(b).order(ByteOrder.LITTLE_ENDIAN).getInt(10);
+  if(code==8023&&(b.length==16||b.length==13)){
+   int v=b.length==13?b[10]&255:ByteBuffer.wrap(b).order(ByteOrder.LITTLE_ENDIAN).getInt(10);
    status(v>=0&&v<=255?v:255);
   }
  }
@@ -169,22 +216,34 @@ final class Studio {
   state=v;echo=-1;query=false;
   if(!active()){
    if(occupied(v)&&v!=29)borrowed=restoring=false;
+   if(v!=65)offerPro=false;
+   if(phase==ERROR&&recipe!=null&&(v==12||v==15||v==81))problem(v);
    return;
   }
+  // A brief dip while the pump is running is a warning, not a stop.
+  if(v==12&&phase==RUN&&pourAt>=0){lowDuringPour=true;return;}
+  if(v==12||v==15||v==81){problem(v);return;}
   if(phase==STOP||phase==CHECK){
-   if(idle(v))fail(phase==STOP?"머신이 멈췄습니다. 드리퍼를 확인하세요.":"머신이 대기 상태로 돌아왔습니다.",false);
+   if(idle(v))fail(fault!=0?reason:phase==STOP?"머신이 멈췄습니다. 드리퍼를 확인하세요.":"머신이 대기 상태로 돌아왔습니다.",false);
    return;
   }
-  if(v==12||v==15){fail(v==12?"물통을 채우고 본체를 확인하세요.":"원두 투입구와 본체를 확인하세요.",phase>=LOAD);return;}
   if(phase<=LOAD){
    if(phase==LOAD&&v==31){enter(READY);return;}
-   if(v==29)return;
-   if(v==1||(v==65&&(phase==HOME||phase==PRO)))return;
+   if(v==29){if(phase==LOAD)loadingSeen=true;return;}
+   if(phase==LOAD&&directAuto&&loadingSeen&&v==65){
+    offerPro=true;fail("Auto에서 준비가 끝나기 전에 대기로 돌아왔습니다.",false);return;
+   }
+   if(v==1||(v==65&&(phase==HOME||phase==PRO||directAuto)))return;
    if(occupied(v))borrowed=false;
    fail("머신 상태가 바뀌었습니다. 본체를 확인하세요.",phase==LOAD&&!idle(v));return;
   }
   if(v==36&&phase==RUN){query=false;enter(DONE);restoreAt=now()+900;return;}
-  if(idle(v)){fail("머신이 대기 상태로 돌아왔습니다.",false);return;}
+  if(idle(v)){
+   if(phase==RUN&&pourAt<0&&recipe!=null&&recipe.grind>0){
+    problem(40517);fail(reason,false);return;
+   }
+   fail("머신이 대기 상태로 돌아왔습니다.",false);return;
+  }
   if(running(v)){
    if(phase!=RUN)enter(RUN);
    if(pour(v)&&pourAt<0)pourAt=now();
@@ -205,7 +264,7 @@ final class Studio {
    }else if(restoring&&t-restoreAt>2200&&!query){query=true;port.send(hello());}
    return;
   }
-  if(phase==STOP&&age>5000){fail("중지 응답이 없습니다. 즉시 본체에서 정지하세요.",true);return;}
+  if(phase==STOP&&age>5000){fail((fault!=0?reason+" ":"")+"중지 응답이 없습니다. 즉시 본체에서 정지하세요.",true);return;}
   if(phase==STOP){flushStop();return;}
   if(phase==START&&age>8000){fail("본체에서 시작 또는 취소를 확인하세요.",true);return;}
   if(phase==READY&&age>=30000){cancel();return;}
@@ -218,10 +277,16 @@ final class Studio {
     if(t-echoAt<800)return;
     state=echo;query=false;
    }
-   if(state==1){enter(DOSE);due=t+450;write(recipe.doseFrame(),false);return;}
+   // 0x41 is also a completion indication. Require current Auto identity
+   // as well as an idle reply to our probe. Never infer mode from 0x41 alone.
+   boolean autoIdle=state==65&&mode==1&&t-modeAt<=10000;
+   if(state==1||phase==HOME&&autoIdle&&!requestedPro){
+    directAuto=autoIdle;
+    enter(DOSE);due=t+450;write(recipe.doseFrame(),false);return;
+   }
    if(age>8500){fail("대기 상태를 확인하지 못했습니다. 본체를 확인하세요.",false);return;}
    if(phase==PRO){if(!query&&refresh==0){refresh=1;probe();}return;}
-   if(state==65&&mode==1&&t-modeAt<=10000){
+   if(requestedPro&&autoIdle){
     enter(PRO);refresh=0;state=mode=-1;query=false;due=t+2000;
     if(write(auto(false),false))borrowed=true;
    }else if(refresh==0){

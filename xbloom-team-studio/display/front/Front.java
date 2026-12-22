@@ -273,6 +273,9 @@ public final class Front extends Activity {
       updates.cancel();selected=idx;m.prepare(recipe,radio.mtu);
       if(m.phase==Studio.IDLE)commandNotice="레시피 설정을 확인해 주세요.";
      }catch(Exception e){commandNotice="레시피를 불러오지 못했습니다.";}
+    }else if("retryPro".equals(op)){
+     if(m.canPro())m.retryPro(token,radio.mtu);
+     else commandNotice="머신 상태가 바뀌었습니다. 본체를 확인하세요.";
     }else if("start".equals(op)&&m.phase==Studio.READY){
      m.start(token);
      if(m.phase==Studio.READY)commandNotice="시작할 수 없습니다. 머신 상태를 확인해 주세요.";
@@ -380,6 +383,7 @@ public final class Front extends Activity {
     .put("label",radio.label).put("saved",!radio.saved.isEmpty()).put("scanning",radio.searching())
     .put("registering",radio.registering()).put("update",updates.snapshot())
     .put("choices",new JSONObject(radio.names)).put("busy",Studio.occupied(m.state)&&!m.active())
+    .put("fault",m.fault).put("lowWater",m.lowWater()).put("canPro",m.canPro()).put("canAbort",m.canAbort())
     .put("restore",m.borrowed&&!m.active()).put("reason",m.reason).put("grams",m.grams)
     .put("stage",m.state).put("age",m.active()||m.phase==Studio.DONE?(now-m.since)/1000:0)
     .put("elapsed",m.pourAt<0?-1:(now-m.pourAt)/1000).put("quiet",m.phase==Studio.RUN&&now-m.contact>35000)

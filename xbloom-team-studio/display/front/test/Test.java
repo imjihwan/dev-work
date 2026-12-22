@@ -21,6 +21,52 @@ public class Test implements Studio.Port {
   m.status(1);step(2000);check(last()==8102);step(450);check(last()==8104);
   step(450);check(last()==8001);m.status(29);m.status(31);check(m.phase==6);
  }
+ static byte[] reply(int code,byte...payload){
+  byte[] frame=Studio.packet(code,payload);
+  frame[1]=2;frame[2]=7;frame[9]=(byte)193;
+  int c=Studio.crc(frame,frame.length-2);
+  frame[frame.length-2]=(byte)c;frame[frame.length-1]=(byte)(c>>8);
+  return frame;
+ }
+ static byte[] statusFrame(int v){return reply(8023,Studio.le(4).putInt(v).array());}
+ void notify(byte[]...frames){
+  Studio.Decoder decoder=new Studio.Decoder();
+  byte[] stream=new byte[0];
+  for(byte[] frame:frames){int pos=stream.length;stream=Arrays.copyOf(stream,pos+frame.length);System.arraycopy(frame,0,stream,pos,frame.length);}
+  decoder.feed(stream,m::receive);
+ }
+ void autoLoad(){
+  m.clear();m.confirmed=true;m.mode=1;m.modeAt=time;m.status(65);m.prepare(coffee(),185);
+  notify(statusFrame(65));step(2000);check(last()==8102);m.status(65);step(450);check(last()==8104);
+  step(450);check(last()==8001);m.status(29);
+ }
+ void alerts(){
+  arm();step(420);m.start(m.serial);
+  notify(reply(40502),reply(40517),statusFrame(15),statusFrame(65));
+  check(m.phase==Studio.ERROR&&m.fault==15&&m.reason.contains("원두"));
+  int n=writes.size();step(12000);check(n==writes.size());
+  arm();notify(reply(8023,(byte)15));check(m.phase==Studio.CHECK&&m.fault==15);
+  m.disconnected();m.confirmed=true;notify(statusFrame(31));check(!m.canAbort()&&m.fault==15);
+  m.status(1);check(m.phase==Studio.ERROR&&m.fault==15);
+  for(int code:new int[]{40517,8203,8204}){
+   arm();step(400);m.start(m.serial);notify(statusFrame(34),reply(code));
+   check(m.fault==code&&m.canAbort());m.cancel();check(last()==4507);step(6000);check(!m.canAbort());
+   m.status(1);check(m.phase==12&&m.fault==code);
+  }
+  arm();step(400);m.start(m.serial);notify(statusFrame(34),statusFrame(65));
+  check(m.fault==40517&&m.phase==12);
+  arm();notify(statusFrame(81),statusFrame(12),statusFrame(31));
+  check(m.phase==10&&m.fault==12&&m.canAbort());m.cancel();check(last()==40519);
+  m.status(65);check(m.phase==12&&m.fault==12);
+  arm();step(400);m.start(m.serial);notify(statusFrame(34),reply(40510,(byte)0));
+  check(m.phase==8&&m.pourAt==time);
+  notify(reply(40522,(byte)0),statusFrame(12));check(m.lowWater()&&m.phase==8&&m.fault==0);
+  notify(reply(40522,(byte)1),statusFrame(16));check(!m.lowWater()&&m.phase==8);
+  m.status(36);check(m.phase==11);
+  arm();byte[] info=new byte[55];info[36]=1;notify(reply(40521,info),reply(40522,(byte)0));check(!m.lowWater());
+  m.status(12);check(m.fault==12&&m.reason.contains("직수"));m.status(1);
+  System.out.println("PASS beans, idling, gear, dose, water supply, refill, transient mid-pour warning, coalescing, recovery and late stop");
+ }
  void tests()throws Exception{
   check(hex(Studio.hello()).equals("580101a41f1400000001b900000001000000bdd1"));
   check(hex(Studio.auto(false)).equals("580102f72c1000000001000000002a90"));
@@ -57,15 +103,30 @@ public class Test implements Studio.Port {
   m.clear();m.mode=1;m.modeAt=time;m.prepare(coffee(),185);
   byte[] reply=HexFormat.of().parseHex("580207561f1c000000c1000000000000000000000000001000410373");
   new Studio.Decoder().feed(reply,m::receive);check(m.echo==65);
-  step(2000);check(last()==11511&&m.borrowed);step(2010);check(last()==8022);
-  m.status(1);step(2010);step(450);step(450);m.status(31);step(500);m.start(m.serial);m.status(34);m.status(16);m.status(36);step(950);
+  step(2000);check(last()==8102&&!m.borrowed);step(450);step(450);check(last()==8001);
+  m.status(31);step(500);m.start(m.serial);m.status(34);m.status(16);m.status(36);step(950);
+  check(last()==8002&&m.phase==11&&!m.borrowed&&!writes.contains(hex(Studio.auto(false))));
+  autoLoad();notify(statusFrame(15),statusFrame(65));check(!m.canPro()&&m.fault==15);
+  autoLoad();step(10500);check(m.phase==10&&!m.canPro());m.status(65);check(!m.canPro());
+  autoLoad();m.status(65);check(m.canPro());int tokenPro=m.serial;
+  m.retryPro(tokenPro-1,185);check(last()==8001);
+  m.retryPro(tokenPro,185);check(last()==8022);
+  m.status(65);step(2000);check(last()==11511&&m.borrowed);step(2010);check(last()==8022);
+  m.status(1);step(2010);step(450);step(450);m.status(31);step(500);check(last()==8001);
+  m.start(m.serial);m.status(34);m.status(16);m.status(36);step(950);
   check(writes.get(writes.size()-1).equals(hex(Studio.auto(true))));m.status(65);step(500);check(!m.borrowed);
+  m.clear();m.mode=-1;m.prepare(coffee(),185);m.status(65);step(2000);check(last()==8100);step(9000);check(m.phase==12);
+  m.clear();m.mode=1;m.modeAt=time-12000;m.prepare(coffee(),185);m.status(65);step(2000);check(last()==8100);
+  byte[] info=new byte[55];info[33]=1;java.nio.ByteBuffer.wrap(info).order(java.nio.ByteOrder.LITTLE_ENDIAN).putInt(51,0x56783291);
+  notify(reply(40521,info));step(2000);check(last()==8102);m.cancel();
+  alerts();
   System.out.println("PASS recipes, modes, timing, short MTU, busy, silent, no replay, cancel, stop, timeout, completion");
  }
  public static void main(String[] args)throws Exception{
   new Test().tests();
   if(args.length>0){
    List<String> lines=Files.readAllLines(Path.of(args[0]));int total=0;
+   Test replay=new Test();byte[] homeReply=null;
    for(String line:lines){
     if(line.isBlank())continue;
     byte[] raw=HexFormat.of().parseHex(line.trim());
@@ -76,7 +137,16 @@ public class Test implements Studio.Port {
      if(Studio.cmd(raw)==40521)check(!Studio.identity(raw).isEmpty());
      total++;
     }
+    if(Studio.cmd(raw)==40521)replay.notify(raw);
+    if(Studio.cmd(raw)==8022&&raw.length==28&&raw[25]==65)homeReply=raw.clone();
     raw[raw.length-1]^=1;new Studio.Decoder().feed(raw,b->{throw new AssertionError("CRC");});
+   }
+   if(replay.m.mode==1&&homeReply!=null){
+    replay.m.confirmed=true;
+    replay.m.prepare(coffee(),185);replay.notify(homeReply);
+    replay.step(2000);replay.step(450);replay.step(450);
+    check(replay.writes.stream().map(x->Studio.cmd(HexFormat.of().parseHex(x))).toList().equals(List.of(8022,8102,8104,8001)));
+    System.out.println("PASS captured Auto info and 8022 -> direct recipe, no switch and no start");
    }
    System.out.println("PASS captured frames and bad CRC, splits="+total);
   }

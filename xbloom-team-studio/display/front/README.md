@@ -1,4 +1,4 @@
-# CoffeeDesk Front 2.1.1
+# CoffeeDesk Front 2.1.2
 
 토스 프론트에서 xBloom Studio를 직접 제어하는 Android 홈 앱입니다. 기기 안에 레시피 8개를 저장하며 BLE로 머신과 통신합니다. 별도 서버나 회사 Wi-Fi가 필요 없습니다.
 
@@ -13,6 +13,12 @@
 - 지원 기기의 IC 또는 NFC 이벤트는 모의 결제 팝업과 음성 효과를 재생합니다. 실제 승인이나 청구는 없으며 카드 내용을 보관하지 않습니다.
 
 [터치 애니메이션 영상](Touch-Front.mp4) · [설치와 머신 등록](사용안내.md) · [추출 과정 미리보기](Extraction.png) · [터치 및 화면 검토](UX검토.md)
+
+## Auto 추출과 경고
+
+Auto 대기를 확인한 뒤 모드를 유지한 채 레시피를 전송합니다. 수신 도중 본체가 다시 Auto 대기로 돌아온 경우에만 사용자가 Pro 재준비를 선택할 수 있습니다. 원두 부족, 물 부족, 분쇄기 오류는 대기 신호가 뒤따라도 원인을 표시합니다. [머신 안내와 조치](사용안내.md#준비-실패와-머신-경고)
+
+[XBRW++의 공개 실기 관측](https://github.com/hessius/XBRW/blob/6d27dbf254d3301b8a4e1d4f0b10dcb5b128ed35/docs/machine-integration/ble-protocol.md#L404)과 [수위 신호 기록](https://github.com/hessius/XBRW/blob/6d27dbf254d3301b8a4e1d4f0b10dcb5b128ed35/docs/machine-integration/ble-protocol.md#L246-L255)을 참고했습니다. 2.1.2에서는 공개된 기기 정보 및 대기 응답을 재생했고 이후 추출과 경고는 모의 신호로 검증했습니다. 현장 머신과 펌웨어에 따른 동작은 별도 확인이 필요합니다.
 
 ## Android 시스템 잠금
 
@@ -34,7 +40,7 @@
 
 1.9.0부터 관리 설정 → 업데이트에서 갤럭시 핫스팟 연결, 새 버전 확인, 다운로드 및 설치 승인을 진행할 수 있습니다. 1.8.1 이하 기기에는 처음 한 번 APK를 직접 설치하세요. [사용 절차](사용안내.md)를 참고하세요.
 
-배포 시 AndroidManifest.xml의 versionName과 versionCode를 함께 올리고 기존 서명 키로 빌드합니다. GitHub 공개 정식 릴리스에 태그 `coffeedesk-front-v2.1.1` 형식과 파일명 `CoffeeDesk-Front.apk`를 사용합니다. 릴리스 본문 앞 280자가 표시됩니다. 개인 공유 링크, 개인 레시피, 키 파일은 게시하지 마세요. 초안 상태에서 APK를 첨부하고 서명과 SHA-256을 검증한 뒤 공개합니다.
+배포 시 AndroidManifest.xml의 versionName과 versionCode를 함께 올리고 기존 서명 키로 빌드합니다. GitHub 공개 정식 릴리스에 태그 `coffeedesk-front-v2.1.2` 형식과 파일명 `CoffeeDesk-Front.apk`를 사용합니다. 릴리스 본문 앞 280자가 표시됩니다. 개인 공유 링크, 개인 레시피, 키 파일은 게시하지 마세요. 초안 상태에서 APK를 첨부하고 서명과 SHA-256을 검증한 뒤 공개합니다.
 
 앱은 imjihwan/dev-work의 최근 릴리스 최대 100개 중 해당 태그의 가장 높은 정식 버전을 선택합니다. 패키지 이름, 버전 이름, 증가한 버전 코드, 설치된 앱과 동일한 서명자, GitHub가 제공하는 크기와 SHA-256을 검사합니다. 별도 토큰은 필요하지 않습니다. 허용된 GitHub HTTPS 주소로만 접속하며 WebView는 네트워크에 접근할 수 없습니다.
 
@@ -55,6 +61,7 @@ Windows PowerShell 7, Node.js, JDK 17, Android SDK Platform 35와 Build Tools 35
     node test/update.cjs build/assets
     node test/motion.cjs build/assets
     node test/response.cjs build/assets
+    node test/alerts.cjs build/assets
     node test/card-reader.cjs
     node test/card.cjs build/assets
     node test/flows.cjs build/assets

@@ -814,3 +814,15 @@ button[data-do=prepare] svg,button[data-do=start] svg,button[data-do=cancel] svg
  @media(max-aspect-ratio:6/5){.dial{height:min(68vw,39vh)}}
  @media(min-width:450px) and (min-height:740px){.running .dial{height:min(64vw,37vh)}}
 }
+
+.machineFault .alertIcon{display:grid;place-items:center;color:#ffd39e;background:#ffba6e12;border:1px solid #ffc48533;border-radius:50%;width:4.8rem;height:4.8rem}
+.machineFault .alertIcon svg{width:2.5rem;height:2.5rem}
+.machineFault .center p{font-size:1.25rem;line-height:1.45;color:#fff8ec}
+.machineFault .center b,.review .nextHint.attention{color:#ffd094}
+.machineFault .center .faultHint{font-size:1rem;color:var(--muted);max-width:26em}
+.machineFault .actions button{flex:1;padding-inline:.25em;font-size:min(4.5vw,var(--actionText))}
+.machineFault .actions button[data-do=retryPro]{flex:1.6;touch-action:none}
+@media(max-height:510px){.machineFault .alertIcon{display:none}.machineFault .center{gap:.35rem}}
+
+/* Only suppress browser pan recognition on lists that actually fit. */
+.fitsScreen .choice,.fitsScreen .drinkTab,.fitsScreen .entry,.fitsScreen .single,.fitsScreen .recent{touch-action:none}

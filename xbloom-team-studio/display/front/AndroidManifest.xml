@@ -1,4 +1,4 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="kr.ncax.front" android:versionCode="38" android:versionName="2.1.1">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="kr.ncax.front" android:versionCode="39" android:versionName="2.1.2">
  <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35"/>
  <uses-feature android:name="android.hardware.bluetooth_le" android:required="false"/>
  <queries><package android:name="com.sunmi.pay.hardware_v3"/></queries>

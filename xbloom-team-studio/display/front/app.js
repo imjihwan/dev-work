@@ -53,7 +53,7 @@ function send(op,v=''){
 }
 // A tap is accepted locally first. Only Android can confirm machine progress.
 let request=null,requestSeq=0,noticeTimer,armTimer,preparingView=null
-const commandSelector='button[data-do="prepare"],button[data-do="start"],button[data-do="cancel"]'
+const commandSelector='button[data-do="prepare"],button[data-do="start"],button[data-do="cancel"],button[data-do="retryPro"]'
 function notice(message){
  clearTimeout(noticeTimer)
  document.getElementById('commandNotice')?.remove()
@@ -73,13 +73,14 @@ function submitButton(b){
  const act=b.dataset.do
  if(act==='prepare'&&(s.phase||view!=='review'||!s.online||s.busy||s.restore))return
  if(act==='start'&&(performance.now()<holdUntil||s.phase!==6||+b.dataset.token!==s.token))return
- if(act==='cancel'&&(s.phase<1||s.phase>8))return
+ if(act==='cancel'&&(s.phase<1||s.phase>8)&&!(s.phase===10&&s.canAbort))return
+ if(act==='retryPro'&&(s.phase!==12||!s.canPro||!s.online||s.restore))return
  const op=act==='prepare'?'prep':act
  const value=op==='prep'?selected:op==='start'?s.token:''
  const req=request={id:Date.now()+'-'+(++requestSeq),op,token:s.token}
  notice('')
  b.disabled=true;b.setAttribute('aria-busy','true')
- const hint=op==='prep'?'준비 확인 중':op==='start'?'시작 요청 중':s.phase<6?'취소 요청 중':'중지 요청 중'
+ const hint=op==='retryPro'?'Pro 준비 중':op==='prep'?'준비 확인 중':op==='start'?'시작 요청 중':s.phase<6?'취소 요청 중':'중지 요청 중'
  b.innerHTML='<i class="waitRing" aria-hidden="true"></i><span role="status">'+hint+'</span>'
  req.slow=setTimeout(()=>{
   if(request===req)notice('요청을 처리하고 있어요. 잠시만 기다려 주세요.')
@@ -170,12 +171,18 @@ function chart(r){
  return '<div class="pane chart"><div class="split"><h2>물 주입 '+r.p.length+'회</h2><strong>'+water(r)+' ml</strong></div><div class="bars">'+bars+'</div><div class="spec"><span>'+(r.g?'분쇄도 '+r.g+' · '+r.r+' RPM':'분쇄 안 함')+'</span><span>비율 1 : '+Number((water(r)/r.d).toFixed(2))+'</span></div>'+(r.b?'<div class="bypass">'+icon('drop')+' 추출 후 자동 가수 '+r.b[0]+' ml · '+(r.b[1]===20?'상온':r.b[1]+'°C')+'</div>':'')+'</div>'
 }
 let showChart=false
+function supplyHint(){
+ if(s.stage===15)return '원두 부족 · 원두량과 투입구를 확인해 주세요'
+ if(s.stage===12||s.lowWater)return '물 부족 · 급수 상태를 확인해 주세요'
+ if(s.stage===81)return '머신 본체의 경고를 확인해 주세요'
+ return ''
+}
 function review(){
  const r=menu[selected]
  return page('<div class="recipeHead">'+pic(r.ice?1:0)+'<div class="grow">'+tag(r)+'<h1>'+nameOf(r)+'</h1>'+
   '<p>물 '+water(r)+' ml · '+r.p.length+'회 주입'+(r.b?' · 자동 가수 '+r.b[0]+' ml':'')+'</p></div></div>'+
  '<div class="reviewBody">'+(showChart?chart(r):prepSteps(r))+'</div>'+
- (s.online&&!s.busy&&!s.restore&&!s.sendBusy?'<p class="nextHint">다음 화면에서 추출을 시작해요</p>':'')+
+ (s.online&&!s.busy&&!s.restore&&!s.sendBusy?'<p class="nextHint'+(supplyHint()?' attention':'')+'">'+(supplyHint()||'다음 화면에서 추출을 시작해요')+'</p>':'')+
  actionRow(btn('details',showChart?'준비 목록':'상세 보기','secondary','aria-expanded="'+showChart+'"')+(s.restore?btn('','Auto 복귀 중','secondary','disabled'):s.busy?btn('','머신 사용 중','secondary','disabled'):s.sendBusy?btn('','전송 확인 중','secondary','disabled'):s.online?btn('prepare','머신 준비하기 '+icon('arrow'),'primary'):'<p class="offline">'+(s.saved?'머신과 연결을 확인하고 있어요.':'머신 미등록 · 상단 로고를 3초간 눌러 설정')+'</p>')),'뒤로',link(),'review '+flavor(r))
 }
 // Keep the dial and stop control mounted during scale updates.
@@ -197,8 +204,9 @@ function running(r,p,patch=false){
   }
   return '<i style="flex-grow:'+ml+';--fill:'+fill+'%"></i>'
  }).join('')
- const attention=!!s.quiet||s.stage===30
- const guide=s.stage===30?'머신의 안내를 확인해 주세요.':s.quiet?'응답이 늦어요. 머신을 확인해 주세요.':p===7?'시작 요청을 보냈어요.':waiting?'첫 물 주입부터 시간을 재요.':'추출이 끝날 때까지 컵을 두세요.'
+ const low=s.lowWater||s.stage===12
+ const attention=!!s.quiet||s.stage===30||!!low
+ const guide=s.stage===30?'머신의 안내를 확인해 주세요.':s.quiet?'응답이 늦어요. 머신을 확인해 주세요.':low?'수위가 낮아요. 본체를 확인해 주세요.':p===7?'시작 요청을 보냈어요.':waiting?'첫 물 주입부터 시간을 재요.':'추출이 끝날 때까지 컵을 두세요.'
  const symbol=attention?'alert':p===7?'play':r.g?'bean':'drop'
  const value=waiting?r.d+' g':valid?g+' g':'–'
  if(patch){
@@ -214,7 +222,7 @@ function running(r,p,patch=false){
   set(root.querySelector('.readout .split em'),waiting?'원두량':'현재 무게')
   set(root.querySelector('.readout .split b'),value)
   const hint=root.querySelector('.brewHint')
-  set(hint,guide);hint.classList.toggle('attention',!!s.quiet||s.stage===30)
+  set(hint,guide);hint.classList.toggle('attention',attention)
   return
  }
  return page('<div class="pair"><div class="dial'+(waiting?' waiting':'')+(attention?' needsHelp':'')+'" style="--pct:'+pct+'%"><div><i class="stageMark" data-icon="'+symbol+'">'+icon(symbol)+'</i><small>추출 시간</small><b>'+(waiting?'':clock(elapsed))+'</b><span role="status">'+text+'</span></div></div>'+
@@ -225,7 +233,7 @@ function running(r,p,patch=false){
 function prepStatus(ready=false){
  const step=s.phase<=2?0:s.phase<=4?1:2
  const labels=['머신 확인','설정 전송',ready?'준비 완료':'응답 대기']
- const hint=ready?'컵과 드리퍼를 확인해 주세요':s.phase===6?'마지막 확인 중이에요':s.age>=4?'머신 응답을 기다리고 있어요 · '+s.age+'초':'준비되면 추출 시작 버튼이 켜져요'
+ const hint=s.phase===2?'Pro 모드 전환을 확인하고 있어요':s.lowWater?'수위가 낮아요. 급수 상태를 확인해 주세요':ready?'컵과 드리퍼를 확인해 주세요':s.phase===6?'마지막 확인 중이에요':s.age>=4?'머신 응답을 기다리고 있어요 · '+s.age+'초':'준비되면 추출 시작 버튼이 켜져요'
  return '<div class="prepTrack" aria-hidden="true">'+labels.map((label,i)=>'<span class="'+(ready||i<step?'passed':i===step?'current':'')+'"><i></i>'+label+'</span>').join('')+'</div>'+
   '<p class="prepHint">'+hint+'</p>'
 }
@@ -235,6 +243,11 @@ function machineSetup(r,ready){
  return page('<div class="center">'+pic(r.ice?1:0)+'<div class="readyTitle">'+tag(r)+'<h1>'+nameOf(r)+'</h1></div>'+amounts(r)+
    '<div class="prepStatus" role="status">'+prepStatus()+'</div></div>'+
    actionRow(btn('cancel','취소')+button),'',ready?'<div class="small" id="timer"></div>':link(),'ready '+(ready?'':'preparing ')+flavor(r))
+}
+const faults={
+ 15:['원두가 부족해요','bean'],12:['물이 부족해요','drop'],
+ 40517:['분쇄 상태 확인','bean'],8203:['분쇄기 점검 필요','alert'],
+ 8204:['원두량과 물 양 확인','drop'],81:['머신 경고','alert']
 }
 function live(){
  const r=menu[s.selected]||menu[selected]||menu[0],p=s.phase
@@ -247,13 +260,25 @@ function live(){
    actionRow(btn('dismiss',icon('home')+' 처음으로','primary')),'','<div class="small" id="doneTimer"></div>','done')
  }else if(p>=10){
   heading=p===10?'본체 확인 필요':'머신 안내';body='<div class="alertIcon">'+icon('alert')+'</div>'
+  const fault=faults[s.fault]
+  if(fault||s.canPro){
+   heading=fault?fault[0]:'레시피 준비 실패'
+   const hint=p===10?(!s.online?'연결이 끊겼어요. 본체에서 작동과 정지를 확인하세요.':
+     s.canAbort?'머신이 아직 대기 상태가 아니에요.':'작동 중이면 본체에서 먼저 정지해 주세요.'):
+     s.canPro?'Pro로 다시 준비해도 추출은 직접 시작합니다.':'머신이 대기 상태일 때 다시 준비해 주세요.'
+   body='<div class="alertIcon">'+icon(fault?fault[1]:'alert')+'</div>'
+   if(s.fault===15&&r?.d)line='레시피 원두량은 <b>'+esc(r.d)+' g</b>입니다.<br>'+line
+   const actions=p===10?(s.canAbort?btn('cancel',s.stage===31?'준비 취소':'추출 중지','danger'):btn('recheck','머신 다시 확인','primary')):
+    btn('dismiss','처음으로',s.canPro?'secondary':'primary')+(s.canPro?btn('retryPro','Pro로 다시 준비','primary'):'')
+   return page('<div class="center" role="alert">'+body+'<h1>'+heading+'</h1><p>'+line+'</p><p class="faultHint">'+hint+'</p></div>'+actionRow(actions),'',link(),'machineFault')
+  }
   acts=p===10?btn('settings','Android 설정')+btn('recheck','머신 다시 확인','primary'):btn('dismiss','처음으로','primary')
  }
  return page('<div class="center">'+body+'<h1>'+heading+'</h1><p>'+line+'</p></div>'+actionRow(acts),'',link())
 }
 let showUpdate=false,settingsScroll=0
 function updatePage(){
- const u=s.update||{current:'2.1.1',state:'idle'},status=u.state
+ const u=s.update||{current:'2.1.2',state:'idle'},status=u.state
  const waiting=['downloading','checking','verifying'].includes(status),busy=waiting||status==='installing'
  const hint=u.blocked?'머신 작업이나 레시피 변경을 마친 뒤 확인하세요.':u.message||'대기 중 새 버전을 자동으로 확인합니다.'
  const blocked=preview||u.blocked?'disabled':''
@@ -296,7 +321,7 @@ function settings(){
  if(showUpdate)return updatePage()
  const controls=preview?'<p>미리보기는 실제 머신에 연결되지 않습니다.</p>':''
  let choices=Object.keys(s.choices||{}).map(addr=>btn('choose:'+addr,esc(s.choices[addr])+' '+icon('next'),'secondary')).join('')
- return page('<div class="split wrap">'+title('관리 설정')+btn('software','<span>'+(['available','ready'].includes(s.update?.state)?'새 버전':'업데이트')+'</span><b>v'+esc(['available','ready'].includes(s.update?.state)?s.update.latest:s.update?.current||'2.1.1')+'</b>'+icon('next'),'secondary softwareEntry')+'</div>'+controls+'<div class="pair"><div class="stack">'+
+ return page('<div class="split wrap">'+title('관리 설정')+btn('software','<span>'+(['available','ready'].includes(s.update?.state)?'새 버전':'업데이트')+'</span><b>v'+esc(['available','ready'].includes(s.update?.state)?s.update.latest:s.update?.current||'2.1.2')+'</b>'+icon('next'),'secondary softwareEntry')+'</div>'+controls+'<div class="pair"><div class="stack">'+
  '<div class="pane"><h2>xBloom Studio</h2><p aria-live="polite">'+(s.label?esc(s.label)+'<br>':'')+esc(s.line)+'</p>'+
  (s.saved?(showForget?'<p>저장된 머신을 해제할까요?</p><div class="row">'+btn('stay','유지')+btn('forget','해제','danger')+'</div>':btn('ask','머신 등록 해제')):
  s.registering?btn('cancelRegistration','등록 취소'):
@@ -306,7 +331,7 @@ function settings(){
  btn('bluetooth','블루투스 설정')+btn('appInfo','앱 권한 설정')+'</div></div><div class="stack">'+
  protection()+'<div class="pane"><h2>홈 화면</h2>'+btn('homeRole',s.home?'기본 홈 앱 변경':'기본 런처로 설정')+btn('settings','Android 설정')+'</div>'+
  displayHours()+'<div class="pane"><h2>레시피 '+menu.length+'개</h2>'+
- (s.pending?'<p>'+esc(s.first)+' 등 '+s.pending+'개로 현재 목록을 교체할까요?</p>'+btn('discard','취소')+btn('replace','목록 교체','primary'):btn('import','JSON 불러오기')+btn('export','목록 백업'))+'</div></div></div><p class="small">CoffeeDesk Front '+esc(s.update?.current||'2.1.1')+'</p>','돌아가기',link(),'settings')
+ (s.pending?'<p>'+esc(s.first)+' 등 '+s.pending+'개로 현재 목록을 교체할까요?</p>'+btn('discard','취소')+btn('replace','목록 교체','primary'):btn('import','JSON 불러오기')+btn('export','목록 백업'))+'</div></div></div><p class="small">CoffeeDesk Front '+esc(s.update?.current||'2.1.2')+'</p>','돌아가기',link(),'settings')
 }
 function render(){
  document.getElementById('idleAlert')?.remove()
@@ -338,7 +363,7 @@ function render(){
   listResize.observe(catalog.querySelector('.menuBody'));listResize.observe(catalog.querySelector('header'))
  }
  if(old)root.scrollTop=old
- if(catalog)scheduleGuide()
+ if(catalog||root.querySelector('.roasts'))scheduleGuide()
  updateTime()
 }
 function go(dest){
@@ -369,24 +394,33 @@ window.applyState=json=>{
   render();return
  }
  // Status packets can arrive between down and up. Preserve active hit targets.
+ if(!s.phase&&!previous.phase&&view==='review'&&pressedButton?.dataset.do==='prepare'&&!previous.sendBusy&&s.sendBusy){
+  notice('머신과 통신 중이에요. 잠시 후 다시 눌러 주세요.')
+ }
  if(!s.phase&&!previous.phase&&!newMenu&&view!=='manage'&&root.firstElementChild&&
-    s.recent===previous.recent&&s.sendBusy===previous.sendBusy&&s.busy===previous.busy&&s.online===previous.online&&
+    s.recent===previous.recent&&(view!=='review'||s.sendBusy===previous.sendBusy&&s.lowWater===previous.lowWater&&
+     (s.stage===previous.stage||![12,15,81].includes(s.stage)&&![12,15,81].includes(previous.stage)))&&s.busy===previous.busy&&s.online===previous.online&&
     s.restore===previous.restore&&s.saved===previous.saved&&s.registering===previous.registering)return
  if(s.phase>=1&&s.phase<=5&&previous.phase>=1&&previous.phase<=5&&!newMenu&&s.selected===previous.selected){
   const status=root.querySelector('.prepStatus')
   if(status){
-   if(s.phase!==previous.phase)status.innerHTML=prepStatus()
-   else if(s.age>=4&&s.age!==previous.age)status.querySelector('.prepHint').textContent='머신 응답을 기다리고 있어요 · '+s.age+'초'
+   if(s.phase!==previous.phase||s.lowWater!==previous.lowWater)status.innerHTML=prepStatus()
+   else if(!s.lowWater&&s.phase!==2&&s.age>=4&&s.age!==previous.age)status.querySelector('.prepHint').textContent='머신 응답을 기다리고 있어요 · '+s.age+'초'
    return
   }
  }
  // Keep a held button stable only for updates to the same preparation.
  const sameSession=s.token===previous.token&&s.selected===previous.selected
- if(s.phase===6&&previous.phase===6&&sameSession&&!newMenu&&s.sendBusy===previous.sendBusy){updateTime();return}
+ if(s.phase===6&&previous.phase===6&&sameSession&&!newMenu&&s.sendBusy===previous.sendBusy){
+  if(s.lowWater!==previous.lowWater)root.querySelector('.prepStatus').innerHTML=prepStatus(!root.querySelector('[data-do=start]').disabled)
+  updateTime();return
+ }
+ if((s.phase===10||s.phase===12)&&s.phase===previous.phase&&sameSession&&!newMenu&&
+   ['fault','canPro','canAbort','reason','online','stage','busy','saved'].every(k=>s[k]===previous[k]))return
  if((s.phase===7||s.phase===8)&&(previous.phase===7||previous.phase===8)&&
     s.selected===previous.selected&&!newMenu&&root.querySelector('.dial')){
   if(s.phase!==previous.phase||s.grams!==previous.grams||s.elapsed!==previous.elapsed||
-     s.stage!==previous.stage||s.quiet!==previous.quiet)running(menu[s.selected]||menu[selected]||menu[0],s.phase,true)
+     s.stage!==previous.stage||s.quiet!==previous.quiet||s.lowWater!==previous.lowWater)running(menu[s.selected]||menu[selected]||menu[0],s.phase,true)
   return
  }
  if(s.phase===11&&previous.phase===11&&sameSession)return
@@ -466,6 +500,14 @@ document.addEventListener('pointermove',e=>{
 document.addEventListener('pointercancel',cancelPress)
 window.addEventListener('blur',cancelPress)
 root.addEventListener('contextmenu',e=>{if(e.target.closest('.welcome,.navLogo'))e.preventDefault()})
+function releasedOnButton(e,b){
+ const hit=document.elementFromPoint(e.clientX,e.clientY)
+ const other=hit?.closest('button')
+ if(other)return other===b
+ if(!hit||!root.contains(hit)||!b.matches('.choice,.entry,.drinkTab,.single,.recent'))return false
+ const r=b.getBoundingClientRect()
+ return e.clientX>=r.left-8&&e.clientX<=r.right+8&&e.clientY>=r.top-8&&e.clientY<=r.bottom+8
+}
 document.addEventListener('pointerup',e=>{
  releaseTouch(blocked)
  resetPress()
@@ -491,7 +533,7 @@ document.addEventListener('pointerup',e=>{
  if(e.pointerType==='touch'&&b?.isConnected&&!b.disabled&&
     /^(roast|recent|recipe|drink|dose|details|back|logo)(:|$)/.test(b.dataset.do)&&
     Math.hypot(e.clientX-finger.x,e.clientY-finger.y)<=22&&
-    document.elementFromPoint(e.clientX,e.clientY)?.closest('button')===b){
+    releasedOnButton(e,b)){
   finger=null
   b.click()
  }
@@ -503,7 +545,7 @@ root.addEventListener('click',e=>{
  // Pointer controls already fired on release. A synthetic click must never
  // trigger a newly painted button at the old coordinates.
  if(b.matches(commandSelector)){
-  if(!e.detail&&act!=='start')submitButton(b)
+  if(!e.detail&&act!=='start'&&act!=='retryPro')submitButton(b)
   return
  }
  if(act==='back')return window.back()
@@ -540,6 +582,8 @@ function scheduleGuide(){
  if(!guideFrame)guideFrame=requestAnimationFrame(()=>{guideFrame=0;updateGuide()})
 }
 function updateGuide(){
+ const choices=root.querySelector('.roasts,.catalog')
+ if(choices)choices.classList.toggle('fitsScreen',root.scrollHeight<=root.clientHeight+1)
  const nav=root.querySelector('.listGuide')
  if(!nav)return
  const catalog=nav.parentElement,list=catalog.querySelector('.list')

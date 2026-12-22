@@ -475,9 +475,11 @@ final class Radio implements Studio.Port {
     line="xBloom Studio 연결됨";machine.confirmed=true;names.clear();found.clear();lastSeen.clear();
    }
   }
-  int phase=machine.phase,state=machine.state;
+  int phase=machine.phase,state=machine.state,fault=machine.fault;
+  boolean low=machine.lowWater();
   machine.receive(b);
-  if(phase!=machine.phase||state!=machine.state||Studio.cmd(b)==40521)statusChanged.run();
+  if(machine.fault!=fault&&machine.fault!=0)trace("BREW alert="+machine.fault+" phase="+phase);
+  if(phase!=machine.phase||state!=machine.state||fault!=machine.fault||low!=machine.lowWater()||Studio.cmd(b)==40521)statusChanged.run();
  }
  void posted(BluetoothGatt g,Runnable r){
   handler.post(()->{if(g!=link)return;try{r.run();}catch(Exception e){close("블루투스 통신을 확인하세요");}});
