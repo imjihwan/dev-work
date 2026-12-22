@@ -40,7 +40,10 @@ body:has(.hl-dialog[open]){overflow:hidden}
 .hl-msg,.hl-empty{padding:10px 16px;background:var(--warn-soft);color:var(--warn);max-height:96px;overflow:auto;overflow-wrap:anywhere}
 .hl-shell footer{border-top:1px solid var(--line);padding-bottom:max(10px,env(safe-area-inset-bottom))}
 .hl-tray:not(:empty){padding-bottom:8px}
-.hl-tray button.hl-bad{background:var(--warn-soft);color:var(--warn);border-color:var(--warn)}
+.hl-chip{display:flex;align-items:center;gap:4px;flex:none;white-space:nowrap;font-size:13px;padding:2px 4px 2px 11px;border:1px solid var(--acc);border-radius:18px;color:var(--acc);background:var(--acc-soft)}
+.hl-chip input{width:66px;min-height:32px;box-sizing:border-box;margin:0;padding:3px 5px;font:inherit;font-size:16px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--ink)}
+.hl-tray .hl-chip button{border:0;background:none;padding:4px 9px}
+.hl-chip.hl-bad{background:var(--warn-soft);color:var(--warn);border-color:var(--warn)}
 .hl-actions .hl-apply{background:var(--primary,#3056cf);color:white;font-weight:700;min-width:100px}
 .hl-actions button:disabled{opacity:.5}
 .hl-footnote{display:block;margin:16px 0 3px}

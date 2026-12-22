@@ -43,7 +43,10 @@ figcaption{margin-top:4px;text-align:center;font-size:12px}
 #variants{display:flex;gap:8px;overflow-x:auto}#variants button{padding:3px;flex:1;max-width:119px}#variants button[aria-pressed=true]{border:2px solid var(--accent);padding:2px}#variants img{width:100%;height:85px;object-fit:contain}
 #actions>*{flex:1;white-space:nowrap}#job{font-variant-numeric:tabular-nums}
 #status[data-error=true],#aiStatus[data-error=true],#notice[data-error=true]{color:var(--bad)}
-#recent{display:flex;gap:6px;overflow:auto;padding-bottom:3px}#recent button{font-size:12px;min-height:37px;white-space:nowrap;padding:6px 9px}#recent button.active{color:var(--accent);border-color:var(--accent)}
+#recent{display:grid;grid-template-columns:repeat(auto-fill,minmax(118px,1fr));gap:8px;max-height:430px;overflow:auto;padding:2px}
+#recent button{display:grid;gap:3px;font-size:12px;padding:5px;text-align:left;font-weight:500;align-content:start}
+#recent img,#recent .wait{width:100%;height:92px;object-fit:contain;border-radius:6px;background:var(--soft)}#recent .wait{display:grid;place-items:center;color:var(--muted)}
+#recent .what{overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow-wrap:anywhere;color:var(--muted)}#recent button.active{color:var(--accent);border-color:var(--accent)}
 dialog{width:min(96vw,900px);max-height:96dvh;padding:12px}dialog::backdrop{background:#0b1226cb}
 #canvasBox{position:relative;display:flex;justify-content:center;background:var(--soft);margin:10px 0;border-radius:8px}
 #brush{display:block;max-width:100%;max-height:60dvh;touch-action:none;cursor:crosshair}#brushSize{width:135px}
@@ -77,10 +80,10 @@ dialog{width:min(96vw,900px);max-height:96dvh;padding:12px}dialog::backdrop{back
 <textarea id="prompt" maxlength="6000" rows="5" placeholder="예) 창밖을 해 질 녘 풍경으로 바꾸고 실내 가구와 구도는 그대로 유지해 줘."></textarea>
 </div>
 <div class="group" id="ai">
-<div class="row"><b>DeepSeek와 다듬기</b><button class="link" id="clearTalk" hidden>대화 지우기</button></div>
+<div class="row"><b>설명 다듬기</b><button class="link" id="clearTalk" hidden>대화 지우기</button></div>
 <div id="turns" hidden></div>
 <textarea id="instruction" rows="2" maxlength="2000" placeholder="예) 원래 질감은 살리고 빛만 조금 더 부드럽게 해줘."></textarea>
-<div class="row"><small>집에서 텍스트만 처리</small><button id="refine" class="accent">설명 다듬기</button></div>
+<div class="row"><label class="row" for="engine"><small id="engineNote">집에서 텍스트만 처리</small><select id="engine" aria-label="다듬기 도우미" style="width:auto"><option value="deepseek">DeepSeek</option></select></label><button id="refine" class="accent">설명 다듬기</button></div>
 <p id="aiStatus" role="status" hidden></p>
 </div>
 <div class="controls">
@@ -98,7 +101,7 @@ dialog{width:min(96vw,900px);max-height:96dvh;padding:12px}dialog::backdrop{back
 <section id="results" class="stack">
 <div class="row"><h2>결과</h2><span class="tag" id="job">미리보기</span></div>
 <div id="board">
-<div id="blank"><svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linejoin="round"><rect x="5" y="7" width="38" height="34" rx="6"/><circle cx="31" cy="17" r="4"/><path d="m5 33 11-12 13 14 7-7 7 7"/></svg><strong id="blankTitle">이미지가 여기에 표시돼요</strong><p id="blankText">마음에 드는 결과를 다시 편집하거나 영상으로 이어갈 수 있어요.</p></div>
+<div id="blank"><svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linejoin="round"><rect x="5" y="7" width="38" height="34" rx="6"/><circle cx="31" cy="17" r="4"/><path d="m5 33 11-12 13 14 7-7 7 7"/></svg><strong id="blankTitle">이미지가 여기에 표시돼요</strong><p id="blankText">마음에 드는 결과를 다시 편집하거나 영상으로 이어갈 수 있어요.</p><button id="cancelJob" hidden>생성 취소</button></div>
 <img id="preview" alt="선택한 결과 확대" hidden tabindex="0" role="button">
 </div>
 <div id="variants" hidden></div>
@@ -107,13 +110,13 @@ dialog{width:min(96vw,900px);max-height:96dvh;padding:12px}dialog::backdrop{back
 <a id="download" download="image.png">PNG 저장</a><button id="reuse">다시 편집</button><button class="primary" id="toVideo">영상으로</button>
 </div>
 <p id="resultNote" role="status" hidden></p>
-<div class="group" id="history" hidden><div class="row"><b>최근 요청</b><button class="link" id="forget">목록 비우기</button></div><div id="recent"></div></div>
+<div class="group" id="history" hidden><div class="row"><b>만든 이미지</b><button class="link" id="forget">목록 비우기</button></div><div id="recent"></div></div>
 </section>
 </main>
 <dialog id="paint">
 <div class="row"><b>바꿀 부분을 칠해 주세요</b><button id="cancelBrush">취소</button></div>
 <div id="canvasBox"><canvas id="brush"></canvas></div>
-<div class="row"><label class="row">크기 <input type="range" id="brushSize" min="1" max="30" value="8"></label><button id="erase">다시 칠하기</button><button class="primary" id="saveMask">범위 적용</button></div>
+<div class="row"><label class="row">크기 <input type="range" id="brushSize" min="1" max="30" value="8"></label><button id="eraser" aria-pressed="false">지우개</button><button id="undoStroke" disabled>되돌리기</button><button id="erase">모두 지우기</button><button class="primary" id="saveMask">범위 적용</button></div>
 <small>설명에 바꿀 대상을 구체적으로 적어 주세요. 칠하지 않은 곳에는 크기를 맞춘 원본을 사용해요.</small>
 </dialog>
 <dialog id="light"><img id="large" alt="결과 크게 보기"><button id="closeLight">닫기</button></dialog>
@@ -130,7 +133,7 @@ function highlight(){
 addEventListener('scroll',highlight,{passive:true});highlight();
 const refs=[],turns=[],listKey='h3.images.recent.1';
 let mask=null,previous=null,reading=false,submitting=false,ready=false,selected=null,selectedIndex=1;
-let recent=[],timer=null,turnEpoch=0,revision=0,viewEpoch=0;
+let recent=[],shared=[],timer=null,liveJob=null,turnEpoch=0,revision=0,viewEpoch=0;
 function say(id,message='',bad=false){
   const el=$(id);el.textContent=message;el.dataset.error=String(bad);el.hidden=!message;
 }
@@ -174,8 +177,60 @@ function resetTalk(){
   turnEpoch++;turns.length=0;$('turns').replaceChildren();$('turns').hidden=$('clearTalk').hidden=true;
   $('refine').disabled=false;$('refine').textContent='설명 다듬기';say('aiStatus');previous=null;$('undo').hidden=true;
 }
+// 작성 중인 내용은 이 브라우저에만 둔다: 글·설정은 localStorage, 용량이 큰 사진은 IndexedDB
+const draftKey='h3.images.draft.1',draftFields=['prompt','instruction','aspect','size','count','seed'];
+let draftReady=false,draftTimer=null;
+function photoStore(mode,work){
+  return new Promise((resolve,reject)=>{
+    const open=indexedDB.open('h3-image-studio',1);
+    open.onupgradeneeded=()=>open.result.createObjectStore('draft');
+    open.onerror=()=>reject(open.error);
+    open.onsuccess=()=>{
+      const db=open.result,tx=db.transaction('draft',mode),request=work(tx.objectStore('draft'));
+      tx.oncomplete=()=>{db.close();resolve(request.result)};
+      tx.onerror=tx.onabort=()=>{db.close();reject(tx.error)};
+    };
+  });
+}
+function saveDraft(){
+  if(!draftReady)return;
+  clearTimeout(draftTimer);draftTimer=setTimeout(writeDraft,400);
+}
+function writeDraft(){
+  clearTimeout(draftTimer);
+  if(!draftReady)return;
+  const values=Object.fromEntries(draftFields.map(id=>[id,$(id).value]));
+  values.real=$('real').checked;values.priority=$('priority').checked;
+  try{localStorage.setItem(draftKey,JSON.stringify(values))}catch{}
+}
+function savePhotos(){
+  if(draftReady)photoStore('readwrite',store=>store.put({refs:[...refs],mask},'photos')).catch(()=>{});
+}
+async function restoreDraft(){
+  try{
+    const values=JSON.parse(localStorage.getItem(draftKey)||'{}')||{};
+    for(const id of draftFields){
+      if(typeof values[id]!=='string')continue;
+      if($(id).tagName==='SELECT'&&![...$(id).options].some(option=>option.value===values[id]))continue;
+      $(id).value=values[id];
+    }
+    for(const id of ['real','priority'])if(typeof values[id]==='boolean')$(id).checked=values[id];
+  }catch{}
+  reading=true;update();
+  try{
+    const saved=await photoStore('readonly',store=>store.get('photos'));
+    if(Array.isArray(saved?.refs)&&!refs.length){
+      refs.push(...saved.refs.filter(src=>typeof src==='string'&&src.startsWith('data:image/')).slice(0,3));
+      mask=refs.length&&typeof saved.mask==='string'?saved.mask:null;
+    }
+  }catch{}
+  reading=false;draftReady=true;refreshRefs();update();
+}
+$('editor').addEventListener('input',saveDraft);
+$('editor').addEventListener('change',saveDraft);
+addEventListener('pagehide',writeDraft);
 function refreshRefs(){
-  revision++;const box=$('sources');box.replaceChildren();box.hidden=!refs.length;
+  revision++;savePhotos();const box=$('sources');box.replaceChildren();box.hidden=!refs.length;
   refs.forEach((src,i)=>{
     const frame=document.createElement('figure'),image=new Image(),remove=document.createElement('button'),caption=document.createElement('figcaption');
     const label=i?'참조 '+(i+1):'원본 1';image.src=src;image.alt=label;
@@ -210,53 +265,100 @@ $('drop').ondragleave=()=>$('drop').classList.remove('hot');
 $('drop').ondrop=e=>{e.preventDefault();$('drop').classList.remove('hot');addFiles([...e.dataTransfer.files])};
 document.addEventListener('paste',e=>{if(e.clipboardData.files.length){e.preventDefault();addFiles([...e.clipboardData.files])}});
 const brush=$('brush'),layer=document.createElement('canvas'),ink=layer.getContext('2d'),ctx=brush.getContext('2d');
-let base=null,last=null,painted=false;
+let base=null,baseMask=null,strokes=[],current=null,erasing=false,frame=0;
 function draw(){
-  ctx.drawImage(base,0,0);ctx.globalAlpha=.52;ctx.drawImage(layer,0,0);ctx.globalAlpha=1;
+  frame=0;ctx.globalAlpha=1;ctx.drawImage(base,0,0);ctx.globalAlpha=.52;ctx.drawImage(layer,0,0);ctx.globalAlpha=1;
 }
+function requestDraw(){if(!frame)frame=requestAnimationFrame(draw)}
+function segment(line,from,to){
+  ink.globalCompositeOperation=line.erase?'destination-out':'source-over';
+  ink.lineCap='round';ink.lineWidth=line.width;ink.strokeStyle='#ff3366';
+  ink.beginPath();ink.moveTo(...from);ink.lineTo(to[0]+.01,to[1]);ink.stroke();
+  ink.globalCompositeOperation='source-over';
+}
+function repaint(){
+  ink.clearRect(0,0,layer.width,layer.height);
+  if(baseMask)ink.drawImage(baseMask,0,0);
+  for(const line of strokes)line.points.forEach((point,i)=>segment(line,line.points[i-1]||point,point));
+  $('undoStroke').disabled=!strokes.length;requestDraw();
+}
+function setEraser(on){erasing=on;$('eraser').setAttribute('aria-pressed',String(on));$('eraser').classList.toggle('accent',on)}
 $('maskEdit').onclick=async()=>{
-  base=await decode(refs[0]);brush.width=layer.width=base.width;brush.height=layer.height=base.height;
-  painted=!!mask;
-  if(mask)ink.drawImage(await decode(mask),0,0);
-  draw();$('paint').showModal();
+  base=await decode(refs[0]);baseMask=mask?await decode(mask):null;
+  brush.width=layer.width=base.width;brush.height=layer.height=base.height;
+  strokes=[];current=null;setEraser(false);repaint();$('paint').showModal();
 };
 function stroke(e){
+  if(!current)return;
   const r=brush.getBoundingClientRect(),pt=[(e.clientX-r.left)*brush.width/r.width,(e.clientY-r.top)*brush.height/r.height];
-  ink.lineCap='round';ink.lineWidth=Math.min(brush.width,brush.height)*Number($('brushSize').value)/100;
-  ink.strokeStyle='#ff3366';ink.beginPath();ink.moveTo(...(last||pt));ink.lineTo(pt[0]+.01,pt[1]);ink.stroke();
-  last=pt;painted=true;draw();
+  segment(current,current.points.at(-1)||pt,pt);current.points.push(pt);requestDraw();
 }
-brush.onpointerdown=e=>{brush.setPointerCapture(e.pointerId);last=null;stroke(e)};
+brush.onpointerdown=e=>{
+  if(current)return;
+  brush.setPointerCapture(e.pointerId);
+  current={erase:erasing,width:Math.min(brush.width,brush.height)*Number($('brushSize').value)/100,points:[]};
+  strokes.push(current);$('undoStroke').disabled=false;stroke(e);
+};
 brush.onpointermove=e=>{if(brush.hasPointerCapture(e.pointerId))stroke(e)};
-brush.onlostpointercapture=()=>{last=null};
+brush.onlostpointercapture=()=>{current=null};
 $('cancelBrush').onclick=()=>$('paint').close();
-$('erase').onclick=()=>{ink.clearRect(0,0,layer.width,layer.height);painted=false;draw()};
-$('saveMask').onclick=()=>{mask=painted?layer.toDataURL():null;$('paint').close();refreshRefs()};
+$('eraser').onclick=()=>setEraser(!erasing);
+$('undoStroke').onclick=()=>{if(!current){strokes.pop();repaint()}};
+$('erase').onclick=()=>{if(!current){baseMask=null;strokes=[];setEraser(false);repaint()}};
+function finishMask(){
+  // 서버는 색만 읽는다: 지우개 가장자리의 옅은 픽셀이 칠한 곳으로 읽히지 않게 칠함/안 칠함으로 나눈다
+  const image=ink.getImageData(0,0,layer.width,layer.height),pixels=image.data;let painted=false;
+  for(let i=0;i<pixels.length;i+=4){
+    const on=pixels[i+3]>127;painted||=on;
+    pixels[i]=on?255:0;pixels[i+1]=on?51:0;pixels[i+2]=on?102:0;pixels[i+3]=on?255:0;
+  }
+  ink.putImageData(image,0,0);
+  return painted?layer.toDataURL():null;
+}
+$('saveMask').onclick=()=>{mask=finishMask();$('paint').close();refreshRefs()};
 $('removeMask').onclick=()=>{mask=null;refreshRefs()};
 $('clearTalk').onclick=resetTalk;
 function turn(role,text){
   turns.push({role,text});if(turns.length>8)turns.shift();
   const line=document.createElement('p'),label=document.createElement('b');
-  label.textContent=role==='user'?'나  ':'DeepSeek  ';line.append(label,text);
+  label.textContent=role==='user'?'나  ':$('engine').selectedOptions[0].textContent+'  ';line.append(label,text);
   const log=$('turns');log.append(line);if(log.children.length>8)log.firstChild.remove();
   log.hidden=$('clearTalk').hidden=false;log.scrollTop=log.scrollHeight;
 }
 $('prompt').oninput=()=>{revision++;$('undo').hidden=true;previous=null};
-$('undo').onclick=()=>{$('prompt').value=previous;previous=null;$('undo').hidden=true;revision++};
+$('undo').onclick=()=>{$('prompt').value=previous;previous=null;$('undo').hidden=true;revision++;saveDraft()};
+const engineNames={deepseek:'DeepSeek',grok:'Grok',claude:'Claude',codex:'Codex Sol',astra:'Codex Astra'},engineKey='h3.images.engine.1';
+function engineNote(){$('engineNote').textContent=$('engine').value==='deepseek'?'집에서 텍스트만 처리':'텍스트만 외부 서비스로 전송'}
+$('engine').onchange=()=>{try{localStorage.setItem(engineKey,$('engine').value)}catch{}engineNote()};
+async function loadEngines(){
+  try{
+    const {engines}=await api('engines');
+    if(!engines.length)return;
+    const kept=(()=>{try{return localStorage.getItem(engineKey)}catch{return null}})();
+    $('engine').replaceChildren(...engines.map(name=>new Option(engineNames[name]||name,name)));
+    // 외부 서비스는 사용자가 직접 고른 경우에만 기본값으로 쓴다
+    if(engines.includes(kept))$('engine').value=kept;
+    else if(engines.includes('deepseek'))$('engine').value='deepseek';
+    else{$('engine').prepend(new Option('도우미 선택',''));$('engine').value=''}
+    engineNote();
+  }catch{}
+}
 $('refine').onclick=async()=>{
   const prompt=$('prompt').value,message=$('instruction').value.trim()||(prompt.trim()?'현재 설명을 충실하게 유지하고 이미지 생성용 영문으로 다듬어 줘.':'');
   if(!message){say('aiStatus','이미지 설명이나 수정 요청을 먼저 적어 주세요.',true);return}
+  if(!$('engine').value){say('aiStatus','다듬기에 쓸 도우미를 골라 주세요.',true);return}
   const round=++turnEpoch,version=revision;
   $('refine').disabled=true;$('refine').textContent='다듬는 중…';say('aiStatus');
   try{
-    const data=await api('refine',{count:refs.length,prompt,message,conversation:turns});
+    const data=await api('refine',{engine:$('engine').value,count:refs.length,prompt,message,conversation:turns});
     if(round!==turnEpoch)return;
     if(version!==revision){say('aiStatus','대기 중 사진이나 설명이 바뀌어 현재 내용을 유지했어요. 다시 요청해 주세요.',true);return}
     if(data.prompt&&data.prompt!==prompt){
-      previous=prompt;$('undo').hidden=false;$('prompt').value=data.prompt;revision++;
+      previous=prompt;$('undo').hidden=false;$('prompt').value=data.prompt;revision++;saveDraft();
     }
     turn('user',message);turn('assistant',data.reply||'설명을 다듬었어요.');
     if($('instruction').value.trim()===message)$('instruction').value='';
+    saveDraft();
   }catch(e){if(round===turnEpoch)say('aiStatus',e.message,true)}
   finally{if(round===turnEpoch){$('refine').disabled=false;$('refine').textContent='설명 다듬기'}}
 };
@@ -264,17 +366,32 @@ function url(id,n){return '/api/images/result?id='+id+'&index='+n}
 function saveRecent(){
   try{localStorage.setItem(listKey,JSON.stringify(recent))}catch{}
 }
+const hiddenKey='h3.images.hiddenBefore.1';
+function historyItems(){
+  const before=Number(localStorage.getItem(hiddenKey))||0,rows=new Map();
+  for(const item of shared)if(item.at>before)rows.set(item.id,item);
+  for(const item of recent)rows.set(item.id,{...rows.get(item.id),...item});   // 설명 앞부분은 이 브라우저에만 있다
+  return [...rows.values()].sort((a,b)=>b.at-a.at).slice(0,60);
+}
+async function loadShared(){
+  try{shared=(await api('recent')).items;historyList()}catch{}
+}
 function historyList(){
-  $('recent').replaceChildren();$('history').hidden=!recent.length;
-  for(const item of recent){
-    const b=document.createElement('button');b.classList.toggle('active',item.id===selected?.id);
-    b.textContent=new Date(item.at).toLocaleString('ko-KR',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit',hour12:false})+' · '+item.count+'장';
+  const items=historyItems();
+  $('recent').replaceChildren();$('history').hidden=!items.length;
+  for(const item of items){
+    const b=document.createElement('button'),time=document.createElement('span');b.classList.toggle('active',item.id===selected?.id);
+    if(item.ready){const pic=new Image();pic.loading='lazy';pic.alt='';pic.src=url(item.id,1)+'&thumbnail=1';b.append(pic)}
+    else{const wait=document.createElement('span');wait.className='wait';wait.textContent=item.cancelled?'취소됨':'결과 없음';b.append(wait)}
+    time.textContent=new Date(item.at).toLocaleString('ko-KR',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit',hour12:false})+' · '+item.count+'장';
+    b.append(time);
+    if(item.text){const what=document.createElement('span');what.className='what';what.textContent=item.text;b.append(what)}
     b.onclick=()=>watch(item);$('recent').append(b);
   }
 }
 function blank(title,sub){
   $('blank').hidden=false;$('preview').hidden=$('actions').hidden=$('meta').hidden=$('variants').hidden=true;
-  $('blankTitle').textContent=title;$('blankText').textContent=sub;
+  $('blankTitle').textContent=title;$('blankText').textContent=sub;$('cancelJob').hidden=true;
   $('job').textContent='미리보기';say('resultNote');
 }
 function choose(n){
@@ -293,13 +410,13 @@ function show(info){
   selected=info;const box=$('variants');box.replaceChildren();box.hidden=info.count===1;
   for(let i=1;i<=info.count;i++){
     const b=document.createElement('button'),pic=new Image();
-    pic.alt='결과 '+i;pic.src=url(info.id,i);b.append(pic);b.onclick=()=>choose(i);box.append(b);
+    pic.alt='결과 '+i;pic.src=url(info.id,i)+'&thumbnail=1';b.append(pic);b.onclick=()=>choose(i);box.append(b);
   }
   choose(1);
 }
 function watch(item){
   clearTimeout(timer);selected=item;historyList();
-  const epoch=++viewEpoch;let misses=0;
+  const epoch=++viewEpoch;let misses=0;liveJob=null;
   $('jumpResult').textContent='결과 보기';
   blank('상태 확인 중','');
   const poll=async()=>{
@@ -307,18 +424,33 @@ function watch(item){
     try{
       const info=await api('status?id='+item.id);
       if(epoch!==viewEpoch)return;
-      if(info.state==='completed'){show(info);return}
+      if(info.state==='completed'){show(info);if(!item.ready)loadShared();return}
+      if(item.cancelled){blank('생성을 취소했어요','설명과 사진은 편집창에 그대로 있어요.');return}
       if(info.state==='unknown'){
         if(++misses>=6){blank('접수 상태를 확인할 수 없어요','최근 요청에서 다시 확인해 주세요.');return}
       }else if(info.state==='pending')blank('대기 중',info.priority?'현재 작업이 끝나면 우선 진행해요.':'공용 대기열에 등록했어요. 순서가 되면 자동으로 시작해요.');
       else if(info.state==='in_progress')blank('이미지를 만들고 있어요',info.width+' × '+info.height+' · '+info.count+'장');
       else if(info.state==='missing'){blank('저장된 이미지를 찾지 못했어요','PC에서 파일을 옮기거나 삭제했는지 확인해 주세요.');return}
       else{blank(info.state==='cancelled'?'생성이 취소됐어요':'이미지 생성에 실패했어요','사진 수를 줄이거나 빠른 초안으로 다시 시도해 주세요.');return}
+      if(info.job&&(info.state==='pending'||info.state==='in_progress')){liveJob={job:info.job,item};$('cancelJob').hidden=false}
     }catch{if(epoch!==viewEpoch)return;blank('서버에 다시 연결하는 중','연결되면 결과를 자동으로 불러와요.')}
     timer=setTimeout(poll,document.hidden?12000:3000);
   };
   poll();
 }
+$('cancelJob').onclick=async()=>{
+  const live=liveJob;if(!live)return;
+  $('cancelJob').disabled=true;
+  try{
+    const r=await fetch('/api/cancel',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:live.job})});
+    if(!r.ok)throw Error((await r.json()).error||'취소하지 못했어요.');
+    live.item.cancelled=true;
+    const kept=recent.find(x=>x.id===live.item.id);
+    if(kept)kept.cancelled=true;else recent.unshift({...live.item});
+    saveRecent();if(selected?.id===live.item.id)watch(live.item);else historyList();
+  }catch(e){say('resultNote',e.message,true)}
+  finally{$('cancelJob').disabled=false}
+};
 $('priority').onchange=update;
 $('make').onclick=async()=>{
   if(!ready||reading||submitting)return;
@@ -326,9 +458,9 @@ $('make').onclick=async()=>{
   if(!text){say('status','먼저 이미지 설명을 입력해 주세요.',true);$('prompt').focus();return}
   if(v&&(!/^\d+$/.test(v)||Number(v)>=2**53-4)){say('status','시드는 0~9007199254740987의 정수로 입력해 주세요.',true);return}
   if($('instruction').value.trim()){say('status','보내지 않은 수정 요청이 있어요. 설명 다듬기를 누르거나 요청을 비워 주세요.',true);$('instruction').focus();return}
-  if($('refine').disabled){say('status','DeepSeek가 설명을 다듬고 있어요. 완료 후 생성해 주세요.',true);return}
+  if($('refine').disabled){say('status','도우미가 설명을 다듬고 있어요. 완료 후 생성해 주세요.',true);return}
   const id=Array.from(crypto.getRandomValues(new Uint8Array(16)),x=>x.toString(16).padStart(2,'0')).join('');
-  const count=Number($('count').value),item={id,at:Date.now(),count};
+  const count=Number($('count').value),item={id,at:Date.now(),count,text:text.slice(0,80)};
   const photoStyle=refs.length
     ? 'Render the edited scene as a real camera photograph. Keep the subject recognizable and preserve all unrequested details. If the source is an illustration or a render, translate its shapes into real objects with fine surface texture, natural reflections and convincing contact shadows. Replace drawn outlines and flat shading with photographic detail.'
     : 'A real camera photograph with natural lighting, lifelike textures, subtle optical depth and realistic proportions.';
@@ -357,7 +489,7 @@ async function useResult(video){
     else{
       if(($('prompt').value||$('instruction').value||refs.length>1)&&!confirm('이 결과 한 장으로 새 편집을 시작할까요? 현재 사진과 설명, 대화는 편집창에서 비워집니다.'))return;
       refs.splice(0,refs.length,src);mask=null;resetTalk();refreshRefs();
-      $('instruction').value='';$('prompt').value='';$('prompt').focus();
+      $('instruction').value='';$('prompt').value='';saveDraft();$('prompt').focus();
       say('notice','선택한 결과를 새 원본으로 설정했어요. 다음 변경 사항을 입력해 주세요.');
       $('sources').scrollIntoView({block:'start'});
     }
@@ -368,11 +500,12 @@ $('preview').onclick=()=>{$('large').src=$('preview').src;$('light').showModal()
 $('preview').onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();$('preview').click()}};
 $('light').onclick=()=>$('light').close();
 $('forget').onclick=()=>{
-  if(!confirm('이 브라우저의 최근 요청 목록을 비울까요? 저장 파일과 대기 중인 작업은 유지되며 이 화면에서 다시 찾기 어려울 수 있어요.'))return;
-  $('jumpResult').textContent='결과 보기';recent=[];saveRecent();historyList();viewEpoch++;clearTimeout(timer);selected=null;blank('목록을 비웠어요','');
+  if(!confirm('이 브라우저에서 만든 이미지 목록을 비울까요? 저장 파일과 대기 중인 작업은 유지되며 이 화면에서 다시 찾기 어려울 수 있어요.'))return;
+  $('jumpResult').textContent='결과 보기';recent=[];try{localStorage.setItem(hiddenKey,String(Date.now()))}catch{}saveRecent();historyList();viewEpoch++;clearTimeout(timer);selected=null;blank('목록을 비웠어요','');
 };
 try{recent=JSON.parse(localStorage.getItem(listKey)||'[]').filter(x=>x&&/^[0-9a-f]{32}$/.test(x.id)&&Number.isFinite(x.at)&&Number.isInteger(x.count)).slice(0,30)}catch{}
-refreshRefs();check();if(recent.length)watch(recent[0]);
+refreshRefs();check();loadEngines();restoreDraft();
+if(recent.length)watch(recent[0]);loadShared();
 </script>
 </body>
 </html>

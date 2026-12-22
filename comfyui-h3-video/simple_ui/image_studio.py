@@ -177,6 +177,12 @@ def generate(root, body, upload, comfy):
         except urllib.error.HTTPError:
             path.unlink(missing_ok=True)
             raise ValueError("ComfyUI가 이미지 워크플로를 거부했습니다. 모델과 노드 버전을 확인해 주세요.") from None
+        except OSError as error:
+            if isinstance(getattr(error, "reason", error), ConnectionRefusedError):
+                path.unlink(missing_ok=True)   # Never reached ComfyUI, so a new request is safe.
+                raise ValueError("ComfyUI에 연결할 수 없어 등록하지 않았습니다. 실행 상태를 확인해 주세요.") from None
+            # The job may have been accepted. Keep its receipt so the same job is tracked, not duplicated.
+            return {**info, "uncertain": True}
         if result.get("prompt_id") != info["job"]:
             raise ValueError("이미지 접수 번호가 일치하지 않습니다.")
         return info
@@ -188,13 +194,40 @@ def result_path(root, key, index):
     return Path(root)/"output"/"H3Images"/token(key)/f"v{index}_00001_.png"
 
 
-def result(root, key, index):
+def result(root, key, index, thumbnail=False):
     path = result_path(root, key, index)
     if not path.is_file():
         raise ValueError("이미지를 찾지 못했습니다.")
     # SaveImage embeds the generation graph in PNG metadata. Never relay it.
     with Image.open(path, formats=("PNG",)) as image:
-        return png(image.convert("RGB"))
+        if not thumbnail:
+            return png(image.convert("RGB"))
+        small = image.convert("RGB")
+    small.thumbnail((320, 320))
+    small.info.clear()
+    buf = io.BytesIO()
+    small.save(buf, format="WEBP", quality=80)
+    return buf.getvalue()
+
+
+def recent(root, limit=60):
+    """Latest receipts for every browser. Receipts hold no prompt or photo."""
+    limit = max(1, min(200, int(limit)))
+    rows = []
+    for path in (Path(root)/"simple_ui"/"image_jobs").glob("*.json"):
+        try:
+            rows.append((path.stat().st_mtime, path))
+        except OSError:
+            continue
+    items = []
+    for stamp, path in sorted(rows, key=lambda row: row[0], reverse=True)[:limit]:
+        try:
+            info = json.loads(path.read_text("utf-8"))
+            items.append({"id": token(info["id"]), "count": int(info["count"]), "at": round(stamp*1000),
+                          "ready": result_path(root, info["id"], 1).is_file()})
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+    return items
 
 
 def status(root, key, comfy):
@@ -258,5 +291,5 @@ def refine(body, client):
     finally:
         AI_LOCK.release()
     if not isinstance(output,dict) or not all(isinstance(output.get(k),str) for k in ("prompt","reply")) or len(output["prompt"])>6000:
-        raise ValueError("DeepSeek의 수정안을 읽지 못했습니다. 기존 설명은 유지됩니다.")
+        raise ValueError("도우미의 수정안을 읽지 못했습니다. 기존 설명은 유지됩니다.")
     return {"reply":output["reply"][:2000],"prompt":output["prompt"].strip()}

@@ -370,7 +370,7 @@ a{color:var(--acc)}
 </head>
 <body>
 <header class="app-top"><span class="app-brand">H3 스튜디오</span><nav class="app-tabs" role="tablist" aria-label="화면 선택"><button type="button" id="singleTab" role="tab" aria-selected="true" aria-controls="singleApp">개별 영상</button><button type="button" id="imageTab" role="tab" aria-selected="false" aria-controls="imageFrame" tabindex="-1">이미지</button><button type="button" id="storyTab" role="tab" aria-selected="false" aria-controls="storyFrame" tabindex="-1">긴 영상</button><button type="button" id="swapTab" role="tab" aria-selected="false" aria-controls="swapFrame" tabindex="-1">캐릭터 스왑</button><button type="button" id="galleryTab" role="tab" aria-selected="false" aria-controls="galleryFrame" tabindex="-1">갤러리</button></nav>
-<details class="app-view-options" id="appPreferences"><summary class="ghost">재생 설정</summary><div class="preference-list"><label class="playback-preference" title="이 브라우저에 저장됩니다. 접속 주소가 다르면 별도로 기억합니다."><input type="checkbox" id="defaultMuteToggle"> 기본 음소거</label><label><input type="checkbox" id="loraOverlayToggle"> LoRA 정보 표시</label></div></details></header>
+<details class="app-view-options" id="appPreferences"><summary class="ghost">재생 설정</summary><div class="preference-list"><label class="playback-preference" title="이 브라우저에 저장됩니다. 접속 주소가 다르면 별도로 기억합니다."><input type="checkbox" id="defaultMuteToggle"> 기본 음소거</label><label><input type="checkbox" id="loraOverlayToggle"> LoRA 정보 표시</label><label id="doneNoticeLabel"><input type="checkbox" id="doneNoticeToggle"> 완료 알림</label><label><input type="checkbox" id="doneSoundToggle"> 완료 소리</label></div></details></header>
 <iframe id="imageFrame" class="swap-frame" title="이미지 제작" role="tabpanel" aria-labelledby="imageTab" hidden></iframe>
 <iframe id="storyFrame" class="story-frame" title="긴 영상 이어붙이기" role="tabpanel" aria-labelledby="storyTab" hidden></iframe>
 <iframe id="swapFrame" class="swap-frame" title="캐릭터 스왑" role="tabpanel" aria-labelledby="swapTab" hidden></iframe>
@@ -521,6 +521,7 @@ a{color:var(--acc)}
       <div class="shots-head"><label for="actionText" id="videoPromptLabel">영상 프롬프트</label><label class="dur-inline">영상 길이 <input type="number" id="duration" value="5" min="1" max="15" step="1"> 초</label></div>
       <div class="hint" id="motionGuide">동작과 대사, 그 뒤 이어질 상태를 순서대로 적으세요. 예를 들어 “컵을 집어 들고 영상 끝까지 손에 쥔다”를 한곳에 씁니다.</div>
       <div class="hint" id="lengthHint" role="status"></div>
+      <div class="hint" id="speedTip" hidden>긴 영상은 <b>속도 우선 · 빠르게</b>로 줄일 수 있습니다(실측: 10초 한 편 약 32% 단축, 같은 시드라도 다른 영상이 나옵니다). <button type="button" class="ghost" id="speedTipUse">빠르게 사용</button></div>
       <div class="prompt-mode">
         <select id="actionMode" aria-label="영상 프롬프트 입력 방식"><option value="single">한 칸으로 작성</option><option value="timeline">요약·시간별로 편집</option></select>
         <span class="hint" id="actionGuide">시간은 필요할 때만 적으세요.</span>
@@ -1070,6 +1071,7 @@ function render(){
   [...$("shots").children].forEach((d,i) => d.querySelector("input").classList.toggle("late", late.includes(i)));
   $("shotHint").textContent = late.length ? `장면 ${late.map(i => i + 1).join(", ")}은(는) 영상 길이(${dur}초) 이후에 시작해서 프롬프트에서 뺐습니다. 시각을 ${dur}초보다 앞으로 당기거나 길이를 늘리세요.` : "";
   if ($("lengthHint")) $("lengthHint").textContent = lengthNote(dur);
+  if (typeof drawSpeedTip === "function") drawSpeedTip(dur);
   if ($("cameraHint")) $("cameraHint").textContent = manualFinal ? "" : cameraNote($("style").value, [$("summary").value, ...[...$("shots").children].filter((d,i) => !late.includes(i)).map(d => d.querySelector("textarea").value)].join(" "));
   if (typeof drawEstimates === "function") drawEstimates();      // 비율·화질·길이·사진이 바뀌면 크기 안내와 예상 시간도 같이 바뀐다
   if (!manualFinal) $("final").value = build();
@@ -1571,7 +1573,13 @@ PARAMS.forEach(id => $(id).addEventListener("input", () => {
   drawPresets(); save(); drawGoInfo();
 }));
 $("trig").onchange = () => { S.trig = $("trig").checked; drawLoras(); render(); };
-$("speedMode").onchange = () => { S.speed = $("speedMode").value; drawSpeedMode(); drawSpeed(); drawGoInfo(); save(); };
+// 8초부터는 희소 어텐션의 이득이 크다(docs/PERFORMANCE.md). 결과가 달라지는 옵션이라 자동으로 켜지 않고 권하기만 한다.
+function drawSpeedTip(seconds){
+  const tip = $("speedTip"); if (!tip) return;
+  tip.hidden = !(seconds >= 8 && !S.speed && !S.eros_attention && speedModes().includes("sparse"));
+}
+if ($("speedTipUse")) $("speedTipUse").onclick = () => { $("speedMode").value = "sparse"; $("speedMode").onchange(); };
+$("speedMode").onchange = () => { S.speed = $("speedMode").value; drawSpeedMode(); drawSpeedTip(Number($("duration").value) || 5); drawSpeed(); drawGoInfo(); save(); };
 // 고급 설정은 자동이 기본이다: 직접 고친 칸(S.manual)만 그대로 두고, 나머지는 고른 모델의 권장값을 따른다.
 // 속도·품질 버튼(S.level)은 상위 설정이라 모델을 바꿔도 같은 단계(빠르게/보통/품질)로 옮겨 간다.
 function autoParams(m){
@@ -3146,6 +3154,7 @@ function poll(jobs, t0, info, t1){
         $("showLatest").textContent = latestResultIds.length > 1 ? `결과 보기 (${latestResultIds.length})` : "결과 보기";
       }
       if (fresh && typeof document !== "undefined" && document.hidden) setJobTitle(errs && !done ? "실패" : "완료"); else setJobTitle("");      // 보고 있으면 상태 줄로 충분하다
+      if (fresh && typeof announceDone === "function") announceDone(done, errs);
       if (n === 1 && errs) { $("bar").hidden = true; setStatus("오류: " + jobs[0].error, "err"); return; }
       setStatus(`완료 (${mm}) · ${n > 1 ? `${done}개 완료${errs ? `, ${errs}개 실패·중지` : ""} · ` : ""}${info || ""}`, errs && !done ? "err" : "ok");
       return;
@@ -3191,6 +3200,52 @@ function recentJobSeconds(){
     return times.length ? times[times.length >> 1] : 0;
   } catch { return 0; }
 }
+// 완료 알림·소리(선택, 이 브라우저에만 저장). 브라우저 알림은 127.0.0.1 이나 https 로 연 화면에서만 쓸 수 있다.
+const DONE_NOTICE_KEY = "h3simple.doneNotice.v1", DONE_SOUND_KEY = "h3simple.doneSound.v1";
+let doneAudio = null;
+function doneAudioReady(){
+  const Audio = window.AudioContext || window.webkitAudioContext;
+  if (!Audio) return null;
+  doneAudio ||= new Audio();
+  if (doneAudio.state === "suspended") doneAudio.resume().catch(() => {});
+  return doneAudio;
+}
+function playDoneSound(){
+  const audio = doneAudioReady(); if (!audio) return;
+  [660, 880].forEach((pitch, i) => {
+    const tone = audio.createOscillator(), volume = audio.createGain(), at = audio.currentTime + i * 0.18;
+    tone.frequency.value = pitch;
+    volume.gain.setValueAtTime(0.0001, at); volume.gain.exponentialRampToValueAtTime(0.15, at + 0.02); volume.gain.exponentialRampToValueAtTime(0.0001, at + 0.17);
+    tone.connect(volume).connect(audio.destination); tone.start(at); tone.stop(at + 0.18);
+  });
+}
+function announceDone(done, errs){
+  try { if ($("doneSoundToggle")?.checked) playDoneSound(); } catch {}
+  if (!document.hidden || !$("doneNoticeToggle")?.checked || !("Notification" in window) || Notification.permission !== "granted") return;
+  try {      // 알림에는 개수만 적는다: 잠금 화면에 프롬프트나 파일 이름이 뜨지 않게
+    const notice = new Notification("H3 스튜디오", {tag:"h3-done", body: `${done}개 완료${errs ? `, ${errs}개 실패·중지` : ""}`});
+    notice.onclick = () => { window.focus(); notice.close(); };
+  } catch {}
+}
+function initDoneNotice(){
+  const notice = $("doneNoticeToggle"), sound = $("doneSoundToggle"); if (!notice || !sound) return;
+  const read = key => { try { return localStorage.getItem(key) === "1"; } catch { return false; } };
+  const write = (key, on) => { try { localStorage.setItem(key, on ? "1" : "0"); } catch {} };
+  const usable = window.isSecureContext && "Notification" in window;
+  notice.disabled = !usable;
+  $("doneNoticeLabel").title = usable ? "다른 창을 보고 있을 때 작업이 끝나면 알립니다." : "브라우저 알림은 PC에서 http://127.0.0.1:8190 으로 열었을 때 쓸 수 있습니다.";
+  notice.checked = usable && read(DONE_NOTICE_KEY) && Notification.permission === "granted";
+  notice.onchange = async () => {
+    if (notice.checked && Notification.permission !== "granted") notice.checked = await Notification.requestPermission() === "granted";
+    if (!notice.checked && Notification.permission === "denied") $("doneNoticeLabel").title = "브라우저의 사이트 설정에서 알림이 차단되어 있습니다.";
+    write(DONE_NOTICE_KEY, notice.checked);
+  };
+  sound.checked = read(DONE_SOUND_KEY);
+  sound.onchange = () => { write(DONE_SOUND_KEY, sound.checked); if (sound.checked) playDoneSound(); };
+  // 새로고침 뒤에는 화면을 한 번 눌러야 브라우저가 소리를 허용한다
+  document.addEventListener("pointerdown", () => { if (sound.checked) doneAudioReady(); }, {once:true});
+}
+if (typeof document !== "undefined" && typeof window !== "undefined" && $("doneNoticeToggle")) initDoneNotice();
 function setJobTitle(prefix){
   if (typeof document === "undefined") return;
   if (!pageTitle) pageTitle = document.title || "H3 영상 만들기";

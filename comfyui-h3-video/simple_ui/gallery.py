@@ -29,6 +29,8 @@ class VideoGallery:
         self.lock = threading.RLock()
         self.scan_lock = threading.Lock()
         self.items = {}
+        self.known_files = {}   # path -> ((size, mtime_ns), item): unchanged files skip resolve and hashing
+        self.remembered = {}    # relative path -> last saved metadata
         self.scanned_at = 0
         self.state = None
         self.thumbnailer = thumbnailer
@@ -90,7 +92,8 @@ class VideoGallery:
             return None
         identity = hashlib.sha256(relative.encode()).hexdigest()
         version = hashlib.sha256(f"{identity}:{stat.st_size}:{stat.st_mtime_ns}".encode()).hexdigest()
-        return {"id": identity, "relative": relative, "version": version, "bytes": stat.st_size,
+        return {"id": identity, "relative": relative, "version": version, "bytes": stat.st_size, "mtime_ns": stat.st_mtime_ns,
+                "date": datetime.datetime.fromtimestamp(stat.st_mtime).strftime("%Y-%m-%d %H:%M:%S"),
                 "created_at": stat.st_mtime, "video": {"filename": path.name,
                 "subfolder": path.parent.relative_to(self.output).as_posix(), "type": "output"}}
 
@@ -98,23 +101,38 @@ class VideoGallery:
         with self.scan_lock:
             if not force and time.monotonic() - self.scanned_at < 4:
                 return
-            items = {}
+            items, known = {}, {}
             for name in ("video", "story"):
                 base = self.output / name
                 if base.is_symlink() or base.is_junction() or not base.resolve().is_relative_to(self.output) or not base.is_dir():
                     continue
-                for directory, dirs, files in os.walk(base, followlinks=False):
-                    dirs[:] = [entry for entry in dirs if not (Path(directory) / entry).is_symlink() and not (Path(directory) / entry).is_junction()]
-                    for filename in files:
-                        path = Path(directory) / filename
-                        if path.suffix.lower() not in (".mp4", ".webm", ".mov", ".m4v") or path.is_symlink():
-                            continue
+                pending = [str(base)]
+                while pending:
+                    try:
+                        with os.scandir(pending.pop()) as listing:
+                            entries = list(listing)
+                    except OSError:
+                        continue
+                    for entry in entries:
                         try:
-                            item = self._item(path)
+                            if entry.is_symlink() or entry.is_junction():
+                                continue
+                            if entry.is_dir(follow_symlinks=False):
+                                pending.append(entry.path)
+                                continue
+                            if os.path.splitext(entry.name)[1].lower() not in (".mp4", ".webm", ".mov", ".m4v"):
+                                continue
+                            # The directory listing already carries size and time. Only new or changed files are opened up.
+                            info = entry.stat(follow_symlinks=False)
+                            stamp = (info.st_size, info.st_mtime_ns)
+                            previous = self.known_files.get(entry.path)
+                            item = previous[1] if previous and previous[0] == stamp else self._item(Path(entry.path))
                         except (OSError, ValueError):
                             continue
                         if item:
                             items[item["id"]] = item
+                            known[entry.path] = ((item["bytes"], item["mtime_ns"]), item)
+            self.known_files = known
             with self.lock:
                 self._load_state()
                 self.items = items
@@ -153,11 +171,17 @@ class VideoGallery:
                 name = self._source_name(images[0]) if isinstance(images, list) and images else None
                 if not video.get("filename") or video.get("type", "output") != "output":
                     continue
+                regenerated = bool(entry.get("regenerated") or (entry.get("ui") or {}).get("regeneration"))
                 try:
-                    relative = Path(video.get("subfolder", "")) / video.get("filename", "")
+                    address = (video.get("subfolder", ""), video["filename"])
+                    fingerprint = json.dumps([name, entry.get("generation_seconds"), entry.get("loras"), regenerated])
+                    if self.remembered.get(address) == fingerprint:
+                        continue
+                    relative = Path(address[0]) / address[1]
                     self._path(relative)
                 except (TypeError, ValueError):
                     continue
+                self.remembered[address] = fingerprint
                 identity = hashlib.sha256(relative.as_posix().encode()).hexdigest()
                 flags = self.state.setdefault(identity, {})
                 seconds=entry.get("generation_seconds")
@@ -170,7 +194,7 @@ class VideoGallery:
                 if name and flags.get("source_image") != name:
                     flags["source_image"] = name
                     changed = True
-                if (entry.get("regenerated") or (entry.get("ui") or {}).get("regeneration")) and not flags.get("regenerated"):
+                if regenerated and not flags.get("regenerated"):
                     flags["regenerated"] = True
                     changed = True
             if changed:
@@ -180,6 +204,7 @@ class VideoGallery:
                     # Reload persisted state on retry; otherwise the in-memory
                     # mutation would make the failed write look already saved.
                     self.state = None
+                    self.remembered = {}
                     raise
 
     def list(self, offset=0, limit=48, mode="all", order="newest", query="", known="", metadata=(), focus=None):
@@ -208,8 +233,7 @@ class VideoGallery:
                 if (mode == "trash") != trash or (mode == "favorites" and not favorite):
                     continue
                 details = saved.get(identity, {})
-                date = datetime.datetime.fromtimestamp(item["created_at"]).strftime("%Y-%m-%d %H:%M:%S")
-                search = f"{identity} {details.get('id', '')} {date} {details.get('model', '')} {item['video']['filename']}".casefold()
+                search = f"{identity} {details.get('id', '')} {item['date']} {details.get('model', '')} {item['video']['filename']}".casefold()
                 if query.strip().casefold() not in search:
                     continue
                 source = self._source_name(flags.get("source_image"))
@@ -256,6 +280,7 @@ class VideoGallery:
             except OSError:
                 # 저장하지 못한 변경이 메모리에만 남아 '반영된 것처럼' 보이지 않게, 다음 요청이 파일에서 다시 읽게 한다
                 self.state = None
+                self.remembered = {}
                 raise
         return {"ok": True, "ids": list(dict.fromkeys(ids))}
 

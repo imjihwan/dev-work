@@ -4,6 +4,54 @@ window.H3Lora = (() => {
   const key = 'h3.videoLora.v1';
   const prefs = () => { try {return JSON.parse(localStorage.getItem(key)) || {};} catch {return {};} };
   const remember = v => {try {localStorage.setItem(key,JSON.stringify(v));} catch {}};
+  // 즐겨찾기·그룹은 서버에 두어 PC와 휴대폰이 함께 쓴다. 정렬·표시 방식은 브라우저별로 둔다.
+  const shared = {rev:null,favorites:new Set(),groups:new Map()};
+  const pairs = items => (items||[]).map(x=>Array.isArray(x)?x:[x,null]);      // 예전 그룹에는 강도가 없다
+  function adopt(data){
+    shared.rev=data.rev;shared.favorites=new Set(data.favorites||[]);
+    shared.groups=new Map((data.groups||[]).map(([name,items])=>[name,pairs(items)]));
+  }
+  async function send(){
+    const response=await fetch('/api/lora-prefs',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({rev:shared.rev,favorites:[...shared.favorites],groups:[...shared.groups].map(([n,items])=>[n,items.map(([x,v])=>[x,v??1])])})});
+    const data=await response.json();
+    if(response.status===409){adopt(data);return false;}
+    if(!response.ok)throw Error(data.error||'즐겨찾기를 저장하지 못했습니다.');
+    shared.rev=data.rev;return true;
+  }
+  let saving=Promise.resolve();
+  function change(edit){
+    edit();
+    const result=saving.then(async()=>{
+      if(shared.rev===null)throw Error('서버의 즐겨찾기를 아직 읽지 못했습니다. 창을 다시 열어 주세요.');
+      edit();      // 앞선 조회가 목록을 바꿨을 수 있다. 모든 변경은 두 번 적용해도 결과가 같다
+      for(let attempt=0;attempt<3;attempt++){
+        if(await send())return;
+        edit();      // 다른 기기가 먼저 바꿨다: 최신 목록에 이번 변경만 다시 적용한다
+      }
+      throw Error('다른 기기에서 계속 변경 중입니다. 잠시 뒤 다시 시도해 주세요.');
+    });
+    saving=result.catch(()=>{});
+    return result;
+  }
+  async function loadShared(strength){
+    // 저장과 같은 줄에 세운다: 늦게 온 조회 결과가 방금 바꾼 내용을 되돌리지 않는다
+    const loading=saving.then(async()=>{
+      const response=await fetch('/api/lora-prefs',{cache:'no-store'});
+      const data=await response.json();if(!response.ok)throw Error(data.error||'즐겨찾기를 읽지 못했습니다.');
+      adopt(data);
+    });
+    saving=loading.catch(()=>{});
+    await loading;
+    const old=prefs();
+    if(!old.shared&&(old.favorites?.length||old.groups?.length)){      // 이 브라우저에만 있던 목록을 한 번 합친다
+      await change(()=>{
+        for(const n of old.favorites||[])shared.favorites.add(n);
+        for(const [name,items] of old.groups||[])if(!shared.groups.has(name))shared.groups.set(name,pairs(items).map(([n,v])=>[n,v??strength(n)]));
+      });
+    }
+    remember({...prefs(),shared:true});
+  }
   const title = c => c.guide?.title || c.civitai?.model_name || c.name.split(/[\\/]/).pop().replace(/\.safetensors$/i,'');
   const cat = c => c.guide?.category || '기타';
   const summary = c => c.guide?.summary || '';
@@ -43,7 +91,7 @@ window.H3Lora = (() => {
       if(host)return host.open(opts);
     }
     if(document.querySelector('.hl-dialog'))return;
-    const conf=prefs(),favorites=new Set(conf.favorites||[]), groups=new Map(conf.groups||[]);
+    const conf=prefs(),openDetails=new Set();
     const chosen=new Map(opts.selected.map(x=>[x.name,x.strength]));
     const dlg=document.createElement('dialog');
     dlg.className='hl-dialog';dlg.setAttribute('aria-label','영상 LoRA 라이브러리');
@@ -66,12 +114,14 @@ window.H3Lora = (() => {
     }
     sync();
     sort.value=conf.sort||'rank';group.value=conf.group||'none';
-    const save=()=>remember({favorites:[...favorites],groups:[...groups],sort:sort.value,group:group.value});
-    const matchTab=(c,k)=> k==='all'||(k==='fav'&&favorites.has(c.name))||(k==='on'&&chosen.has(c.name))||
-      (k==='top'&&c.guide?.stats?.rank)||(k==='cat:'+cat(c))||(k.startsWith('g:')&&groups.get(k.slice(2))?.includes(c.name));
+    const save=()=>remember({...prefs(),sort:sort.value,group:group.value});
+    const strengthOf=n=>all.find(c=>c.name===n)?.effective?.strength??1;
+    const store=edit=>change(edit).catch(error=>say(error.message)).finally(()=>{if(dlg.isConnected)draw();});
+    const matchTab=(c,k)=> k==='all'||(k==='fav'&&shared.favorites.has(c.name))||(k==='on'&&chosen.has(c.name))||
+      (k==='top'&&c.guide?.stats?.rank)||(k==='cat:'+cat(c))||(k.startsWith('g:')&&shared.groups.get(k.slice(2))?.some(([n])=>n===c.name));
     function draw(reset=false){
       const top=reset?0:results.scrollTop;
-      const filters=[['all','전체'],['on','선택'],['fav','★ 즐겨찾기'],['top','종합 30'],...[...groups.keys()].map(n=>['g:'+n,'▣ '+n]),...[...new Set(cards.map(cat))].sort().map(n=>['cat:'+n,n])];
+      const filters=[['all','전체'],['on','선택'],['fav','★ 즐겨찾기'],['top','종합 30'],...[...shared.groups.keys()].map(n=>['g:'+n,'▣ '+n]),...[...new Set(cards.map(cat))].sort().map(n=>['cat:'+n,n])];
       const tabs=$('.hl-tabs'),old=tabs.scrollLeft;
       tabs.innerHTML=filters.map(([k,t])=>`<button data-tab="${esc(k)}" aria-pressed="${k===tab}">${esc(t)} ${cards.filter(c=>matchTab(c,k)).length}</button>`).join('');
       tabs.scrollLeft=old;
@@ -82,7 +132,8 @@ window.H3Lora = (() => {
       $('.hl-count').textContent=filtered.length+'개';
       $('.hl-qty').textContent='선택 '+chosen.size+' / 10';
       const invalid=[...chosen.keys()].filter(n=>!cards.some(c=>c.name===n));
-      $('.hl-tray').innerHTML=[...chosen].map(([n,v])=>{const c=all.find(x=>x.name===n);return `<button class="${invalid.includes(n)?'hl-bad':''}" data-remove="${esc(n)}">${invalid.includes(n)?'호환 안 됨 · ':''}${esc(c?title(c):n)} · ${esc(v)} ×</button>`;}).join('');
+      $('.hl-tray').innerHTML=[...chosen].map(([n,v])=>{const c=all.find(x=>x.name===n),bad=invalid.includes(n),label=esc(c?title(c):n);
+        return `<span class="hl-chip${bad?' hl-bad':''}"><span>${bad?'호환 안 됨 · ':''}${label}</span><input type="number" data-strength="${esc(n)}" value="${esc(v)}" min="0" max="2" step="0.05" aria-label="${label} 강도"><button data-remove="${esc(n)}" aria-label="${label} 선택 해제">×</button></span>`;}).join('');
       $('.hl-apply').disabled=invalid.length>0 || chosen.size>10;
       const sets=new Map();
       for(const c of filtered){
@@ -91,14 +142,14 @@ window.H3Lora = (() => {
         if(!sets.has(k))sets.set(k,[]);sets.get(k).push(c);
       }
       const row=c=>{
-        const g=c.guide||{},n=esc(c.name),on=chosen.has(c.name),favorite=favorites.has(c.name),words=tags(c);
+        const g=c.guide||{},n=esc(c.name),on=chosen.has(c.name),favorite=shared.favorites.has(c.name),words=tags(c);
         const desc=c.civitai?.description;
         return `<article class="hl-card ${on?'hl-picked':''}"><div class="hl-heading">
           <button data-fav="${n}" aria-pressed="${favorite}" aria-label="${esc(title(c))} 즐겨찾기">${favorite?'★':'☆'}</button>
           <strong>${esc(title(c))}</strong><button data-pick="${n}" aria-pressed="${on}">${on?'✓ 선택됨':'+ 선택'}</button></div>
           <div class="hl-tags">${esc(cat(c))} · ${esc(meta(c))}</div>
           <p>${esc(summary(c))}</p><div class="hl-stats">${stats(c)}</div>
-          <div class="hl-bottom"><details><summary>상세 정보</summary><small>${n}</small>
+          <div class="hl-bottom"><details data-details="${n}" ${openDetails.has(c.name)?'open':''}><summary>상세 정보</summary><small>${n}</small>
           <p>기본 강도 ${esc(c.effective?.strength??1)}</p>
           ${words.length?'<p>트리거 · '+esc(words.join(', '))+'</p>':''}
           ${g.example?'<p>공개 예제</p><pre>'+esc(g.example)+'</pre>':''}
@@ -109,13 +160,20 @@ window.H3Lora = (() => {
       results.scrollTop=top;
     }
     q.oninput=()=>draw(true);
+    results.addEventListener('toggle',e=>{const n=e.target.dataset?.details;if(n)e.target.open?openDetails.add(n):openDetails.delete(n);},true);
+    $('.hl-tray').addEventListener('change',e=>{
+      const n=e.target.dataset?.strength;if(!n||!chosen.has(n))return;
+      const value=e.target.valueAsNumber;
+      if(Number.isFinite(value))chosen.set(n,Math.min(2,Math.max(0,value)));
+      e.target.value=chosen.get(n);
+    });
     sort.onchange=group.onchange=()=>{save();closed.clear();draw(true);};
     dlg.addEventListener('click',e=>{
       const btn=e.target.closest('button');if(!btn)return;
       const d=btn.dataset;
       if(d.tab){tab=d.tab;closed.clear();say('');draw(true);return;}
       if(d.collapse){closed.has(d.collapse)?closed.delete(d.collapse):closed.add(d.collapse);}
-      else if(d.fav){favorites.has(d.fav)?favorites.delete(d.fav):favorites.add(d.fav);save();}
+      else if(d.fav){const on=!shared.favorites.has(d.fav);store(()=>{on?shared.favorites.add(d.fav):shared.favorites.delete(d.fav);});}
       else if(d.remove){chosen.delete(d.remove);}
       else if(d.pick){
         if(chosen.has(d.pick))chosen.delete(d.pick);
@@ -126,21 +184,21 @@ window.H3Lora = (() => {
     });
     $('.hl-reset').onclick=()=>{chosen.clear();say('');draw();};
     $('.hl-use').onclick=()=>{
-      const names=groups.get(tab.slice(2))||[];
-      const available=names.map(n=>cards.find(c=>c.name===n)).filter(Boolean);
+      const names=shared.groups.get(tab.slice(2))||[],saved=new Map(names);
+      const available=names.map(([n])=>cards.find(c=>c.name===n)).filter(Boolean);
       const add=available.filter(c=>!chosen.has(c.name));
       if(chosen.size+add.length>10)return say('그룹을 추가하면 10개를 넘습니다. 기존 선택을 일부 해제하세요.');
-      for(const c of add)chosen.set(c.name,c.effective?.strength??1);
+      for(const c of add)chosen.set(c.name,saved.get(c.name)??strengthOf(c.name));
       q.value='';draw(true);
       say(add.length+'개 추가 · 이미 선택한 강도 유지'+(names.length>available.length?' · 미설치 또는 호환되지 않는 '+(names.length-available.length)+'개 제외':''));
     };
     $('.hl-save').onclick=()=>{
       if(!chosen.size)return say('그룹으로 묶을 LoRA를 먼저 선택하세요.');
-      const name=prompt('이 브라우저에 저장할 그룹 이름',tab.startsWith('g:')?tab.slice(2):'')?.trim().slice(0,40);
-      if(!name||groups.has(name)&&!confirm('기존 그룹을 현재 선택으로 바꿀까요?'))return;
-      groups.set(name,[...chosen.keys()]);save();tab='g:'+name;q.value='';draw(true);say('그룹을 저장했습니다. 개별 강도는 설정 묶음에 저장하세요.');
+      const name=prompt('저장할 그룹 이름(선택한 강도도 함께 저장)',tab.startsWith('g:')?tab.slice(2):'')?.trim().slice(0,40);
+      if(!name||shared.groups.has(name)&&!confirm('기존 그룹을 현재 선택으로 바꿀까요?'))return;
+      const items=[...chosen];tab='g:'+name;q.value='';say('그룹과 강도를 저장했습니다.');store(()=>shared.groups.set(name,items));draw(true);
     };
-    $('.hl-delete').onclick=()=>{if(tab.startsWith('g:')&&confirm('그룹만 삭제할까요? 파일과 선택은 유지됩니다.')){groups.delete(tab.slice(2));tab='all';save();draw(true);}};
+    $('.hl-delete').onclick=()=>{if(tab.startsWith('g:')&&confirm('그룹만 삭제할까요? 파일과 선택은 유지됩니다.')){const name=tab.slice(2);tab='all';store(()=>shared.groups.delete(name));draw(true);}};
     $('.hl-cancel').onclick=()=>dlg.close();
     $('.hl-apply').onclick=()=>{opts.apply([...chosen].map(([name,strength])=>({name,strength})));dlg.close();};
     const install=$('.hl-install'),files=$('input[type=file]');
@@ -152,8 +210,21 @@ window.H3Lora = (() => {
         for(const [i,file] of selected.entries()){
           say('설치 중 '+(i+1)+' / '+selected.length+' · '+file.name);
           try{
-            const resp=await fetch('/api/loras/install',{method:'POST',headers:{'Content-Type':'application/octet-stream','X-H3-Lora':encodeURIComponent(file.name)},body:file});
-            const info=await resp.json();if(!resp.ok)throw Error(info.error||'설치 실패');ok++;
+            await new Promise((resolve,reject)=>{
+              const request=new XMLHttpRequest();
+              request.open('POST','/api/loras/install');
+              request.setRequestHeader('Content-Type','application/octet-stream');
+              request.setRequestHeader('X-H3-Lora',encodeURIComponent(file.name));
+              request.upload.onprogress=e=>{if(e.lengthComputable)say('설치 중 '+(i+1)+' / '+selected.length+' · '+file.name+' · '+Math.floor(e.loaded/e.total*100)+'%');};
+              request.upload.onload=()=>say('파일 확인 중 '+(i+1)+' / '+selected.length+' · '+file.name);
+              request.onerror=()=>reject(Error('연결이 끊겼습니다.'));
+              request.onload=()=>{
+                let info={};try{info=JSON.parse(request.responseText);}catch{}
+                if(request.status<200||request.status>=300)reject(Error(info.error||'설치 실패'));else resolve(info);
+              };
+              request.send(file);
+            });
+            ok++;
           }catch(err){errors.push(file.name+' · '+err.message);}
         }
         if(ok){await opts.reload();sync();tab='all';q.value='';draw(true);}
@@ -163,6 +234,7 @@ window.H3Lora = (() => {
     };
     dlg.onclose=()=>dlg.remove();
     draw();dlg.showModal();
+    loadShared(strengthOf).then(()=>{if(dlg.isConnected)draw();}).catch(error=>{if(dlg.isConnected)say(error.message);});
     if(innerWidth<680) $('.hl-cancel').focus();
   }
   return {open,fits,link,title,summary,stats,order};

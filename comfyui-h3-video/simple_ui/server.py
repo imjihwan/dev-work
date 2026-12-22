@@ -65,6 +65,7 @@ OUTPUT = os.path.join(ROOT, "output")
 GALLERY = VideoGallery(OUTPUT, os.path.join(HERE, "gallery_data"), thumbnailer=lambda name: input_thumbnail(name, 480))
 MODELS = os.path.join(ROOT, "models")
 LORA_GUIDES = lora_library.library(MODELS)
+LORA_PREFS = lora_library.Preferences(os.path.join(HERE, "lora-prefs.json"))
 DIRECTOR, SEED, SAVE = "2730", "2739", "2568"
 LOADERS = ("1512:2586", "1512:2588")      # Director 의 fl2va_model / ref2va_model 입력(선택된 모드 쪽만 실제로 불러옴)
 SCHED, SAMPLER, SHIFT, LORA = "1512:2590", "1512:2598", "1512:2692", "2678"
@@ -460,7 +461,8 @@ def _save_json(path, obj):
     tmp = f"{path}.{os.getpid()}-{threading.get_ident()}.tmp"
     try:
         with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(obj, f, ensure_ascii=False, indent=1)
+            # 들여쓰기·json.dump 는 순수 파이썬 인코더를 쓴다. 한 번에 만들면 C 인코더라 큰 이력도 잠금을 오래 쥐지 않는다
+            f.write(json.dumps(obj, ensure_ascii=False, separators=(",", ":")))
             f.flush()
             os.fsync(f.fileno())
         for attempt in range(8):
@@ -532,6 +534,84 @@ def ui_state_save(body):
         return {"rev": data[part + "_rev"]}
 
 
+def _settings_photo_path(reference):
+    if not re.fullmatch(r"photo:[0-9a-f]{64}", reference):
+        raise ValueError("저장된 사진 정보가 올바르지 않습니다.")
+    return os.path.join(os.path.splitext(SETTINGS)[0] + "-photos", reference[6:] + ".txt")
+
+
+def _write_settings(settings):
+    """설정 묶음을 저장한다(SETTINGS_LOCK 안에서 부른다). 사진은 내용별 파일로 떼어 목록 조회·저장이 사진을 다시 쓰지 않게 한다.
+
+    사진 파일을 모두 쓴 다음 설정을 바꾸고, 어느 묶음도 쓰지 않는 사진은 마지막에 지운다.
+    예전 형식(사진이 설정 안에 든 파일)은 처음 저장할 때 원본 사본(.before-photos.bak)을 남기고 옮긴다.
+    """
+    import hashlib
+    import shutil
+    packed, used = {}, set()
+    for name, row in settings.items():
+        data = dict(row["data"])
+        for key in ("images", "hidden"):
+            if not isinstance(data.get(key), list):
+                continue
+            references = []
+            for photo in data[key]:
+                if isinstance(photo, str) and photo.startswith("data:image/"):
+                    reference = "photo:" + hashlib.sha256(photo.encode()).hexdigest()
+                    path = _settings_photo_path(reference)
+                    if not os.path.isfile(path):
+                        os.makedirs(os.path.dirname(path), exist_ok=True)
+                        with open(path + ".tmp", "w", encoding="utf-8", newline="") as handle:
+                            handle.write(photo)
+                            handle.flush()
+                            os.fsync(handle.fileno())
+                        os.replace(path + ".tmp", path)
+                    photo = reference
+                if isinstance(photo, str) and photo.startswith("photo:"):
+                    used.add(photo[6:] + ".txt")
+                references.append(photo)
+            data[key] = references
+        packed[name] = {**row, "data": data}
+    backup = SETTINGS + ".before-photos.bak"
+    if os.path.isfile(SETTINGS) and not os.path.exists(backup):
+        with open(SETTINGS, encoding="utf-8-sig") as handle:
+            if '"data:image/' in handle.read():
+                shutil.copyfile(SETTINGS, backup)
+    _save_json(SETTINGS, packed)
+    folder = os.path.splitext(SETTINGS)[0] + "-photos"
+    if os.path.isdir(folder):
+        for name in os.listdir(folder):
+            if name not in used:
+                try:
+                    os.remove(os.path.join(folder, name))
+                except OSError:
+                    pass   # 잠긴 파일은 다음 저장 때 다시 정리한다
+
+
+def read_settings(name, without_images=False):
+    """설정 묶음 하나. 없으면 None. 사진이 필요할 때만 사진 파일을 읽는다."""
+    with SETTINGS_LOCK:
+        row = _load_json(SETTINGS, {}).get(name)
+        if row is None:
+            return None
+        if without_images:
+            return {**row, "data": {key: value for key, value in row["data"].items() if key not in ("images", "hidden")}}
+        data = dict(row["data"])
+        for key in ("images", "hidden"):
+            if isinstance(data.get(key), list):
+                photos = []
+                for photo in data[key]:
+                    if isinstance(photo, str) and photo.startswith("photo:"):
+                        try:
+                            with open(_settings_photo_path(photo), encoding="utf-8", newline="") as handle:
+                                photo = handle.read()
+                        except FileNotFoundError:
+                            raise ValueError("설정 묶음의 사진 파일이 없습니다. 사진을 다시 넣어 저장해 주세요.") from None
+                    photos.append(photo)
+                data[key] = photos
+        return {**row, "data": data}
+
+
 def save_settings(name, data, expected_saved_at=...):
     name = str(name or "").strip()[:60]
     if not name or not isinstance(data, dict) or not isinstance(data.get("f"), dict) or not isinstance(data.get("model"), dict):
@@ -551,7 +631,7 @@ def save_settings(name, data, expected_saved_at=...):
                 return {"conflict": True, "error": "저장된 묶음이 바뀌었습니다. 다시 불러오거나 다른 이름으로 저장해 주세요."}
         saved_at = time.time()
         settings[name] = {"data": data, "saved_at": saved_at}
-        _save_json(SETTINGS, settings)
+        _write_settings(settings)
     return {"ok": True, "name": name, "saved_at": saved_at}
 
 
@@ -568,7 +648,7 @@ def rename_settings(name, new_name):
             if new_name in settings:
                 raise ValueError('같은 이름의 설정 묶음이 있습니다. 다른 이름을 입력해 주세요.')
             settings[new_name] = settings.pop(name)
-            _save_json(SETTINGS, settings)
+            _write_settings(settings)
     return {'ok': True, 'name': new_name}
 
 
@@ -579,7 +659,7 @@ def delete_settings(name):
         if name not in settings:
             raise ValueError('저장된 설정을 찾지 못했습니다.')
         del settings[name]
-        _save_json(SETTINGS, settings)
+        _write_settings(settings)
     return {'ok': True, 'name': name}
 
 
@@ -672,10 +752,27 @@ if restart_state_path and os.path.isfile(restart_state_path):
     os.remove(restart_state_path)
 
 
+def trim_history():
+    """이력이 HIST_MAX 를 넘으면 오래된 '끝난' 기록부터 뺀다(HLOCK 안에서 부른다).
+
+    대기·실행 중인 작업은 한도를 넘어도 남긴다. 빼면 화면에서 진행률·결과를 찾을 수 없다.
+    """
+    excess = len(HIST_DB) - HIST_MAX
+    if excess <= 0:
+        return
+    kept = []
+    for entry in HIST_DB:
+        if excess > 0 and entry.get("state") not in ("queued", "running"):
+            excess -= 1
+        else:
+            kept.append(entry)
+    HIST_DB[:] = kept
+
+
 def hist_add(entries):
     with HLOCK:
         HIST_DB.extend(entries)
-        del HIST_DB[:-HIST_MAX]
+        trim_history()
         _save_json(HIST, HIST_DB)
 
 
@@ -1197,7 +1294,7 @@ def restart_running_prompt(pid):
         with HLOCK:
             entry["restarted_as"] = new_id
             HIST_DB.append(saved)
-            del HIST_DB[:-HIST_MAX]
+            trim_history()
             _save_json(HIST, HIST_DB)
         with PLOCK:
             PROGRESS[new_id] = {"classes": {k: v["class_type"] for k, v in running[2].items()}, "pct": 0.0, "label": "재시작 대기"}
@@ -3058,11 +3155,19 @@ class H(BaseHTTPRequestHandler):
                 self._json({"missing":image_studio.missing(ROOT)})
             elif u.path == "/api/images/status":
                 self._json(image_studio.status(ROOT, q.get("id"), comfy))
+            elif u.path == "/api/images/recent":
+                self._json({"items":image_studio.recent(ROOT, q.get("limit", 60))})
+            elif u.path == "/api/images/engines":
+                self._json({"engines":[name for name in CLOUD_ENGINES if getattr(PROMPT_HELPER, name).ready()]})
+            elif u.path == "/api/lora-prefs":
+                self._json(LORA_PREFS.get())
             elif u.path == "/api/images/result":
-                data = image_studio.result(ROOT, q.get("id"), q.get("index"))
+                small = q.get("thumbnail") == "1"
+                data = image_studio.result(ROOT, q.get("id"), q.get("index"), small)
                 self.send_response(200)
-                self.send_header("Content-Type", "image/png")
-                self.send_header("Cache-Control", "private, no-store")
+                self.send_header("Content-Type", "image/webp" if small else "image/png")
+                # 요청 번호마다 결과가 하나로 정해져 있어 다시 받을 필요가 없다
+                self.send_header("Cache-Control", "private, max-age=86400")
                 self.send_header("Content-Length", str(len(data)))
                 self.end_headers()
                 self.wfile.write(data)
@@ -3157,16 +3262,14 @@ class H(BaseHTTPRequestHandler):
                     except (TypeError, ValueError): have[part] = -1
                 self._json(ui_state_get(have))
             elif u.path == "/api/settings":
-                with SETTINGS_LOCK:
-                    settings = _load_json(SETTINGS, {})
                 if "name" in q:
-                    if q["name"] not in settings:
+                    row = read_settings(q["name"], q.get("without_images") == "1")
+                    if row is None:
                         return self._json({"error": "저장된 설정을 찾지 못했습니다."}, 404)
-                    row = settings[q["name"]]
-                    if q.get("without_images") == "1":
-                        row = {**row, "data": {key: value for key, value in row["data"].items() if key not in ("images", "hidden")}}
                     self._json(row)
                 else:
+                    with SETTINGS_LOCK:
+                        settings = _load_json(SETTINGS, {})
                     self._json({"items": [{"name": name, "saved_at": value["saved_at"]} for name, value in sorted(settings.items(), key=lambda item: item[1]["saved_at"], reverse=True)]})
             elif u.path == "/api/input":
                 # 이력 불러오기용: 이 화면이 올린 사진만(ComfyUI input 폴더의 simpleui_*)
@@ -3256,7 +3359,13 @@ class H(BaseHTTPRequestHandler):
             if self.path == "/api/images/generate":
                 self._json(image_studio.generate(ROOT, body, upload, comfy))
             elif self.path == "/api/images/refine":
-                self._json(image_studio.refine(body, PROMPT_HELPER.deepseek))
+                engine = body.get("engine", "deepseek") if isinstance(body, dict) else ""
+                if engine not in CLOUD_ENGINES or not getattr(PROMPT_HELPER, engine).ready():
+                    raise ValueError("선택한 도우미를 사용할 수 없습니다. 다른 도우미를 골라 주세요.")
+                self._json(image_studio.refine(body, getattr(PROMPT_HELPER, engine)))
+            elif self.path == "/api/lora-prefs":
+                result = LORA_PREFS.save(body)
+                self._json(result, 409 if result.get("conflict") else 200)
             elif self.path == "/api/character-swap/generate":
                 self._json(queue_character_swap(body))
             elif self.path == "/api/character-swap/preview":

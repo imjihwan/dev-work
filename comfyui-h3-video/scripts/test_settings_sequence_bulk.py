@@ -25,7 +25,7 @@ sys.path.insert(0,str(SOURCE))
 from bulk_progress import BulkProgress
 from queue_bulk import BuildCache, QueueBulkEditor
 TREE = ast.parse((SOURCE / "server.py").read_text(encoding="utf-8"))
-NAMES = {"_load_json", "_save_json", "save_settings", "rename_settings", "delete_settings", "hist_add", "snap", "canvas", "add_anchor", "build_and_queue", "queue_settings_variants", "person_canvas", "bulk_edit_queue", "bulk_queue_context", "commit_bulk_history", "bulk_queue_editor", "judge_face_side", "upright_photo", "add_speed_nodes", "normalize_eros_attention", "add_upscale", "prepare_photo_reference", "pooled_photo_reference", "release_photo_references"}
+NAMES = {"_load_json", "_save_json", "save_settings", "rename_settings", "delete_settings", "read_settings", "_write_settings", "_settings_photo_path", "trim_history", "hist_add", "snap", "canvas", "add_anchor", "build_and_queue", "queue_settings_variants", "person_canvas", "bulk_edit_queue", "bulk_queue_context", "commit_bulk_history", "bulk_queue_editor", "judge_face_side", "upright_photo", "add_speed_nodes", "normalize_eros_attention", "add_upscale", "prepare_photo_reference", "pooled_photo_reference", "release_photo_references"}
 
 
 class FeatureTests(unittest.TestCase):
@@ -984,7 +984,9 @@ class FeatureTests(unittest.TestCase):
         data={"version":1,"f":{"summary":"safe","duration":"5"},"model":{"mode":"REF2VA","loras":{}},"images":self.photos,"seed":"123","shots":[[0,"safe"]]}
         self.env["save_settings"](" saved ",data)
         stored=self.env["_load_json"](self.env["SETTINGS"],{})
-        self.assertEqual(stored["saved"]["data"],data)
+        self.assertNotIn("data:image/",json.dumps(stored))
+        self.assertEqual(self.env["read_settings"]("saved")["data"],data)
+        self.assertNotIn("images",self.env["read_settings"]("saved",True)["data"])
         with self.assertRaises(ValueError): self.env["save_settings"]("bad",dict(data,images=['data:image/png;base64,\" onerror=bad']))
 
     def test_named_settings_creation_and_updates_respect_the_loaded_revision(self):

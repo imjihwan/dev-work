@@ -15,7 +15,7 @@ import unittest
 from unittest import mock
 
 SOURCE = pathlib.Path(__file__).resolve().parents[1] / "simple_ui" / "server.py"
-NAMES = {"_load_json", "_save_json", "save_settings", "rename_settings", "delete_settings", "save_preset", "delete_preset"}
+NAMES = {"_load_json", "_save_json", "save_settings", "rename_settings", "delete_settings", "read_settings", "_write_settings", "_settings_photo_path", "save_preset", "delete_preset"}
 
 
 def load(here):
@@ -265,6 +265,26 @@ class SavedSettingsAndPresetTests(unittest.TestCase):
                 call()
         self.assertEqual(path.read_bytes(), damaged)   # 고칠 수 있도록 그대로 둔다
         self.assertEqual([item.name for item in path.parent.iterdir()], [path.name])
+
+    def test_photos_move_to_files_with_a_backup_and_unused_ones_are_removed(self):
+        first, second = "data:image/png;base64,AAAA", "data:image/png;base64,BBBB"
+        path = pathlib.Path(self.env["SETTINGS"])
+        old = {"old": {"saved_at": 1, "data": {**self.data, "images": [first], "hidden": [second]}}}
+        path.write_text(json.dumps(old), encoding="utf-8")
+        self.assertEqual(self.env["read_settings"]("old"), old["old"])   # 옮기기 전 형식도 그대로 읽는다
+        self.env["save_settings"]("new", {**self.data, "images": [first]})
+        self.assertNotIn("data:image/", path.read_text(encoding="utf-8"))
+        self.assertEqual(json.loads(pathlib.Path(str(path) + ".before-photos.bak").read_text(encoding="utf-8")), old)
+        self.assertEqual(self.env["read_settings"]("old"), old["old"])
+        folder = path.with_name("saved-settings-photos")
+        self.assertEqual(len(list(folder.iterdir())), 2)   # 같은 사진은 하나만 둔다
+        self.env["delete_settings"]("old")
+        self.assertEqual(len(list(folder.iterdir())), 1)
+        self.assertEqual(self.env["read_settings"]("new")["data"]["images"], [first])
+        next(folder.iterdir()).unlink()
+        with self.assertRaises(ValueError):
+            self.env["read_settings"]("new")
+        self.assertIsNone(self.env["read_settings"]("missing"))
 
     def test_presets_round_trip_and_keep_every_concurrent_save(self):
         save, delete = self.env["save_preset"], self.env["delete_preset"]

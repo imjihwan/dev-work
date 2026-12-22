@@ -101,6 +101,10 @@ node_modules/
 # Shared assistant transcripts are private runtime state
 **/production-chat.json
 **/image_jobs/
+**/saved-settings-photos/
+**/saved-settings.json.before-photos.bak
+**/lora-prefs.json
+**/lora-prefs.tmp
 **/character-swap-requests.json*
 **/H3VideoQueuePause/pause-state.json*
 **/h3-video-queue-pause/pause-state.json*

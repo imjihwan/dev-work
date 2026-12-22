@@ -1046,7 +1046,7 @@ class PlannerTests(unittest.TestCase):
         paths={item.value for item in ast.walk(post) if isinstance(item,ast.Constant) and isinstance(item.value,str) and item.value.startswith('/api/')}
         # Media upload and nested AI calls are confined to their own tabs.
         manual = {'/api/images/', '/api/images/generate', '/api/images/refine', '/api/character-swap/', '/api/character-swap/video', '/api/character-swap/preview',
-                  '/api/character-swap/generate', '/api/character-swap/request', '/api/loras/install'}
+                  '/api/character-swap/generate', '/api/character-swap/request', '/api/loras/install', '/api/lora-prefs'}
         paths-={'/api/ui-state', *manual};paths={path for path in paths if not path.startswith('/api/production-assistant/')}
         self.assertTrue(paths<=P.WRITES.keys())
         self.assertFalse(manual & P.WRITES.keys())

@@ -41,6 +41,19 @@ class LibraryTests(unittest.TestCase):
         self.assertEqual(lib.public_details({"images":[{"meta":{"prompt":"sample"}}]})["example"],"sample")
         self.assertEqual(lib.describe({},{"name":"x","auto":{},"user":{"summary":"custom"}},None)["summary"],"custom")
 
+    def test_shared_preferences_validate_and_detect_conflicts(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as folder:
+            store=lib.Preferences(Path(folder)/"lora-prefs.json")
+            self.assertEqual(store.get()["rev"],0)
+            saved=store.save({"rev":0,"favorites":["a.safetensors"],"groups":[["set",[["a.safetensors",0.6]]]]})
+            self.assertEqual(saved["rev"],1)
+            conflict=store.save({"rev":0,"favorites":[],"groups":[]})
+            self.assertTrue(conflict["conflict"]);self.assertEqual(conflict["favorites"],["a.safetensors"])
+            for bad in ({"favorites":"a"},{"groups":[["set",[["a","1"]]]]},{"groups":[["",[]]]},{"favorites":[1]}):
+                with self.assertRaises(ValueError):store.save({"rev":1,"favorites":[],"groups":[],**bad})
+            self.assertEqual(store.get()["groups"],[["set",[["a.safetensors",0.6]]]])
+
     @unittest.skipUnless(importlib.util.find_spec("safetensors"),"safetensors required")
     def test_install(self):
         header=json.dumps(self.weights).encode()

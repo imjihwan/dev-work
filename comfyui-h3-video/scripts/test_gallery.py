@@ -252,6 +252,25 @@ class GalleryTests(unittest.TestCase):
         self.assertEqual(self.gallery.thumbnail(other["id"],version),buffer.getvalue())
         self.assertEqual(calls,[name],"Repeated source image reuses its persistent cache")
 
+    def test_unchanged_files_are_not_reopened_and_changes_are_still_found(self):
+        path=self.video();self.gallery.refresh(force=True)
+        with patch.object(self.gallery,'_item',wraps=self.gallery._item) as opened:
+            self.gallery.refresh(force=True)
+            self.assertEqual(opened.call_count,0)
+            path.write_bytes(b'replaced synthetic container');stamp=time.time()-20;os.utime(path,(stamp,stamp))
+            self.gallery.refresh(force=True)
+            self.assertEqual(opened.call_count,1)
+        path.unlink();self.gallery.refresh(force=True)
+        self.assertEqual(self.gallery.list()['total'],0)
+
+    def test_repeated_metadata_skips_path_checks_until_it_changes(self):
+        entry={'video':{'filename':'synthetic.mp4','subfolder':'video'},'images':['simpleui_0123456789.png']}
+        self.gallery.remember([entry])
+        with patch.object(self.gallery,'_path',wraps=self.gallery._path) as checked:
+            self.gallery.remember([entry]);self.assertEqual(checked.call_count,0)
+            self.gallery.remember([dict(entry,generation_seconds=12.5)]);self.assertEqual(checked.call_count,1)
+        self.assertEqual([flags['generation_seconds'] for flags in self.gallery.state.values()],[12.5])
+
     def test_partial_files_are_not_listed_and_no_result_decoder_is_started(self):
         self.video(age=0)
         self.assertEqual(self.gallery.list()["total"], 0)

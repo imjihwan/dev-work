@@ -13,6 +13,20 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 TREE = ast.parse((ROOT / "simple_ui/server.py").read_text(encoding="utf-8"))
 FUNCTION = next(n for n in TREE.body if isinstance(n, ast.FunctionDef) and n.name == "restart_running_prompt")
+TRIM = next(n for n in TREE.body if isinstance(n, ast.FunctionDef) and n.name == "trim_history")
+
+
+class TrimTests(unittest.TestCase):
+    def test_only_the_oldest_finished_records_are_dropped(self):
+        rows = [{"id": "wait", "state": "queued"}, {"id": "old", "state": "done"}, {"id": "run", "state": "running"},
+                {"id": "failed", "state": "error"}, {"id": "new", "state": "done"}]
+        env = {"HIST_DB": list(rows), "HIST_MAX": 3}
+        exec(compile(ast.Module(body=[TRIM], type_ignores=[]), "trim", "exec"), env)
+        env["trim_history"]()
+        self.assertEqual([row["id"] for row in env["HIST_DB"]], ["wait", "run", "new"])
+        env["HIST_MAX"] = 1
+        env["trim_history"]()
+        self.assertEqual([row["id"] for row in env["HIST_DB"]], ["wait", "run"])
 
 
 class RestartTests(unittest.TestCase):
@@ -29,7 +43,7 @@ class RestartTests(unittest.TestCase):
             "HIST_DB": [{"id": "owned", "seed": 123, "images": ["synthetic.png"], "state": "running"}],
             "HIST": "unused", "HIST_MAX": 1000, "PROGRESS": {}, "CLIENT_ID": "test-client",
             "_save_json": lambda *args: None, "comfy": self.call}
-        exec(compile(ast.Module(body=[FUNCTION], type_ignores=[]), "restart", "exec"), self.env)
+        exec(compile(ast.Module(body=[TRIM, FUNCTION], type_ignores=[]), "restart", "exec"), self.env)
 
     def call(self, path, data=None, headers=None):
         body = json.loads(data) if data else None

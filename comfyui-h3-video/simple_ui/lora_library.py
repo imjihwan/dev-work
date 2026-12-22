@@ -194,3 +194,53 @@ def install(models, config, stream, size, name, reader, reference):
             if tmp:tmp.unlink(missing_ok=True)
         finally:
             _LOCK.release()
+
+
+class Preferences:
+    """Favorites and groups shared by every browser that opens this server."""
+
+    def __init__(self, path):
+        self.path = Path(path)
+        self.lock = threading.Lock()
+
+    def _read(self):
+        try:
+            data = json.loads(self.path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return {"rev": 0, "favorites": [], "groups": []}
+        except (OSError, ValueError):
+            raise ValueError("LoRA 즐겨찾기를 읽지 못해 기존 파일을 그대로 두었습니다.") from None
+        if not isinstance(data, dict) or type(data.get("rev")) is not int:
+            raise ValueError("LoRA 즐겨찾기 파일의 형식이 올바르지 않습니다.")
+        return data
+
+    def get(self):
+        with self.lock:
+            return self._read()
+
+    def save(self, body):
+        def name(value, limit):
+            return isinstance(value, str) and 0 < len(value) <= limit
+        def strength(value):
+            return type(value) in (int, float) and -10 <= value <= 10
+        if not isinstance(body, dict):
+            raise ValueError("LoRA 즐겨찾기 형식이 올바르지 않습니다.")
+        favorites, groups = body.get("favorites"), body.get("groups")
+        if (not isinstance(favorites, list) or len(favorites) > 2000 or not all(name(value, 400) for value in favorites)
+                or not isinstance(groups, list) or len(groups) > 200):
+            raise ValueError("LoRA 즐겨찾기 형식이 올바르지 않습니다.")
+        for group in groups:
+            if (not isinstance(group, list) or len(group) != 2 or not name(group[0], 40)
+                    or not isinstance(group[1], list) or len(group[1]) > 10
+                    or not all(isinstance(item, list) and len(item) == 2 and name(item[0], 400) and strength(item[1])
+                               for item in group[1])):
+                raise ValueError("LoRA 그룹 형식이 올바르지 않습니다.")
+        with self.lock:
+            current = self._read()
+            if body.get("rev") != current["rev"]:
+                return {**current, "conflict": True}
+            data = {"rev": current["rev"] + 1, "favorites": favorites, "groups": groups}
+            temporary = self.path.with_suffix(".tmp")
+            temporary.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+            os.replace(temporary, self.path)
+            return data

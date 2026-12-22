@@ -70,6 +70,32 @@ class StudioTests(unittest.TestCase):
             self.assertEqual(studio.status(root,key,comfy)["state"],"completed")
             self.assertNotIn(b"private",studio.result(root,key,1))
 
+    def test_unanswered_submission_keeps_one_job_but_refused_connection_does_not(self):
+        with tempfile.TemporaryDirectory() as root, patch.object(studio,"missing",return_value=[]):
+            late=Mock(side_effect=TimeoutError())
+            info=studio.generate(root,self.body,self.upload,late)
+            self.assertTrue(info["uncertain"])
+            self.assertEqual(studio.generate(root,self.body,self.upload,late)["job"],info["job"])
+            self.assertEqual(late.call_count,1)
+            refused=Mock(side_effect=studio.urllib.error.URLError(ConnectionRefusedError()))
+            with self.assertRaises(ValueError):studio.generate(root,{**self.body,"id":"b"*32},self.upload,refused)
+            self.assertFalse(studio.receipt(root,"b"*32).exists())
+
+    def test_recent_and_thumbnail_reveal_no_prompt(self):
+        with tempfile.TemporaryDirectory() as root:
+            path=studio.receipt(root,"a"*32);path.parent.mkdir(parents=True)
+            path.write_text(json.dumps({"id":"a"*32,"count":1,"job":"private-job"}))
+            (path.parent/("c"*32+".json")).write_text("broken")
+            self.assertEqual([(x["id"],x["ready"]) for x in studio.recent(root)],[("a"*32,False)])
+            result=studio.result_path(root,"a"*32,1);result.parent.mkdir(parents=True)
+            meta=PngImagePlugin.PngInfo();meta.add_text("prompt","private")
+            Image.new("RGB",(960,1280)).save(result,pnginfo=meta)
+            self.assertTrue(studio.recent(root)[0]["ready"])
+            self.assertNotIn("private",json.dumps(studio.recent(root)))
+            small=studio.result(root,"a"*32,1,True)
+            self.assertNotIn(b"private",small)
+            with Image.open(io.BytesIO(small)) as image:self.assertEqual((image.format,image.size),("WEBP",(240,320)))
+
     def test_refine_text_only(self):
         client=Mock()
         client.complete.return_value={"reply":"OK","prompt":"A silver vase"}
