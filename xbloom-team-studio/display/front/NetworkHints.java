@@ -20,15 +20,21 @@ final class NetworkHints {
   }catch(SecurityException e){return "네트워크 상태 조회 권한이 거부되었습니다.";}
    catch(RuntimeException e){return "Android 네트워크 상태를 조회할 수 없습니다.";}
  }
+ static boolean clockError(Throwable error){
+  for(Throwable e=error;e!=null;e=e.getCause()){
+   if(e instanceof java.security.cert.CertificateNotYetValidException||
+      e instanceof java.security.cert.CertificateExpiredException)return true;
+   if(e.getCause()==e)break;
+  }
+  return false;
+ }
  static String message(Throwable error){
+  if(clockError(error))return "인증서 유효 기간 오류 · 기기 날짜와 시간을 확인하세요.";
   for(Throwable e=error;e!=null;e=e.getCause()){
    if(e instanceof SecurityException || e instanceof android.system.ErrnoException &&
      (((android.system.ErrnoException)e).errno==android.system.OsConstants.EACCES ||
       ((android.system.ErrnoException)e).errno==android.system.OsConstants.EPERM))
     return "앱의 접근 권한이 거부됐습니다. Android 앱 설정을 확인하세요.";
-   if(e instanceof java.security.cert.CertificateNotYetValidException ||
-      e instanceof java.security.cert.CertificateExpiredException)
-    return "인증서 유효 기간 오류 · 기기 날짜와 시간을 확인하세요.";
    if(e.getCause()==e)break;
   }
   if(error instanceof java.net.UnknownHostException)return "서버 이름을 찾지 못했습니다 (DNS).";

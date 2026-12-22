@@ -832,3 +832,8 @@ button[data-do=prepare] svg,button[data-do=start] svg,button[data-do=cancel] svg
 .recoveryStatus{display:flex;align-items:center;justify-content:center;gap:.55em;color:#ffd39e;font-size:1rem;line-height:1.45;max-width:26em}
 .recovery .actions button{white-space:nowrap}
 @media(max-height:510px){.recovery .center{gap:.28rem}.recovery .center p{font-size:1.05rem}.recovery h1{font-size:1.55rem}}
+
+.checkHome .lockNotice{position:absolute;top:4%;left:5%;width:90%;display:grid;gap:.4rem;color:#fdf6eb;padding:1rem .4rem;border-radius:1.2rem;background:#101820ef;border:1px solid #ffcf9644;font-size:1rem;line-height:1.4;word-break:keep-all}
+.checkHome .lockNotice b{font-size:1.23rem;color:#ffcf96}
+.checkHome .invitation{animation:none;padding:.65em 1.2em;background:#141b23eb;border:1px solid #ffcf9666;border-radius:2em}
+@media(max-height:510px){.checkHome .lockNotice{top:2%;padding:.45rem;gap:.1rem}.checkHome .invitation{font-size:1.15rem;top:82%}}

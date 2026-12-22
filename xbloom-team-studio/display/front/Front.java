@@ -87,7 +87,8 @@ public final class Front extends Activity {
   super.onNewIntent(i);
   admin.leave();
   if(radio.registering())radio.cancelRegistration();
-  if(loaded&&!m.locked())web.evaluateJavascript("if(typeof go==='function')go('home')",null);
+  if(loaded&&m.phase==Studio.CHECK)web.evaluateJavascript("window.checkStandby&&window.checkStandby()",null);
+  else if(loaded&&!m.locked())web.evaluateJavascript("if(typeof go==='function')go('home')",null);
  }
  void immersive(){
   getWindow().getDecorView().setSystemUiVisibility(5894);
@@ -208,6 +209,12 @@ public final class Front extends Activity {
  boolean canReport(){
   return visible&&!m.locked()&&!radio.registering()&&!radio.searching()&&!updates.working();
  }
+ void checkHistory(){
+  ArrayList<String> entries=new ArrayList<>(radio.events);
+  Collections.reverse(entries);
+  String text=entries.isEmpty()?"기록이 없습니다.":String.join("\n\n",entries.subList(0,Math.min(24,entries.size())));
+  new AlertDialog.Builder(this).setTitle("머신 연결 기록").setMessage(text).setNegativeButton("닫기",null).show();
+ }
  void diagnostics(){
   if(!canReport()){toast("검색이나 등록이 끝나면 기록을 공유할 수 있습니다");return;}
   String report="CoffeeDesk BLE / "+updates.current.versionName+" / Android API "+Build.VERSION.SDK_INT+
@@ -307,7 +314,7 @@ public final class Front extends Activity {
  void action(String op,String val,boolean authorized){
   try{
    // Only system escapes are gated. Menu navigation, recipes and BLE stay available.
-   boolean system=op.equals("settings")||op.equals("bluetooth")||op.equals("home")||
+   boolean system=op.equals("dateSettings")||op.equals("settings")||op.equals("bluetooth")||op.equals("home")||
     op.equals("appInfo")||op.equals("permissions")||op.equals("import")||op.equals("export")||
     op.equals("updateWifi")||op.equals("updateInstall")||op.equals("scan")&&!radio.allowed();
    if(system&&!authorized){
@@ -316,6 +323,8 @@ public final class Front extends Activity {
    if(op.equals("resync"))push(true);
    else if(op.startsWith("update"))updates.act(op);
    else if(op.equals("stopped"))confirmStopped(val);
+   else if(op.equals("history")&&m.phase==Studio.CHECK)checkHistory();
+   else if(op.equals("dateSettings")&&!m.locked())open(Settings.ACTION_DATE_SETTINGS);
    else if(op.equals("settings"))open(Settings.ACTION_SETTINGS);
    else if(op.equals("bluetooth"))open(Settings.ACTION_BLUETOOTH_SETTINGS);
    else if(op.equals("home"))home();

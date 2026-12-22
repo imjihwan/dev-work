@@ -35,11 +35,12 @@ final class Updates {
     app.radio.registering()||app.radio.scan!=null||app.pending!=null;}
  JSONObject snapshot()throws JSONException{
   JSONObject o=new JSONObject().put("current",current.versionName).put("state",state).put("message",message)
-    .put("percent",progress).put("blocked",blocked());
+    .put("percent",progress).put("blocked",blocked()).put("clock",clockError&&state.equals("error"));
   if(next!=null)o.put("latest",next.version).put("notes",next.notes).put("size",next.size);
   return o;
  }
  void show(String phase,String msg){
+  if(!phase.equals("error"))clockError=false;
   state=phase;message=msg;
   if(app.visible)app.push(false);
  }
@@ -51,7 +52,7 @@ final class Updates {
    app.ui.post(()->{if(!closed && retryNeeded)schedule(3500);});
   }
  };
- boolean listening,closed,inFlight,retryNeeded=true;
+ boolean listening,closed,inFlight,clockError,retryNeeded=true;
  long nextCheck;
  int failures;
  void schedule(long delay){
@@ -129,9 +130,11 @@ final class Updates {
   String why=e instanceof FrontRelease.Invalid?e.getMessage():e instanceof JSONException?
     "버전 목록을 읽을 수 없습니다.":NetworkHints.message(e);
   post(token,()->{
+   clockError=NetworkHints.clockError(e);
    boolean check=state.equals("checking");
    if(check)retryLater();
-   next=null;show("error",why+(check&&e instanceof IOException&&!(e instanceof FrontRelease.Invalid)?" "+NetworkHints.status(app):""));
+   next=null;show("error",why+(clockError?" 기기 시각 "+java.time.ZonedDateTime.now().format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm z")):
+     check&&e instanceof IOException&&!(e instanceof FrontRelease.Invalid)?" "+NetworkHints.status(app):""));
   });
  }
  void act(String op){

@@ -46,7 +46,7 @@ const tag=r=>'<span class="tag '+(r.ice?'ice':'')+'">'+kind(r)+'</span>'
 const clean=r=>r.n.replace(/\s*\((?:가수|얼음)\s*\d+\s*g(?:이상)?\)\s*$/i,'').replace(/\s+(HOT|ICE)\s+\d+\s*g$/i,'').trim()||r.n
 const label=['라이트','미디엄','다크','전체'],en=['LIGHT','MEDIUM','DARK','ALL']
 let menu=[],s={phase:0},view='home',selected=0,roast=3,cold=false,returnTo='list',historyView='roast',lastInput=Date.now(),showForget=false
-let lastToken=-1,holdUntil=0
+let lastToken=-1,holdUntil=0,checkHome=false
 function send(op,v=''){
  if(native)Desk.act(op,String(v))
  else if(preview)demo(op,v)
@@ -112,6 +112,9 @@ function hero(){
  const photo='<img class="winterPhoto" draggable="false" src="'+sceneImg+'" alt="">'
  const scene='<span class="forest">'+photo+'</span><span class="lights">'+photo+'</span><span class="outdoors">'+photo+'</span><span class="tabletop">'+photo+'<canvas class="vapour" width="104" height="72"></canvas></span><canvas class="snow"></canvas>'
  const mark='<span class="lockup"><span class="emblem"><img draggable="false" src="'+brandImg+'" alt="NC AX"><span class="glint"></span></span><span class="group">커피콩 그룹</span></span>'
+ if(checkHome)return '<section class="hero checkHome">'+btn('machineStatus',scene+mark+
+  '<span class="invitation">머신 상태 보기 ›</span><span class="lockNotice"><b>본체 확인 필요 · 추출 잠김</b><span>작동 중이면 본체에서 직접 정지해 주세요.</span></span>',
+  'welcome','aria-label="머신 상태 보기, 로고를 3초간 누르면 관리 설정"')+'</section>'
  return '<section class="hero">'+btn('roast',scene+mark+'<span class="invitation">화면을 터치해 시작</span>','welcome','aria-label="NC AX 커피콩 그룹, 화면을 터치해 시작"')+badge()+'</section>'
 }
 const extra=r=>[r.ice?'얼음 '+r.ice+' g':'',r.b?'자동 가수 '+r.b[0]+' ml':''].filter(Boolean).join(' · ')
@@ -261,7 +264,7 @@ function checkMachine(r){
  return page('<div class="center" role="alert"><div class="alertIcon">'+icon(fault?fault[1]:'alert')+'</div><h1>'+heading+'</h1>'+
   '<p>'+(why?why+'<br>':'')+guide+'</p><p class="faultHint">'+(lost?'같은 머신에 자동으로 다시 연결합니다.':'추출은 자동으로 다시 시작되지 않아요.')+'</p>'+
   '<div class="recoveryStatus" role="status"><i class="waitRing" aria-hidden="true"></i><span>'+status+'</span></div></div>'+
-  (actions?actionRow(actions):''),'',link(),'machineFault recovery')
+  (actions?actionRow(actions):''),'처음으로',link(),'machineFault recovery')
 }
 function live(){
  const r=menu[s.selected]||menu[selected]||menu[0],p=s.phase
@@ -290,7 +293,7 @@ function live(){
 }
 let showUpdate=false,settingsScroll=0
 function updatePage(){
- const u=s.update||{current:'2.1.3',state:'idle'},status=u.state
+ const u=s.update||{current:'2.1.4',state:'idle'},status=u.state
  const waiting=['downloading','checking','verifying'].includes(status),busy=waiting||status==='installing'
  const hint=u.blocked?'머신 작업이나 레시피 변경을 마친 뒤 확인하세요.':u.message||'대기 중 새 버전을 자동으로 확인합니다.'
  const blocked=preview||u.blocked?'disabled':''
@@ -308,7 +311,8 @@ function updatePage(){
   (status==='downloading'?'<div class="row"><progress value="'+pct+'" max="100"></progress><b>'+pct+'%</b></div>':'')+
   (u.notes&&u.current!==u.latest?'<p class="releaseNotes">'+esc(u.notes.length>85?u.notes.slice(0,84)+'…':u.notes)+'</p>':'')+'</div>'+
   controls+(!busy?btn('updateWifi','Wi-Fi 설정 열기','secondary',blocked):'')+
-  (status==='error'?'<p class="small">Wi-Fi가 연결돼 있다면 앱 정보에서 ‘모바일 데이터 및 Wi-Fi’를 열고 ‘네트워크 액세스 허용’과 ‘Wi-Fi 데이터’를 켜세요.</p>'+btn('appInfo','앱 정보 열기','secondary',blocked):'')+
+  (status==='error'&&u.clock?btn('dateSettings','날짜 및 시간 설정','secondary'):
+   status==='error'?'<p class="small">Wi-Fi가 연결돼 있다면 앱 정보에서 ‘모바일 데이터 및 Wi-Fi’를 열고 ‘네트워크 액세스 허용’과 ‘Wi-Fi 데이터’를 켜세요.</p>'+btn('appInfo','앱 정보 열기','secondary',blocked):'')+
   '</div><p class="small">'+(preview?'미리보기에서는 업데이트할 수 없습니다.':'새 버전은 자동으로 확인합니다. 다운로드와 설치에는 승인이 필요합니다.')+'</p>',
   '관리 설정','', 'settings software')
 }
@@ -329,11 +333,18 @@ function protection(){
   btn('kiosk',s.kiosk?'키오스크 끄기':'키오스크 켜기','secondary',s.kiosk||s.home?'':'disabled')+
   (s.kiosk&&s.hasPin?btn('changePin','키오스크 PIN 변경','secondary'):'')+'</div>'
 }
+function checkSettings(){
+ return page(title('관리 설정')+'<div class="pane"><h2>본체 확인 필요</h2>'+
+  '<p>작동 중이면 본체에서 직접 정지해 주세요. 확인이 끝날 때까지 추출과 업데이트가 잠겨 있어요.</p>'+
+  btn('machineStatus','머신 상태 보기','primary')+btn('history','연결 기록 보기')+
+  btn('bluetooth','블루투스 설정')+btn('appInfo','앱 권한 설정')+'</div>',
+  '처음으로',link(),'settings')
+}
 function settings(){
  if(showUpdate)return updatePage()
  const controls=preview?'<p>미리보기는 실제 머신에 연결되지 않습니다.</p>':''
  let choices=Object.keys(s.choices||{}).map(addr=>btn('choose:'+addr,esc(s.choices[addr])+' '+icon('next'),'secondary')).join('')
- return page('<div class="split wrap">'+title('관리 설정')+btn('software','<span>'+(['available','ready'].includes(s.update?.state)?'새 버전':'업데이트')+'</span><b>v'+esc(['available','ready'].includes(s.update?.state)?s.update.latest:s.update?.current||'2.1.3')+'</b>'+icon('next'),'secondary softwareEntry')+'</div>'+controls+'<div class="pair"><div class="stack">'+
+ return page('<div class="split wrap">'+title('관리 설정')+btn('software','<span>'+(['available','ready'].includes(s.update?.state)?'새 버전':'업데이트')+'</span><b>v'+esc(['available','ready'].includes(s.update?.state)?s.update.latest:s.update?.current||'2.1.4')+'</b>'+icon('next'),'secondary softwareEntry')+'</div>'+controls+'<div class="pair"><div class="stack">'+
  '<div class="pane"><h2>xBloom Studio</h2><p aria-live="polite">'+(s.label?esc(s.label)+'<br>':'')+esc(s.line)+'</p>'+
  (s.saved?(showForget?'<p>저장된 머신을 해제할까요?</p><div class="row">'+btn('stay','유지')+btn('forget','해제','danger')+'</div>':btn('ask','머신 등록 해제')):
  s.registering?btn('cancelRegistration','등록 취소'):
@@ -343,7 +354,7 @@ function settings(){
  btn('bluetooth','블루투스 설정')+btn('appInfo','앱 권한 설정')+'</div></div><div class="stack">'+
  protection()+'<div class="pane"><h2>홈 화면</h2>'+btn('homeRole',s.home?'기본 홈 앱 변경':'기본 런처로 설정')+btn('settings','Android 설정')+'</div>'+
  displayHours()+'<div class="pane"><h2>레시피 '+menu.length+'개</h2>'+
- (s.pending?'<p>'+esc(s.first)+' 등 '+s.pending+'개로 현재 목록을 교체할까요?</p>'+btn('discard','취소')+btn('replace','목록 교체','primary'):btn('import','JSON 불러오기')+btn('export','목록 백업'))+'</div></div></div><p class="small">CoffeeDesk Front '+esc(s.update?.current||'2.1.3')+'</p>','돌아가기',link(),'settings')
+ (s.pending?'<p>'+esc(s.first)+' 등 '+s.pending+'개로 현재 목록을 교체할까요?</p>'+btn('discard','취소')+btn('replace','목록 교체','primary'):btn('import','JSON 불러오기')+btn('export','목록 백업'))+'</div></div></div><p class="small">CoffeeDesk Front '+esc(s.update?.current||'2.1.4')+'</p>','돌아가기',link(),'settings')
 }
 function render(){
  document.getElementById('idleAlert')?.remove()
@@ -351,7 +362,8 @@ function render(){
  const reviewing=!s.phase&&view==='review'
  if(native&&Desk.preparing&&reviewing!==preparingView){preparingView=reviewing;Desk.preparing(reviewing)}
  let old=root.scrollTop
- if(s.phase)root.innerHTML=live()
+ if(checkHome&&view==='manage')root.innerHTML=checkSettings()
+ else if(s.phase&&!checkHome)root.innerHTML=live()
  else if(view==='home'){root.innerHTML=hero();animateWinter(root.querySelector('.hero'))}
  else if(view==='roast')root.innerHTML=roasts()
  else if(view==='list')root.innerHTML=recipes()
@@ -388,6 +400,11 @@ function go(dest){
  const returning=from==='manage'||from==='review'&&dest!=='manage'||from==='list'&&dest==='roast'
  if(!s.phase)root.firstElementChild?.classList.add(from===dest?'switching':returning?'returning':'enter')
 }
+// Only minimize the alert. The native CHECK state and controls stay locked.
+window.checkStandby=()=>{
+ if(s.phase!==10)return
+ checkHome=true;go('home')
+}
 window.applyState=json=>{
  const q=typeof json==='string'?JSON.parse(json):json
  if(q.phase||q.restore)hideCardTap()
@@ -399,11 +416,32 @@ window.applyState=json=>{
   root.scrollTop=0;lastToken=q.token
  }
  const previous=s;s=q
+ if(checkHome){
+  if(s.phase!==10||s.fault&&s.fault!==previous.fault||s.canAbort&&!previous.canAbort){
+   checkHome=false;view='home';root.scrollTop=0
+  }else if(!newMenu){
+   if(request&&q.receipt===request.id){finishRequest();notice(q.commandNotice)}
+   if(view==='manage'&&s.online!==previous.online)render()
+   return
+  }
+ }
  if(request){
   const ack=q.receipt===request.id
   if(!ack&&q.phase===previous.phase&&q.token===request.token)return
   finishRequest();notice(ack?q.commandNotice:'')
   render();return
+ }
+ // Keep the software panel mounted while unrelated radio events arrive.
+ if(view==='manage'&&showUpdate&&!s.phase&&!previous.phase&&!newMenu&&root.querySelector('.software')){
+  if(JSON.stringify(s.update)===JSON.stringify(previous.update))return
+  // Progress and network errors must not replace Back under the user's finger.
+  const previousPane=root.querySelector('.updatePane')
+  if(previousPane){
+   const template=document.createElement('template')
+   template.innerHTML=updatePage()
+   previousPane.replaceWith(template.content.querySelector('.updatePane'))
+   return
+  }
  }
  // Status packets can arrive between down and up. Preserve active hit targets.
  if(!s.phase&&!previous.phase&&view==='review'&&pressedButton?.dataset.do==='prepare'&&!previous.sendBusy&&s.sendBusy){
@@ -447,6 +485,11 @@ window.applyState=json=>{
  render()
 }
 window.back=()=>{
+ if(s.phase===10){
+  if(checkHome&&view==='home'){checkHome=false;render()}
+  else window.checkStandby()
+  return
+ }
  if(request)return
  if(document.getElementById('cardTap'))return hideCardTap()
  if(s.phase){if(s.phase>=11)send('dismiss');return}
@@ -490,7 +533,7 @@ function resetPress(){
  if(refreshLogo){refreshLogo=false;requestAnimationFrame(()=>{if(!s.phase&&view!=='home'&&view!=='manage'&&!logoActive)render()})}
  clearTimeout(holdHint);clearTimeout(holdReady)
  const area=root.querySelector('.pressing')
- if(area){area.classList.remove('pressing');area.querySelector('.invitation').textContent=area.matches('.welcome')?'화면을 터치해 시작':''}
+ if(area){area.classList.remove('pressing');area.querySelector('.invitation').textContent=area.matches('.welcome')?(checkHome?'머신 상태 보기 ›':'화면을 터치해 시작'):''}
 }
 function cancelPress(){blocked=true;releaseTouch(true);resetPress()}
 document.addEventListener('pointerdown',e=>{
@@ -539,8 +582,9 @@ document.addEventListener('pointerup',e=>{
   submitButton(control)
   return
  }
- if(!e.isPrimary||blocked||!finger||finger.id!==e.pointerId||view==='manage')return
- if(s.phase&&(!/^(stopped|bluetooth|dismiss)(:|$)/.test(finger.button?.dataset.do)||finger.token!==s.token))return
+ if(!e.isPrimary||blocked||!finger||finger.id!==e.pointerId)return
+ if(view==='manage'&&finger.button?.dataset.do!=='back'&&!checkHome)return
+ if(s.phase&&(!/^(back|machineStatus|stopped|bluetooth|dismiss|history|appInfo)(:|$)/.test(finger.button?.dataset.do)||finger.token!==s.token))return
  if(finger.logo?.isConnected){
   const duration=performance.now()-finger.at
   if(duration>=500)blocked=true
@@ -550,7 +594,7 @@ document.addEventListener('pointerup',e=>{
  // Dispatch on release without waiting for WebView compatibility mouse events.
  const b=finger.button
  if(e.pointerType==='touch'&&b?.isConnected&&!b.disabled&&
-    /^(roast|recent|recipe|drink|dose|details|back|logo|stopped|bluetooth|dismiss)(:|$)/.test(b.dataset.do)&&
+    /^(roast|recent|recipe|drink|dose|details|back|logo|machineStatus|stopped|bluetooth|dismiss|history|appInfo)(:|$)/.test(b.dataset.do)&&
     Math.hypot(e.clientX-finger.x,e.clientY-finger.y)<=22&&
     releasedOnButton(e,b)){
   finger=null
@@ -568,6 +612,7 @@ root.addEventListener('click',e=>{
   return
  }
  if(act==='back')return window.back()
+ if(act==='machineStatus'&&s.phase===10){checkHome=false;go('home');return}
  if(act==='software'){settingsScroll=root.scrollTop;showUpdate=true;root.scrollTop=0;render();return}
  if(act==='logo'){
   if(!s.phase&&view!=='manage'&&(!blocked||!e.detail))go('home')
