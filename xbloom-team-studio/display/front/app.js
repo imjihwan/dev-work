@@ -249,6 +249,20 @@ const faults={
  40517:['분쇄 상태 확인','bean'],8203:['분쇄기 점검 필요','alert'],
  8204:['원두량과 물 양 확인','drop'],81:['머신 경고','alert']
 }
+function checkMachine(r){
+ const fault=faults[s.fault],lost=!s.online
+ const heading=fault?fault[0]:lost?'머신 연결이 끊겼어요':s.stage===31?'본체에서 준비를 취소해 주세요':s.linkLost?'다시 연결됐어요':'본체 확인 필요'
+ const dose=s.fault===15&&r?.d?'레시피 원두량은 <b>'+esc(r.d)+' g</b>입니다.<br>':''
+ const why=fault||!s.linkLost?dose+esc(s.reason):''
+ const guide=s.canAbort?'본체의 작동 상태를 확인해 주세요.':s.stage===31?'본체가 대기로 돌아오면 알려 드릴게요.':'작동 중이면 본체에서 직접 정지해 주세요.'
+ const status=lost?esc(s.line||'등록된 머신을 다시 찾는 중'):'머신 대기 신호를 기다리고 있어요'
+ const actions=s.canAbort?btn('cancel',s.stage===31?'준비 취소':'추출 중지','danger'):
+  (lost?btn('bluetooth','연결 설정'):'')+(s.canAcknowledge?btn('stopped:'+s.token,'멈춤을 확인했어요','secondary'):'')
+ return page('<div class="center" role="alert"><div class="alertIcon">'+icon(fault?fault[1]:'alert')+'</div><h1>'+heading+'</h1>'+
+  '<p>'+(why?why+'<br>':'')+guide+'</p><p class="faultHint">'+(lost?'같은 머신에 자동으로 다시 연결합니다.':'추출은 자동으로 다시 시작되지 않아요.')+'</p>'+
+  '<div class="recoveryStatus" role="status"><i class="waitRing" aria-hidden="true"></i><span>'+status+'</span></div></div>'+
+  (actions?actionRow(actions):''),'',link(),'machineFault recovery')
+}
 function live(){
  const r=menu[s.selected]||menu[selected]||menu[0],p=s.phase
  let line=esc(s.reason),heading='머신 준비 중',acts='',body='<div class="loader"></div>'
@@ -258,27 +272,25 @@ function live(){
  else if(p===11){
   return page('<div class="pair"><div class="served">'+pic(r.ice?1:0)+'<h1>추출 완료</h1><p>'+nameOf(r)+'</p></div><div class="steps"><h2>다음 분을 위해 정리해 주세요</h2>'+mini('filter','사용한 필터 버리기')+mini('drop','드리퍼 헹구기')+mini('tray','받침대에 남은 가루 털기')+'</div></div>'+
    actionRow(btn('dismiss',icon('home')+' 처음으로','primary')),'','<div class="small" id="doneTimer"></div>','done')
- }else if(p>=10){
-  heading=p===10?'본체 확인 필요':'머신 안내';body='<div class="alertIcon">'+icon('alert')+'</div>'
+ }else if(p===10)return checkMachine(r)
+ else if(p===12){
+  heading='머신 안내';body='<div class="alertIcon">'+icon('alert')+'</div>'
   const fault=faults[s.fault]
   if(fault||s.canPro){
    heading=fault?fault[0]:'레시피 준비 실패'
-   const hint=p===10?(!s.online?'연결이 끊겼어요. 본체에서 작동과 정지를 확인하세요.':
-     s.canAbort?'머신이 아직 대기 상태가 아니에요.':'작동 중이면 본체에서 먼저 정지해 주세요.'):
-     s.canPro?'Pro로 다시 준비해도 추출은 직접 시작합니다.':'머신이 대기 상태일 때 다시 준비해 주세요.'
+   const hint=s.canPro?'Pro로 다시 준비해도 추출은 직접 시작합니다.':'머신이 대기 상태일 때 다시 준비해 주세요.'
    body='<div class="alertIcon">'+icon(fault?fault[1]:'alert')+'</div>'
    if(s.fault===15&&r?.d)line='레시피 원두량은 <b>'+esc(r.d)+' g</b>입니다.<br>'+line
-   const actions=p===10?(s.canAbort?btn('cancel',s.stage===31?'준비 취소':'추출 중지','danger'):btn('recheck','머신 다시 확인','primary')):
-    btn('dismiss','처음으로',s.canPro?'secondary':'primary')+(s.canPro?btn('retryPro','Pro로 다시 준비','primary'):'')
+   const actions=btn('dismiss','처음으로',s.canPro?'secondary':'primary')+(s.canPro?btn('retryPro','Pro로 다시 준비','primary'):'')
    return page('<div class="center" role="alert">'+body+'<h1>'+heading+'</h1><p>'+line+'</p><p class="faultHint">'+hint+'</p></div>'+actionRow(actions),'',link(),'machineFault')
   }
-  acts=p===10?btn('settings','Android 설정')+btn('recheck','머신 다시 확인','primary'):btn('dismiss','처음으로','primary')
+  acts=btn('dismiss','처음으로','primary')
  }
  return page('<div class="center">'+body+'<h1>'+heading+'</h1><p>'+line+'</p></div>'+actionRow(acts),'',link())
 }
 let showUpdate=false,settingsScroll=0
 function updatePage(){
- const u=s.update||{current:'2.1.2',state:'idle'},status=u.state
+ const u=s.update||{current:'2.1.3',state:'idle'},status=u.state
  const waiting=['downloading','checking','verifying'].includes(status),busy=waiting||status==='installing'
  const hint=u.blocked?'머신 작업이나 레시피 변경을 마친 뒤 확인하세요.':u.message||'대기 중 새 버전을 자동으로 확인합니다.'
  const blocked=preview||u.blocked?'disabled':''
@@ -321,7 +333,7 @@ function settings(){
  if(showUpdate)return updatePage()
  const controls=preview?'<p>미리보기는 실제 머신에 연결되지 않습니다.</p>':''
  let choices=Object.keys(s.choices||{}).map(addr=>btn('choose:'+addr,esc(s.choices[addr])+' '+icon('next'),'secondary')).join('')
- return page('<div class="split wrap">'+title('관리 설정')+btn('software','<span>'+(['available','ready'].includes(s.update?.state)?'새 버전':'업데이트')+'</span><b>v'+esc(['available','ready'].includes(s.update?.state)?s.update.latest:s.update?.current||'2.1.2')+'</b>'+icon('next'),'secondary softwareEntry')+'</div>'+controls+'<div class="pair"><div class="stack">'+
+ return page('<div class="split wrap">'+title('관리 설정')+btn('software','<span>'+(['available','ready'].includes(s.update?.state)?'새 버전':'업데이트')+'</span><b>v'+esc(['available','ready'].includes(s.update?.state)?s.update.latest:s.update?.current||'2.1.3')+'</b>'+icon('next'),'secondary softwareEntry')+'</div>'+controls+'<div class="pair"><div class="stack">'+
  '<div class="pane"><h2>xBloom Studio</h2><p aria-live="polite">'+(s.label?esc(s.label)+'<br>':'')+esc(s.line)+'</p>'+
  (s.saved?(showForget?'<p>저장된 머신을 해제할까요?</p><div class="row">'+btn('stay','유지')+btn('forget','해제','danger')+'</div>':btn('ask','머신 등록 해제')):
  s.registering?btn('cancelRegistration','등록 취소'):
@@ -331,7 +343,7 @@ function settings(){
  btn('bluetooth','블루투스 설정')+btn('appInfo','앱 권한 설정')+'</div></div><div class="stack">'+
  protection()+'<div class="pane"><h2>홈 화면</h2>'+btn('homeRole',s.home?'기본 홈 앱 변경':'기본 런처로 설정')+btn('settings','Android 설정')+'</div>'+
  displayHours()+'<div class="pane"><h2>레시피 '+menu.length+'개</h2>'+
- (s.pending?'<p>'+esc(s.first)+' 등 '+s.pending+'개로 현재 목록을 교체할까요?</p>'+btn('discard','취소')+btn('replace','목록 교체','primary'):btn('import','JSON 불러오기')+btn('export','목록 백업'))+'</div></div></div><p class="small">CoffeeDesk Front '+esc(s.update?.current||'2.1.2')+'</p>','돌아가기',link(),'settings')
+ (s.pending?'<p>'+esc(s.first)+' 등 '+s.pending+'개로 현재 목록을 교체할까요?</p>'+btn('discard','취소')+btn('replace','목록 교체','primary'):btn('import','JSON 불러오기')+btn('export','목록 백업'))+'</div></div></div><p class="small">CoffeeDesk Front '+esc(s.update?.current||'2.1.3')+'</p>','돌아가기',link(),'settings')
 }
 function render(){
  document.getElementById('idleAlert')?.remove()
@@ -416,7 +428,13 @@ window.applyState=json=>{
   updateTime();return
  }
  if((s.phase===10||s.phase===12)&&s.phase===previous.phase&&sameSession&&!newMenu&&
-   ['fault','canPro','canAbort','reason','online','stage','busy','saved'].every(k=>s[k]===previous[k]))return
+   ['fault','canPro','canAbort','reason','online','stage','busy','saved','canAcknowledge','linkLost'].every(k=>s[k]===previous[k])){
+  if(s.phase===10&&!s.online&&s.line!==previous.line){
+   const label=root.querySelector('.recoveryStatus span')
+   if(label)label.textContent=s.line||'등록된 머신을 다시 찾는 중'
+  }
+  return
+ }
  if((s.phase===7||s.phase===8)&&(previous.phase===7||previous.phase===8)&&
     s.selected===previous.selected&&!newMenu&&root.querySelector('.dial')){
   if(s.phase!==previous.phase||s.grams!==previous.grams||s.elapsed!==previous.elapsed||
@@ -521,7 +539,8 @@ document.addEventListener('pointerup',e=>{
   submitButton(control)
   return
  }
- if(!e.isPrimary||blocked||!finger||finger.id!==e.pointerId||view==='manage'||s.phase)return
+ if(!e.isPrimary||blocked||!finger||finger.id!==e.pointerId||view==='manage')return
+ if(s.phase&&(!/^(stopped|bluetooth|dismiss)(:|$)/.test(finger.button?.dataset.do)||finger.token!==s.token))return
  if(finger.logo?.isConnected){
   const duration=performance.now()-finger.at
   if(duration>=500)blocked=true
@@ -531,7 +550,7 @@ document.addEventListener('pointerup',e=>{
  // Dispatch on release without waiting for WebView compatibility mouse events.
  const b=finger.button
  if(e.pointerType==='touch'&&b?.isConnected&&!b.disabled&&
-    /^(roast|recent|recipe|drink|dose|details|back|logo)(:|$)/.test(b.dataset.do)&&
+    /^(roast|recent|recipe|drink|dose|details|back|logo|stopped|bluetooth|dismiss)(:|$)/.test(b.dataset.do)&&
     Math.hypot(e.clientX-finger.x,e.clientY-finger.y)<=22&&
     releasedOnButton(e,b)){
   finger=null

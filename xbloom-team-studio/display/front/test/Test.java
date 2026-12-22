@@ -87,6 +87,15 @@ public class Test implements Studio.Port {
   arm();transmitting=true;m.cancel();m.disconnected();transmitting=false;
   m.confirmed=true;step(300);check(m.phase==Studio.CHECK&&last()==8001);m.status(1);
   System.out.println("PASS late writes, explicit start, single stop, disconnect clears unsent stop");
+  arm();m.disconnected();int old=m.serial,baseline=writes.size();
+  check(m.canAcknowledge()&&!m.acknowledgeStopped(old-1));
+  m.confirmed=true;notify(reply(40510));check(!m.acknowledgeStopped(old)&&m.phase==Studio.CHECK);
+  m.disconnected();check(!m.acknowledgeStopped(old));m.confirmed=true;
+  check(m.acknowledgeStopped(m.serial)&&m.phase==Studio.IDLE&&m.recipe==null);
+  m.start(old);m.cancel();step(2000);check(writes.size()==baseline);
+  m.prepare(coffee(),185);check(last()==8022&&m.phase==Studio.HOME);
+  m.status(34);check(m.phase==Studio.ERROR);
+  System.out.println("PASS explicit stop acknowledgement invalidation, no replay and fresh probe");
   arm();int count=writes.size();m.start(m.serial);check(writes.size()==count);
   step(400);int token=m.serial;m.start(token-1);check(writes.size()==count);
   m.start(token);m.start(token);check(last()==8002&&writes.size()==count+1);

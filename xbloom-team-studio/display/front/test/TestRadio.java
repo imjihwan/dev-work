@@ -168,6 +168,11 @@ public class TestRadio {
   for(int i=0;i<serial.length();i++)b[10+i]=(byte)serial.charAt(i);
   int crc=Studio.crc(b,b.length-2);b[b.length-2]=(byte)crc;b[b.length-1]=(byte)(crc>>8);return b;
  }
+ static byte[] stateFrame(int state){
+  byte[] b=Studio.packet(8023,Studio.le(4).putInt(state).array());
+  b[1]=2;b[2]=7;b[9]=(byte)193;
+  int crc=Studio.crc(b,b.length-2);b[14]=(byte)crc;b[15]=(byte)(crc>>8);return b;
+ }
  static void reappear(Radio r,BluetoothDevice device){
   check(r.scan!=null&&r.setup==Radio.Setup.FIND_AGAIN&&r.link==null);
   r.scan.onScanResult(1,signal(device));
@@ -464,6 +469,40 @@ public class TestRadio {
   check(refresh[0]==2&&r.machine.phase==Studio.CHECK);
   frame(r,g.rx,ready);check(refresh[0]==2);trace(g,"FFE2 8100");
   System.out.println("PASS immediate READY/disconnect refresh, repeated status and stale events coalesced");
+  tick(r,2000);reappear(r,new BluetoothDevice(g.dev.address));
+  BluetoothGatt recovery=first(r);
+  frame(r,recovery.rx,stateFrame(65));
+  check(!r.machine.confirmed&&r.machine.phase==Studio.CHECK);
+  frame(r,recovery.rx,info);
+  check(r.machine.confirmed&&r.machine.phase==Studio.CHECK);
+  for(int v:new int[]{31,34,16}){
+   frame(r,recovery.rx,stateFrame(v));tick(r,1000);
+   r.machine.start(r.machine.serial);r.machine.cancel();
+   check(r.machine.phase==Studio.CHECK&&!r.machine.canAbort());
+  }
+  frame(r,recovery.rx,stateFrame(65));tick(r,1000);
+  check(r.machine.phase==Studio.ERROR&&!r.machine.locked());
+  trace(recovery,"FFE2 8100");
+  for(int phase:new int[]{Studio.LOAD,Studio.READY,Studio.START,Studio.RUN,Studio.STOP}){
+   Radio q=client();BluetoothGatt old=first(q);frame(q,old.rx,info);
+   Studio m=q.machine;m.enter(phase);m.borrowed=true;m.stopPending=phase==Studio.STOP;
+   if(phase==Studio.RUN)frame(q,old.rx,stateFrame(15));
+   q.cb.onConnectionStateChange(old,133,0);int token=m.serial;
+   check(m.phase==Studio.CHECK&&m.locked()&&m.linkLost&&!m.stopPending&&!m.borrowed);
+   tick(q,2000);q.scan.onScanResult(1,signal(new BluetoothDevice("77:22:33:44:55:66")));
+   check(q.scan!=null&&q.link==null);reappear(q,new BluetoothDevice(old.dev.address));
+   BluetoothGatt wrong=first(q);frame(q,wrong.rx,stateFrame(1));frame(q,wrong.rx,notification(40521,"J15DIFFERENT1"));
+   check(wrong.closed&&m.serial==token&&!m.confirmed&&m.phase==Studio.CHECK);
+   tick(q,4000);reappear(q,new BluetoothDevice(old.dev.address));BluetoothGatt next=first(q);
+   q.cb.onCharacteristicChanged(old,old.rx,stateFrame(1));
+   frame(q,next.rx,info);tick(q,40000);check(m.phase==Studio.CHECK&&m.confirmed);
+   check(m.canAcknowledge()&&!m.acknowledgeStopped(token-1));
+   frame(q,next.rx,stateFrame(34));check(!m.acknowledgeStopped(token));
+   frame(q,next.rx,stateFrame(1));tick(q,10000);check(!m.locked()&&m.phase==Studio.ERROR);
+   check(!m.acknowledgeStopped(token)&&m.fault==(phase==Studio.RUN?15:0));
+   trace(next,"FFE2 8100");
+  }
+  System.out.println("PASS reconnect from LOAD/READY/START/RUN/STOP, identity, stale callbacks, retained fault and no control replay");
 
   r=client();g=first(r);frame(r,g.rx,Arrays.copyOf(info,20));
   frame(r,g.rx,info);

@@ -331,7 +331,11 @@ final class Radio implements Studio.Port {
     catch(RuntimeException ignored){}
    }
    BluetoothDevice selected=reacquiring;reacquiring=null;
-   if(!target.equals(selected.getAddress())||machine.locked()){
+   // CHECK blocks controls, but needs the original Studio's notifications
+   // to establish that it is idle again. Never relax registration here.
+   boolean recovering=machine.phase==Studio.CHECK&&machine.linkLost&&!machine.confirmed&&
+     !saved.isEmpty()&&target.equals(saved)&&!identity.isEmpty();
+   if(!target.equals(selected.getAddress())||(machine.locked()&&!recovering)){
     close("연결 대상이 변경되어 등록을 중지했습니다",false);return;
    }
    openLink(selected);return;
@@ -475,6 +479,8 @@ final class Radio implements Studio.Port {
     line="xBloom Studio 연결됨";machine.confirmed=true;names.clear();found.clear();lastSeen.clear();
    }
   }
+  // An early idle notification must not release CHECK before serial verification.
+  if(!machine.confirmed)return;
   int phase=machine.phase,state=machine.state,fault=machine.fault;
   boolean low=machine.lowWater();
   machine.receive(b);

@@ -287,6 +287,22 @@ public final class Front extends Activity {
    });
   }
  }
+ AlertDialog stopCheck;
+ void confirmStopped(String token){
+  if(stopCheck!=null||!hasWindowFocus()||!m.canAcknowledge()||!String.valueOf(m.serial).equals(token))return;
+  int session=m.serial,epoch=foregroundEpoch;
+  stopCheck=new AlertDialog.Builder(this)
+   .setTitle("본체가 완전히 멈췄나요?")
+   .setMessage("분쇄와 물 주입이 모두 멈추고 본체가 대기 상태인 경우에만 처음으로 돌아가세요. 이 버튼으로 머신을 정지할 수 없습니다.")
+   .setNegativeButton("계속 확인",null)
+   .setPositiveButton("멈춤 확인 · 처음으로",(dialog,which)->{
+    if(visible&&epoch==foregroundEpoch&&m.acknowledgeStopped(session)){
+     selected=-1;push(false);
+    }
+   }).create();
+  stopCheck.setOnDismissListener(d->stopCheck=null);
+  stopCheck.show();
+ }
  void action(String op,String val){action(op,val,false);}
  void action(String op,String val,boolean authorized){
   try{
@@ -299,7 +315,7 @@ public final class Front extends Activity {
    }
    if(op.equals("resync"))push(true);
    else if(op.startsWith("update"))updates.act(op);
-   else if(op.equals("recheck")&&m.phase==Studio.CHECK){radio.close("상태 확인을 위해 다시 연결합니다");radio.retry=0;}
+   else if(op.equals("stopped"))confirmStopped(val);
    else if(op.equals("settings"))open(Settings.ACTION_SETTINGS);
    else if(op.equals("bluetooth"))open(Settings.ACTION_BLUETOOTH_SETTINGS);
    else if(op.equals("home"))home();
@@ -367,6 +383,7 @@ public final class Front extends Activity {
  boolean homeRole,lockActive;
  void push(boolean full){
   if(!loaded||web==null)return;
+  if(stopCheck!=null&&!m.canAcknowledge())stopCheck.dismiss();
   try{
    if(m.phase==Studio.DONE&&selected>=0&&recorded!=m.serial){
     recorded=m.serial;recent=menu.getJSONObject(selected).getString("n");radio.prefs.edit().putString("recent",recent).apply();
@@ -383,6 +400,7 @@ public final class Front extends Activity {
     .put("label",radio.label).put("saved",!radio.saved.isEmpty()).put("scanning",radio.searching())
     .put("registering",radio.registering()).put("update",updates.snapshot())
     .put("choices",new JSONObject(radio.names)).put("busy",Studio.occupied(m.state)&&!m.active())
+    .put("linkLost",m.linkLost).put("canAcknowledge",m.canAcknowledge())
     .put("fault",m.fault).put("lowWater",m.lowWater()).put("canPro",m.canPro()).put("canAbort",m.canAbort())
     .put("restore",m.borrowed&&!m.active()).put("reason",m.reason).put("grams",m.grams)
     .put("stage",m.state).put("age",m.active()||m.phase==Studio.DONE?(now-m.since)/1000:0)
@@ -445,6 +463,7 @@ public final class Front extends Activity {
  }
  public void onResume(){super.onResume();visible=true;admin.resume();immersive();updatePanel();arm(this,schedule.hours);ui.removeCallbacks(loop);ui.post(loop);push(true);cards.resume();remote.resume();updates.resume();}
  public void onPause(){
+  if(stopCheck!=null)stopCheck.dismiss();
   visible=false;admin.leave();refreshQueued=false;foregroundEpoch++;cards.pause();ui.removeCallbacks(loop);
   if(voice!=null&&voiceStream!=0){voice.stop(voiceStream);voiceStream=0;}
   if(loaded)web.evaluateJavascript("window.hideCardTap&&window.hideCardTap()",null);

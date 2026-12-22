@@ -112,7 +112,18 @@ final class Studio {
  boolean active(){return phase>=HOME&&phase<=CHECK;}
  boolean locked(){return active()||borrowed;}
  void enter(int next){phase=next;since=now();serial++;}
+ // Only a person at the machine can acknowledge silence. This does not
+ // manufacture an idle notification or resume any part of the old recipe.
+ boolean canAcknowledge(){
+  return phase==CHECK&&!occupied(state)&&(state==-1||state==12||state==15||state==81);
+ }
+ boolean acknowledgeStopped(int token){
+  if(serial!=token||!canAcknowledge())return false;
+  borrowed=restoring=query=stopPending=offerPro=requestedPro=false;
+  enter(ERROR);clear();return true;
+ }
  void disconnected(){
+  if(phase==CHECK&&linkLost&&!confirmed)return;
   stopPending=false;confirmed=false;state=mode=echo=-1;borrowed=restoring=query=false;
   linkLost=true;waterFeed=tank=-1;lowDuringPour=offerPro=requestedPro=false;
   if(active())fail(fault!=0?reason:"연결이 끊겼습니다. 본체에서 작동과 정지를 확인하세요.",phase>=LOAD);
@@ -191,6 +202,9 @@ final class Studio {
   if(code==40517||code==8203||code==8204){
    if(active()||phase==ERROR&&recipe!=null)problem(code);
    return;
+  }
+  if(phase==CHECK&&(code==40502||code==40510)){
+   state=code==40502?34:16;return;
   }
   if((phase==START||phase==RUN)&&(code==40502||code==40510)){
    if(phase==START)enter(RUN);

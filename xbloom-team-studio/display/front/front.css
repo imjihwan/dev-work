@@ -826,3 +826,9 @@ button[data-do=prepare] svg,button[data-do=start] svg,button[data-do=cancel] svg
 
 /* Only suppress browser pan recognition on lists that actually fit. */
 .fitsScreen .choice,.fitsScreen .drinkTab,.fitsScreen .entry,.fitsScreen .single,.fitsScreen .recent{touch-action:none}
+
+.recovery .center{gap:.85rem}
+.recovery h1,.recovery p,.recoveryStatus{word-break:keep-all;overflow-wrap:anywhere}
+.recoveryStatus{display:flex;align-items:center;justify-content:center;gap:.55em;color:#ffd39e;font-size:1rem;line-height:1.45;max-width:26em}
+.recovery .actions button{white-space:nowrap}
+@media(max-height:510px){.recovery .center{gap:.28rem}.recovery .center p{font-size:1.05rem}.recovery h1{font-size:1.55rem}}
