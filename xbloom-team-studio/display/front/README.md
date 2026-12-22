@@ -4,6 +4,8 @@
 
 ![원두 선택, 레시피 목록, 준비물 확인](Selection.png)
 
+[레시피 8개](menu.json) · [대기 화면](screenshots/Home.png) · [자동 재연결](screenshots/Reconnect.png) · [추출 잠김](screenshots/Standby.png) · [원두 부족 안내](screenshots/Beans.png)
+
 ## 사용
 
 - 대기 화면을 터치해 원두, 핫 또는 아이스, 레시피를 고릅니다. 목록은 위아래로 스크롤하거나 하단 더 보기 버튼으로 이동할 수 있습니다.
