@@ -2305,6 +2305,7 @@ def character_swap_models(mode="body"):
 SWAP_REQUESTS = os.path.join(HERE, "character-swap-requests.json")
 SWAP_REQUEST_LOCK = threading.Lock()
 SWAP_ACTIVE = set()
+SWAP_KEEP = 500   # 남겨 두는 최근 요청 수(중복 등록 확인용)
 
 
 def swap_request_id(value):
@@ -2365,6 +2366,10 @@ def swap_preview_status(request_id):
         entry = json.load(response).get(request_id) or {}
     frames = character_swap.preview_files(entry, "preview_frame")
     masks = character_swap.preview_files(entry, "preview_masks")
+    # 검출이 0명이면 ComfyUI 의 PreviewImage 가 빈 묶음의 첫 장을 읽다 'index 0 is out of bounds' 로 끝난다.
+    # 그 밖의 오류(메모리 부족, 노드 오류, 중지)는 대상 설명 탓이 아니므로 원래 문구를 보여 준다.
+    if state["state"] == "error" and "index 0 is out of bounds" not in (state.get("error") or ""):
+        return {**ticket, "state": "error", "error": "대상 확인 중 오류가 발생했습니다: " + H._error_text(state.get("error") or "원인 미상")}
     if not frames or not masks or state["state"] == "error":
         return {**ticket, "state": "error", "error": "대상 후보를 확인하지 못했습니다. 영상에서 대상이 보이는 시작 위치를 고르거나 대상 설명을 바꿔 보세요."}
     return {**ticket, "state": "done", "frame": frames[0], "masks": masks}
@@ -2376,6 +2381,8 @@ def swap_selected_mask(body, context):
     if not row or row["kind"] != "preview" or row["context"] != context:
         raise ValueError("현재 원본과 시작 위치로 교체 대상을 다시 확인해 주세요.")
     preview = swap_preview_status(preview_id)
+    if preview.get("state") == "unknown":
+        raise ValueError("대상 미리보기가 만료됐습니다. 교체 대상을 다시 확인해 주세요.")
     index = body.get("candidate")
     if preview.get("state") != "done" or type(index) is not int or not 0 <= index < len(preview["masks"]):
         raise ValueError("미리보기에서 교체할 인물을 골라 주세요.")
@@ -2389,7 +2396,7 @@ def swap_selected_mask(body, context):
         raise
     if len(raw) > 4 * 1024**2 or not raw.startswith(b"\x89PNG\r\n\x1a\n"):
         raise ValueError("선택한 대상 마스크를 읽지 못했습니다. 대상을 다시 확인해 주세요.")
-    return upload(raw, "png")
+    return upload(raw, "png"), len(preview["masks"]) == 1
 
 
 def swap_references(body):
@@ -2428,6 +2435,10 @@ def queue_character_swap(body, kind="generate"):
                 raise ValueError("이 요청 번호로 이미 다른 설정을 보냈습니다. 새로 요청해 주세요.")
             return swap_ticket(request_id, previous)
         records[request_id] = row
+        # 파일에는 등록 순서대로 쌓인다. 오래된 것부터 버리되 아직 등록을 확인 중인 요청은 남긴다.
+        for old in list(records)[:max(0, len(records) - SWAP_KEEP)]:
+            if old not in SWAP_ACTIVE and records[old].get("phase") != "sending":
+                del records[old]
         _save_json(SWAP_REQUESTS, records)
         SWAP_ACTIVE.add(request_id)
     sending = False
@@ -2448,9 +2459,9 @@ def queue_character_swap(body, kind="generate"):
             except (AttributeError, OSError, RuntimeError):
                 free_bytes = 16 * 1024**3
             plan = character_swap.preflight(original_duration, options, free_bytes)
-            selected = swap_selected_mask(body, context) if body.get("request_id") is not None else None
+            selected, only = swap_selected_mask(body, context) if body.get("request_id") is not None else (None, False)
             graph = character_swap.build(path.name, swap_references(body), options, installed,
-                                         selected_mask=selected, seconds=plan["seconds"])
+                                         selected_mask=selected, only_candidate=only, seconds=plan["seconds"])
             outputs = ["save"]
         payload = {"prompt": graph, "client_id": CLIENT_ID, "prompt_id": request_id, "partial_execution_targets": outputs}
         with QUEUE_EDIT_LOCK:

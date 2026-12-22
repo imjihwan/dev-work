@@ -22,6 +22,9 @@ FPS = 24
 MAX_FRAMES = 3592
 PIXELS = {"480": 500_000, "768": 1_000_000}
 BUFFER_BYTES_PER_PIXEL = 40
+# 얼굴 스왑은 합성용 원본 복사(12) + 흐린 마스크(4) + 합성 결과(12)를 float32 로 더 들고 있다.
+COMPOSITE_BYTES_PER_PIXEL = 28
+BUFFER_LIMIT = 24 * 1024**3
 OUTPUT_FOLDER = "video/character-swap"
 ADAPTER = "h3_character_swap_v1.5.safetensors"
 TEMPLATES = {"body": "character_swap_api.json", "head": "head_swap_api.json"}
@@ -138,9 +141,12 @@ def preflight(source_duration, options, free_bytes):
     seconds = min(duration, remaining) if duration and remaining is not None else duration or remaining
     if seconds is None:
         raise ValueError("원본 길이를 확인할 수 없습니다. 처리 길이를 직접 입력해 주세요.")
-    bytes_per_frame = PIXELS[options["resolution"]] * BUFFER_BYTES_PER_PIXEL
-    budget = min(24 * 1024**3, max(0, free_bytes - 4 * 1024**3))
-    max_frames = min(MAX_FRAMES, budget // bytes_per_frame)
+    pixels = PIXELS[options["resolution"]]
+    bytes_per_frame = pixels * (BUFFER_BYTES_PER_PIXEL
+                                + (COMPOSITE_BYTES_PER_PIXEL if options["mode"] == "head" else 0))
+    # 고정 한도의 프레임 수는 두 모드가 같고, 실제 여유 메모리만 모드별 사용량으로 비교한다.
+    max_frames = min(MAX_FRAMES, BUFFER_LIMIT // (pixels * BUFFER_BYTES_PER_PIXEL),
+                     max(0, free_bytes - 4 * 1024**3) // bytes_per_frame)
     if max_frames < FPS:
         raise ValueError("영상 처리에 사용할 메모리가 부족합니다. 잠시 뒤 다시 시도해 주세요.")
     frames = max(1, math.ceil(seconds * FPS - 1e-7))
@@ -244,7 +250,7 @@ def preview_graph(source, options, installed):
     return graph
 
 
-def build(source, references, options, installed, *, selected_mask=None, seconds=0):
+def build(source, references, options, installed, *, selected_mask=None, only_candidate=False, seconds=0):
     graph = copy.deepcopy(template(options["mode"]))
     for key, field in MODEL_FIELDS.items():
         graph[key]["inputs"][field] = installed[key]
@@ -268,7 +274,10 @@ def build(source, references, options, installed, *, selected_mask=None, seconds
         graph["selected_mask"] = {"class_type": "ImageToMask", "inputs": {"image": ["selected_mask_image", 0], "channel": "red"}}
         graph["track"]["inputs"]["initial_mask"] = ["selected_mask", 0]
         graph["track"]["inputs"].pop("conditioning", None)
-        graph["expand_mask"]["inputs"]["masks"] = ["mask", 0]
+        # 추적이 빈 프레임이 하나라도 있으면 expand_mask 가 작업 전체를 실패시킨다. 후보가 한 명이면 복구 노드를
+        # 그대로 쓴다. 여러 명이면 복구가 고른 대상이 아닌 '가장 큰' 사람을 집을 수 있어 건너뛴다.
+        if not only_candidate:
+            graph["expand_mask"]["inputs"]["masks"] = ["mask", 0]
     graph["plan"]["inputs"]["seed"] = options["seed"]
     if options["mode"] == "body":
         graph["save"]["inputs"]["filename_prefix"] = f"{OUTPUT_FOLDER}/akatz-v15"

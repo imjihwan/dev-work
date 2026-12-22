@@ -123,7 +123,7 @@ function updateControls() {
   $('generate').disabled = !ready || locked || target?.candidate == null || !references.length;
   $('detect').disabled = !ready || locked || !$('source').files.length;
   $('cancelPreview').hidden = !detection;
-  $('cancelPreview').disabled = !detection?.accepted || detection.cancelling;
+  $('cancelPreview').disabled = Boolean(detection?.cancelling);
   $('cancel').hidden = !active || job.pending;
   $('cancel').disabled = cancelling;
   $('abandon').hidden = !active || !job.pending || !job.canAbandon;
@@ -313,6 +313,17 @@ function showCandidates(state) {
     return label;
   }));
 }
+function generationError(message) {
+  const lost = /SAM lost the selected person at frames \[(\d+)/.exec(message || '');
+  if (lost) {
+    const at = Number(job?.start || 0) + Number(lost[1]) / 24;
+    return `원본 영상 ${at.toFixed(1)}초 부근에서 교체 대상을 놓쳤습니다. 대상이 가려지거나 화면 밖으로 나가기 전까지만 처리하거나 시작 위치를 옮겨 주세요.`;
+  }
+  if (/SAM found no subject/.test(message || '')) {
+    return '일부 프레임에서 교체 대상을 찾지 못했습니다. 대상이 계속 보이는 구간을 고르거나 대상 설명을 바꿔 주세요.';
+  }
+  return message || '영상 생성에 실패했습니다.';
+}
 function endPreview(message) {
   clearTimeout(previewTimer);
   detection = null;
@@ -377,7 +388,7 @@ async function poll() {
       if (state.state === 'done') {
         finish(state.video ? `완료 · 시드 ${job.seed}` : '완료 기록에서 영상 파일을 찾지 못했습니다.', state.video, !state.video);
       } else if (state.state === 'error') {
-        finish(state.error || '영상 생성에 실패했습니다.', null, true);
+        finish(generationError(state.error), null, true);
       } else if (state.state === 'queued') {
         $('progress').hidden = true;
         setStatus(state.label || `대기 ${state.position || ''} · 시드 ${job.seed}`);
@@ -425,28 +436,40 @@ $('detect').onclick = async () => {
     return;
   }
   resetTarget();
-  detection = {id, missed:0};
+  const upload = new AbortController();
+  detection = {id, missed:0, upload};
   updateControls();
   try {
     if (!uploadedSource) {
       $('targetStatus').textContent = '원본 영상을 업로드하는 중입니다.';
-      uploadedSource = await api('/api/character-swap/video?ext=' + ext, {method:'POST', body:source});
+      uploadedSource = await api('/api/character-swap/video?ext=' + ext, {method:'POST', body:source, signal:upload.signal});
     }
   } catch (error) {
+    if (detection?.id !== id) return;
     return endPreview(error.message);
   }
+  if (detection?.id !== id) return;
+  detection.sent = true;
   const options = Object.fromEntries(['mode','subject','start','resolution'].map(key => [key,$(key).value]));
   try {
     const ticket = await api('/api/character-swap/preview', json({...options, source:uploadedSource.source, request_id:id}));
+    if (detection?.id !== id) return;
     detection.accepted = ticket.phase === 'accepted';
   } catch (error) {
+    if (detection?.id !== id) return;
     if (error.http && error.http < 500) return endPreview(error.message);
   }
   pollPreview(id);
 };
 $('cancelPreview').onclick = async () => {
-  if (!detection?.accepted || detection.cancelling) return;
+  if (!detection || detection.cancelling) return;
   const id = detection.id;
+  if (!detection.sent) {
+    const upload = detection.upload;
+    endPreview('대상 확인을 중지했습니다.');
+    upload.abort();
+    return;
+  }
   detection.cancelling = true;
   clearTimeout(previewTimer);
   updateControls();
@@ -454,7 +477,11 @@ $('cancelPreview').onclick = async () => {
     await api('/api/cancel', json({id}));
     if (detection?.id === id) endPreview('대상 확인을 중지했습니다.');
   } catch (error) {
-    if (detection?.id === id) { detection.cancelling = false; pollPreview(id); }
+    if (detection?.id !== id) return;
+    // 등록이 확인되지 않은 요청은 서버에 연결되지 않아도 화면을 풀어 준다.
+    if (!detection.accepted) return endPreview('대상 확인을 중지했습니다. 서버 연결을 확인해 주세요.');
+    detection.cancelling = false;
+    pollPreview(id);
   }
 };
 $('swapForm').onsubmit = async event => {
@@ -469,7 +496,7 @@ $('swapForm').onsubmit = async event => {
     const photos = [];
     for (const {file} of references) photos.push(await dataUrl(file));
     id = requestId();
-    job = {id, mode, pending:true};
+    job = {id, mode, start:options.start, pending:true};
     persist();
     window.H3VideoRange?.detach($('result'));
     $('result').removeAttribute('src');
@@ -482,7 +509,10 @@ $('swapForm').onsubmit = async event => {
     applyTicket(ticket);
   } catch (error) {
     if (!id) setStatus(error.message, true);
-    else if (error.http && error.http < 500) finish(error.message, null, true);
+    else if (error.http && error.http < 500) {
+      finish(error.message, null, true);
+      if (/대상.*다시 확인/.test(error.message)) resetTarget();
+    }
   } finally {
     submitting = false;
     updateControls();

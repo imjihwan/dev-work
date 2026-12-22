@@ -94,6 +94,24 @@ class CharacterSwapTests(unittest.TestCase):
         self.assertEqual(swap.preflight(155, {**options, "start": 151}, roomy)["frames"], 96)
         self.assertEqual(swap.preflight(155, {**options, "duration": 5}, roomy)["frames"], 120)
 
+    def test_head_mode_needs_more_free_memory_but_keeps_the_same_ceiling(self):
+        body, head = swap.settings({"duration": 20}), swap.settings({"mode": "head", "duration": 20})
+        free = 16 * 1024**3
+        self.assertEqual(swap.preflight(60, body, free)["frames"], 480)
+        with self.assertRaisesRegex(ValueError, "처리 한도"):
+            swap.preflight(60, head, free)
+        self.assertEqual(swap.preflight(60, {**head, "duration": 50}, 256 * 1024**3)["frames"], 1200)
+
+    def test_only_a_single_candidate_uses_empty_frame_recovery(self):
+        for mode in ("body", "head"):
+            template = swap.template(mode)
+            models = {key: template[key]["inputs"][field] for key, field in swap.MODEL_FIELDS.items()}
+            for only, source in ((True, "recover"), (False, "mask")):
+                graph = swap.build("clip.mp4", "ref.png", swap.settings({"mode": mode}), models,
+                                   selected_mask="mask.png", only_candidate=only)
+                self.assertEqual(graph["expand_mask"]["inputs"]["masks"], [source, 0])
+                self.assertEqual(graph["track"]["inputs"]["initial_mask"], ["selected_mask", 0])
+
     def test_exact_preview_mask_and_nine_reference_slots_in_both_modes(self):
         for mode in ("body", "head"):
             with self.subTest(mode=mode):
@@ -140,7 +158,7 @@ class CharacterSwapRequestTests(unittest.TestCase):
         models = {key: template[key]["inputs"][field] for key, field in swap.MODEL_FIELDS.items()}
         tree = ast.parse((Path(swap.__file__).parent / "server.py").read_text(encoding="utf-8"))
         names = {"swap_request_id", "swap_record", "swap_preview_context", "swap_ticket", "swap_request_status",
-                 "queue_character_swap"}
+                 "queue_character_swap", "swap_preview_status"}
         functions = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name in names]
         self.env = dict(character_swap=swap, uuid=uuid, re=re, json=json, hashlib=hashlib,
                         time=time, urllib=urllib, SWAP_REQUESTS=path,
@@ -151,7 +169,8 @@ class CharacterSwapRequestTests(unittest.TestCase):
                         _save_json=lambda file, value: file.write_text(json.dumps(value)),
                         _status=lambda pid: self.observed, comfy=comfy,
                         character_swap_models=lambda mode: (models, []), available_memory=lambda: 64 * 1024**3,
-                        swap_selected_mask=lambda body, context: "mask.png", swap_references=lambda body: ["ref.png"])
+                        SWAP_KEEP=3,
+                        swap_selected_mask=lambda body, context: ("mask.png", True), swap_references=lambda body: ["ref.png"])
         exec(compile(ast.Module(body=functions, type_ignores=[]), "<swap-test>", "exec"), self.env)
         self.submit, self.status = self.env["queue_character_swap"], self.env["swap_request_status"]
         (Path(temp.name) / "input").mkdir()
@@ -175,6 +194,22 @@ class CharacterSwapRequestTests(unittest.TestCase):
         self.assertEqual(len(self.sent), 1)
         with self.assertRaisesRegex(ValueError, "다른 설정"):
             self.submit({**self.request, "duration": 3})
+
+    def test_old_requests_are_pruned_but_unconfirmed_ones_stay(self):
+        path = self.env["SWAP_REQUESTS"]
+        old = {"phase": "accepted", "kind": "generate", "fingerprint": "x"}
+        path.write_text(json.dumps({"stuck": {**old, "phase": "sending"}, "a": old, "b": old, "c": old}))
+        self.submit(self.request)
+        self.assertEqual(list(json.loads(path.read_text())), ["stuck", "b", "c", self.request["request_id"]])
+
+    def test_preview_separates_no_match_from_real_failures(self):
+        self.submit(self.request, "preview")
+        history = io.BytesIO(json.dumps({self.request["request_id"]: {"outputs": {}}}).encode()).getvalue()
+        self.env["comfy"] = lambda _path: io.BytesIO(history)
+        self.observed = {"state": "error", "error": "index 0 is out of bounds for dimension 0 with size 0"}
+        self.assertIn("대상 후보를 확인하지 못했습니다", self.env["swap_preview_status"](self.request["request_id"])["error"])
+        self.observed = {"state": "error", "error": "CUDA out of memory"}
+        self.assertIn("CUDA out of memory", self.env["swap_preview_status"](self.request["request_id"])["error"])
 
     def test_excess_duration_does_not_reach_native_queue(self):
         body = {**self.request, "duration": 0}
