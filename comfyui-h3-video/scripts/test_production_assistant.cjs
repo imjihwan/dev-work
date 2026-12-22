@@ -27,6 +27,10 @@ function app(options={}){
   const requests=[],delays=[],progressText=[],storage=options.storage||new Map();let handler=(url,body)=>url.endsWith('/start')?{id:'fake-job'}:url.includes('/status')?{state:'done',production:{plan_id:'fake-plan',reply:'합성 답변',intent:'execute',reads:[],actions:[],auto_eligible:true}}:{ok:true};
   const shared=options.shared,origin=options.origin||'http://fake.invalid';
   const win={document:doc,innerWidth:options.width||900,matchMedia:()=>({matches:!!options.coarse}),location:{origin,href:origin+'/'},localStorage:{getItem:key=>storage.get(key)??null,setItem:(key,value)=>{if(options.storageFail)throw Error("Storage unavailable");storage.set(key,value);},removeItem:key=>storage.delete(key)},setTimeout:(fn,delay)=>{delays.push(delay);progressText.push(doc.getElementById("h3ProductionThinkingText")?.textContent);fn();return 0;},Event:class{constructor(type){this.type=type;}},fetch:async(url,options)=>{url=url.split('?revision=')[0];const body=options?.body?JSON.parse(options.body):null;if(url==='/api/production-assistant/conversation')return shared?shared.fetch(url,body,handler):{ok:false,status:404,json:async()=>({error:'Legacy synthetic server'})};requests.push({url,body});return shared?shared.fetch(url,body,handler):{ok:true,json:async()=>handler(url,body)};}};win.top=win.self=win;doc.defaultView=win;
+  if(options.session){
+    win.sessionStorage={getItem:key=>options.session.get(key)??null,setItem:(key,value)=>options.session.set(key,value),removeItem:key=>options.session.delete(key)};
+  }
+  if(options.duration)duration.value=options.duration;
   let generationReads=0;
   win.H3ProductionBridge={fingerprint:()=>JSON.stringify({duration:duration.value,final:final.value}),imageRefs:()=>['PRIVATE_PHOTO_BYTES'],bindings:()=>{const value={current_settings:{f:{duration:duration.value},images:['PRIVATE_PHOTO_BYTES']},current_prompt:final.value};Object.defineProperty(value,'current_generation',{enumerable:true,get:()=>{generationReads++;throw Error('Unused photo generation binding must not be read');}});return value;},refresh(){}};
   let bulkSource=null;const bulkObservers=[];
@@ -38,7 +42,7 @@ function app(options={}){
   const edit={kind:'set',target:'main:1',before:'7',value:'5',path:'',args:'{}',label:'길이를 5초로 수정'};
   const mounted=P.mount(win);
   const $=id=>doc.getElementById(id);
-  function respond(actions,extra={},savedResult){const {pendingStates=[],storyResult,...plan}=extra,states=[...pendingStates];handler=(url,body)=>url.endsWith('/start')?{id:'fake-job'}:url.includes('/status')?(states.length?states.shift():{state:'done',story_result:storyResult,production:{plan_id:'fake-plan',reply:'합성 답변 <img src=x onerror=alert(1)>',intent:'execute',reads:[],actions,auto_eligible:true,...plan}}):url.endsWith('/attach-story')?{attached:!body.unavailable}:url.endsWith('/claim')?{action:actions[body.index]}:url.endsWith('/execute')?{ok:true,result:savedResult}:{ok:true};}
+  function respond(actions,extra={},savedResult){const {pendingStates=[],storyResult,...plan}=extra,states=[...pendingStates];handler=(url,body)=>url.endsWith('/start')?{id:'fake-job'}:url.includes('/status')?(states.length?states.shift():{state:'done',story_result:storyResult,production:{plan_id:'fake-plan',reply:'합성 답변 <img src=x onerror=alert(1)>',intent:'execute',reads:[],actions,auto_eligible:true,...plan}}):url.endsWith('/attach-story')?{attached:!body.unavailable}:url.endsWith('/claim')?(body.batch?{actions}:{action:actions[body.index]}):url.endsWith('/execute')?{ok:true,result:savedResult}:{ok:true};}
   return {win,doc,$,duration,final,button,bulkSource,bulkObservers,requests,storage,edit,respond,delays,progressText,mounted,getGenerationReads:()=>generationReads};
 }
 class SharedServer{
@@ -58,17 +62,26 @@ class SharedServer{
         this.data.messages=[];this.data.session_id+='-new';this.data.revision++;return this.reply(this.data);
       }
     }
+    if(url.includes('/status?')&&url.includes('proposal=')){
+      const query=new URL(url,'http://fake.invalid').searchParams;
+      const last=this.data.messages.at(-1);
+      return this.proposal?.id===query.get('id')&&last?.id===query.get('proposal')?
+        this.reply(this.proposal.state):{ok:false,status:400,json:async()=>({})};
+    }
     const value=handler(url,body);
     if(url.endsWith('/start')){
       if(body.chat_revision!==this.data.revision||this.data.active)return this.reply({error:'Conversation changed'},false);
-      this.data.messages.push({id:'user-'+(++this.next),role:'user',text:body.message});this.data.active={id:value.id,phase:'model',round:1};this.data.revision++;
+      this.data.messages.push({id:'user-'+(++this.next),role:'user',provider:body.provider,text:body.message});this.data.active={id:value.id,provider:body.provider,phase:'model',round:1};this.data.revision++;
       return this.reply({...value,chat_revision:this.data.revision,chat_user_id:this.data.messages.at(-1).id});
     }
     if(url.includes('/status')&&value.state==='done'&&this.data.active){
       const row={id:'assistant-'+(++this.next),role:'assistant',text:value.production.reply};
       if(value.production.actions.length)row.plan={state:'확인 대기',steps:value.production.actions.map(action=>({label:action.label,changes:action.kind==='set'?[{before:action.before,after:action.value}]:[]}))};
-      this.data.messages.push(row);this.data.active=null;this.data.revision++;
-      return this.reply({...value,chat_revision:this.data.revision,chat_message_id:row.id});
+      const id=this.data.active.id;
+      row.provider=this.data.active?.provider;this.data.messages.push(row);this.data.active=null;this.data.revision++;
+      const state={...value,chat_revision:this.data.revision,chat_message_id:row.id};
+      this.proposal={id,state};
+      return this.reply(state);
     }
     return this.reply(value);
   }
@@ -109,11 +122,11 @@ class SharedServer{
   const editor=app(),mode=new Node('select',editor.doc),joined=new Node('textarea',editor.doc),shots=new Node('div',editor.doc),shot=new Node('div',editor.doc),shotText=new Node('textarea',editor.doc),shotTime=new Node('input',editor.doc);
   mode.id='actionMode';mode.value='single';joined.id='actionText';joined.value='Current joined action.';shots.id='shots';shots.appendChild(shot);shot.appendChild(shotTime);shot.appendChild(shotText);shotText.value='Shadow action.';shotTime.type='number';
   for(const node of [shotText,shotTime])node.closest=selector=>selector==='#shots'?shots:selector==='.shot'?shot:null;
-  editor.doc.nodes.set('actionMode',mode);editor.doc.nodes.set('actionText',joined);editor.doc.appControls.push(mode,joined,shotText,shotTime);
+  editor.doc.nodes.set('actionMode',mode);editor.doc.nodes.set('actionText',joined);const oldSummary=new Node('textarea',editor.doc);oldSummary.id='summary';editor.doc.appControls.push(mode,joined,shotText,shotTime,oldSummary);
   let editorSnapshot=P.collect(editor.win,{map:new WeakMap(),next:0});
-  assert(editorSnapshot.controls.some(item=>item.id==='actionText'));assert(!editorSnapshot.controls.some(item=>item.id.startsWith('shot-')));assert.equal(editorSnapshot.contexts[0].action_mode,'single');
+  assert(editorSnapshot.controls.some(item=>item.id==='actionText'));assert(!editorSnapshot.controls.some(item=>item.id==='summary'));assert(!editorSnapshot.controls.some(item=>item.id.startsWith('shot-')));assert.equal(editorSnapshot.contexts[0].action_mode,'single');
   mode.value='timeline';editorSnapshot=P.collect(editor.win,{map:new WeakMap(),next:0});
-  assert(!editorSnapshot.controls.some(item=>item.id==='actionText'));assert(editorSnapshot.controls.some(item=>item.id==='shot-1-action'&&item.label.includes('동작')));assert(editorSnapshot.controls.some(item=>item.id==='shot-1-time'));
+  assert(!editorSnapshot.controls.some(item=>item.id==='actionText'));assert(editorSnapshot.controls.some(item=>item.id==='summary'));assert(editorSnapshot.controls.some(item=>item.id==='shot-1-action'&&item.label.includes('동작')));assert(editorSnapshot.controls.some(item=>item.id==='shot-1-time'));
   let hiddenPage=app();hiddenPage.duration.hidden=true;
   let hiddenSnapshot=P.collect(hiddenPage.win,{map:new WeakMap(),next:0});
   let hiddenRecord=[...hiddenSnapshot.nodes.values()].find(record=>record.entry.id==='duration');
@@ -229,6 +242,24 @@ class SharedServer{
   assert(a.$('h3ProductionLog').children.some(item=>item.textContent.includes('<img')));assert(!a.$('h3ProductionLog').innerHTML.includes('<img'),'Provider text is literal, not HTML');
   a=app();a.respond([a.edit]);a.$('h3ProductionInput').value='길이를 5초로 바꿔줘';await a.$('h3ProductionSend').click();a.duration.value='6';await a.$('h3ProductionExecute').click();
   assert.equal(a.duration.value,'6');assert(!a.requests.some(item=>item.url.endsWith('/claim')),'Stale input blocks execution before claiming');
+  const promptPage=app();
+  const newInput=(id,value)=>{const node=new Node('textarea',promptPage.doc);node.id=id;node.value=value;promptPage.doc.appControls.push(node);promptPage.doc.nodes.set(id,node);return node;};
+  const summary=newInput('summary','A block slides slowly.'), style=newInput('style','Flat lighting.');
+  let finalMode='automatic',flushes=0;
+  promptPage.win.H3ProductionBridge.context=()=>({final_mode:finalMode});
+  promptPage.win.H3ProductionBridge.flushPromptEdits=()=>{flushes++;};
+  const promptControls=P.collect(promptPage.win,{map:new WeakMap(),next:0}).controls;
+  const edit=(field,before,value)=>({...promptPage.edit,target:promptControls.find(control=>control.id===field).ref,before,value});
+  const edits=[edit('summary','slowly','quickly'),edit('style','Flat','Soft'),edit('summary','quickly','smoothly')];
+  promptPage.respond(edits);promptPage.$('h3ProductionInput').value='동작과 조명을 수정해줘';await promptPage.$('h3ProductionSend').click();
+  await promptPage.$('h3ProductionExecute').click();
+  assert.equal(summary.value,'A block slides smoothly.');assert.equal(style.value,'Soft lighting.');assert.equal(flushes,1);
+  assert.deepEqual(promptPage.requests.filter(item=>item.url.endsWith('/claim')||item.url.endsWith('/finish')).map(({url,body})=>[url.split('/').at(-1),body.batch]),[['claim',true],['finish',true]]);
+  promptPage.respond([edit('summary','smoothly','slowly')]);promptPage.$('h3ProductionInput').value='동작을 느리게 수정해줘';await promptPage.$('h3ProductionSend').click();
+  finalMode='manual';promptPage.final.value='A different custom final prompt.';
+  await promptPage.$('h3ProductionExecute').click();
+  assert.equal(summary.value,'A block slides smoothly.');assert.equal(flushes,1);
+  assert.equal(promptPage.requests.filter(item=>item.url.endsWith('/claim')).length,1,'A new manual prompt blocks the older source change');
   a=app();a.respond([a.edit]);a.$('h3ProductionAuto').checked=true;a.$('h3ProductionInput').value='길이를 5초로 바꿔줘';await a.$('h3ProductionSend').click();assert.equal(a.duration.value,'5');
   a=app();a.respond([a.edit],{auto_eligible:false,intent:'propose'});a.$('h3ProductionAuto').checked=true;a.$('h3ProductionInput').value='어떻게 바꾸면 좋을까?';await a.$('h3ProductionSend').click();assert.equal(a.duration.value,'7','Advice never auto-executes');
   a=app();const save={...a.edit,kind:'api',target:'',before:'',value:'',path:'/api/settings/save',args:'{"name":"Synthetic","data":"$current_settings"}',label:'현재 설정 묶음 저장'};a.respond([save]);a.$('h3ProductionInput').value='설정 묶음을 저장해줘';await a.$('h3ProductionSend').click();await a.$('h3ProductionExecute').click();
@@ -279,8 +310,40 @@ class SharedServer{
   const interrupted=new Map([[chatKey,JSON.stringify({version:1,messages:[{role:'user',text:'합성 요청'},{role:'assistant',text:'합성 제안',plan:{state:'실행 중',steps:[{label:'합성 변경',changes:[]}]}}],draft:'',inFlight:true})],['h3simple.productionAssistant.auto.v1','true']]);a=app({storage:interrupted});assert(a.$('h3ProductionLog').textContent.includes('상태 확인'));assert(a.$('h3ProductionStatus').textContent.includes('자동 재실행하지'));assert.equal(a.requests.length,0,'An interrupted request must not auto-resume execution');
   a=app({storage:new Map([[chatKey,'{broken']])});assert(a.$('h3ProductionStatus').textContent.includes('복원하지 못'));a.respond([]);a.$('h3ProductionInput').value='새 합성 요청';await a.$('h3ProductionSend').click();assert.equal(JSON.parse(a.storage.get(chatKey)).version,1,'New messages recover from corrupt saved data');
   a=app({storageFail:true});a.respond([]);a.$('h3ProductionInput').value='합성 질문';await a.$('h3ProductionSend').click();assert(a.$('h3ProductionLog').textContent.includes('합성 답변'));assert(a.$('h3ProductionStorage').textContent.includes('저장하지 못'),'Unavailable storage must not block chat or silently claim persistence');
-  const longHistory=Array.from({length:120},(_,index)=>({role:index%2?'assistant':'user',text:'합성 '+index}));a=app({storage:new Map([[chatKey,JSON.stringify({version:1,messages:longHistory,draft:''})]])});assert.equal(a.$('h3ProductionLog').children.filter(node=>node.getAttribute('data-role')).length,100);a.respond([]);a.$('h3ProductionInput').value='후속 합성 질문';await a.$('h3ProductionSend').click();assert.equal(a.requests.find(item=>item.url.endsWith('/start')).body.conversation.length,12,'Restored context stays within backend conversation limits');assert(JSON.parse(a.storage.get(chatKey)).messages.length<=100);
+  const longHistory=Array.from({length:120},(_,index)=>({role:index%2?'assistant':'user',text:'합성 '+index}));const legacyStorage=new Map([[chatKey,JSON.stringify({version:1,messages:longHistory,draft:''})]]);
+  a=app({storage:new Map(legacyStorage)});
+  assert.equal(a.$('h3ProductionProvider').value,'codex');
+  const home=app({storage:new Map(legacyStorage)});
+  home.$('h3ProductionProvider').value='deepseek';home.$('h3ProductionProvider').onchange();
+  const reopened=app({storage:home.storage});
+  assert.equal(reopened.$('h3ProductionProvider').value,'deepseek');
+  reopened.respond([]);reopened.$('h3ProductionInput').value='합성 질문';await reopened.$('h3ProductionSend').click();
+  const homeRequest=reopened.requests.find(item=>item.url.endsWith('/start')).body;
+  assert.equal(homeRequest.provider,'deepseek');assert.equal(homeRequest.conversation.length,0);
+  reopened.$('h3ProductionProvider').value='astra';reopened.$('h3ProductionProvider').onchange();
+  const astra=app({storage:reopened.storage});
+  assert.equal(astra.$('h3ProductionProvider').value,'astra');
+  astra.respond([]);astra.$('h3ProductionInput').value='합성 질문';await astra.$('h3ProductionSend').click();
+  const astraRequest=astra.requests.find(item=>item.url.endsWith('/start')).body;
+  assert.equal(astraRequest.provider,'astra');assert.equal(astraRequest.conversation.length,0);
+  const previousOpus=app({storage:new Map([['h3simple.productionAssistant.provider.v1','claude']])});
+  assert.equal(previousOpus.$('h3ProductionProvider').value,'codex');
+  previousOpus.$('h3ProductionProvider').value='claude';previousOpus.$('h3ProductionProvider').onchange();
+  assert.equal(app({storage:previousOpus.storage}).$('h3ProductionProvider').value,'claude');
+  a.respond([]);a.$('h3ProductionInput').value='합성 질문';await a.$('h3ProductionSend').click();
+  const firstCodex=a.requests.find(item=>item.url.endsWith('/start')).body;
+  assert.equal(firstCodex.provider,'codex');assert.equal(firstCodex.conversation.length,0);
+  a.$('h3ProductionProvider').value='grok';a.$('h3ProductionProvider').onchange();
+  assert.equal(app({storage:a.storage}).$('h3ProductionProvider').value,'grok');
+  legacyStorage.set('h3simple.productionAssistant.provider.v1','grok');
+  a=app({storage:legacyStorage});assert.equal(a.$('h3ProductionLog').children.filter(node=>node.getAttribute('data-role')).length,100);a.respond([]);a.$('h3ProductionInput').value='후속 합성 질문';await a.$('h3ProductionSend').click();assert.equal(a.requests.find(item=>item.url.endsWith('/start')).body.conversation.length,12,'Restored context stays within backend conversation limits');assert(JSON.parse(a.storage.get(chatKey)).messages.length<=100);
   assert(P.CHAT_STYLES.includes('min-width:1280px')&&P.CHAT_STYLES.includes('max-width:1279px')&&P.CHAT_STYLES.includes('min-height:0'),'Sidebar and full mobile chat have independent bounded scroll areas');
+  const metered=new SharedServer();
+  metered.data.revision=1;metered.data.messages=[{role:'assistant',id:'example',text:'Synthetic result',usage:{calls:2,reported:2,resumed:1,input_tokens:2800,output_tokens:70,cached_tokens:1500,request_bytes:4096}}];
+  const measured=app({shared:metered});await measured.mounted.ready;
+  assert(measured.$('h3ProductionLog').textContent.includes('입력 2,800'));
+  assert(measured.$('h3ProductionLog').textContent.includes('세션 재사용 1회'));
+  assert(measured.$('h3ProductionLog').textContent.includes('캐시 읽기 1,500'));
   const server=new SharedServer();let desktop=app({shared:server,width:1440,origin:'http://192.0.2.10:8190'}),phone=app({shared:server,width:390,coarse:true,origin:'http://tailscale.example:8190'});await Promise.all([desktop.mounted.ready,phone.mounted.ready]);
   desktop.respond([desktop.edit]);desktop.$('h3ProductionInput').value='PC 합성 질문';await desktop.$('h3ProductionSend').click();assert(!desktop.$('h3ProductionExecute').hidden,'The originating page retains its reviewed execution button');
   phone.$('h3ProductionInput').value='휴대폰 미전송 초안';phone.$('h3ProductionInput').dispatchEvent({type:'input'});await phone.mounted.sync();assert(phone.$('h3ProductionLog').textContent.includes('PC 합성 질문'));assert(phone.$('h3ProductionLog').textContent.includes('기존: 7'));assert(phone.$('h3ProductionExecute').hidden,'Other devices restore proposals read-only');assert.equal(phone.$('h3ProductionInput').value,'휴대폰 미전송 초안');
@@ -297,6 +360,27 @@ class SharedServer{
   a.$('h3ProductionToggle').click();assert.equal(a.$('h3ProductionToggle').getAttribute('data-unread'),'false');
   a.$('h3ProductionPanel').dispatchEvent({type:'pointerenter'});a.$('h3ProductionInput').value='확인 중인 합성 질문';await a.$('h3ProductionSend').click();assert.equal(a.$('h3ProductionPanel').getAttribute('data-unread'),'false','Replies being read do not remain unread');
   a.$('h3ProductionPanel').dispatchEvent({type:'pointerleave'});a.doc.hidden=true;a.$('h3ProductionInput').value='백그라운드 합성 질문';await a.$('h3ProductionSend').click();assert.equal(a.$('h3ProductionPanel').getAttribute('data-unread'),'true');
+  const recoveryServer=new SharedServer(),session=new Map();
+  const requesting=app({shared:recoveryServer,session});
+  requesting.respond([requesting.edit],{auto_eligible:false});
+  await requesting.mounted.ready;
+  requesting.$('h3ProductionInput').value='합성 변경안을 만들어줘';
+  await requesting.$('h3ProductionSend').click();
+  assert(!JSON.stringify([...session.values()]).includes('PRIVATE'));
+  assert(!JSON.stringify([...session.values()]).includes('fake-plan'));
+  const changed=app({shared:recoveryServer,session:new Map(session),duration:'8'});
+  await changed.mounted.ready;
+  assert(changed.$('h3ProductionExecute').hidden,'Changed fields cannot reuse a proposal');
+  const sameTab=app({shared:recoveryServer,session});
+  sameTab.respond([sameTab.edit],{auto_eligible:false});
+  await sameTab.mounted.ready;
+  assert(!sameTab.$('h3ProductionExecute').hidden,'The original tab can recover the pending action');
+  assert.equal(sameTab.duration.value,'7');
+  assert(!sameTab.requests.some(item=>item.url.endsWith('/start')||item.url.endsWith('/claim')));
+  await sameTab.$('h3ProductionExecute').click();
+  assert.equal(sameTab.duration.value,'5',sameTab.$('h3ProductionStatus').textContent);
+  assert.equal(sameTab.requests.filter(item=>item.url.endsWith('/claim')).length,1);
+  assert.equal(session.size,0,'Execution removes the restoration marker before claiming');
   const unreadServer=new SharedServer();unreadServer.data.messages=[{id:'reply-one',role:'assistant',text:'합성 공유 답변'}];unreadServer.data.revision=1;
   let receiver=app({width:390,shared:unreadServer});await receiver.mounted.ready;assert.equal(receiver.$('h3ProductionToggle').getAttribute('data-unread'),'true');receiver.$('h3ProductionToggle').click();receiver.$('h3ProductionClose').click();
   const marker=JSON.parse(receiver.storage.get('h3simple.productionAssistant.read.v1'));assert.equal(marker.id,'reply-one');assert(!JSON.stringify(marker).includes('합성'),'Read markers contain IDs only, not conversation text');

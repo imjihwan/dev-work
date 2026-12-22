@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 import tempfile
 import unittest
+import urllib.error
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
@@ -213,7 +214,9 @@ class TranslationRouteTests(unittest.TestCase):
         handler = next(node for node in tree.body if isinstance(node, ast.ClassDef) and any(isinstance(n, ast.FunctionDef) and n.name == "do_POST" for n in node.body))
         function = next(n for n in handler.body if isinstance(n, ast.FunctionDef) and n.name == "do_POST")
         self.translator = MagicMock(); self.helper = MagicMock()
-        env = {"json": json, "TRANSLATOR": self.translator, "PROMPT_HELPER": self.helper, "TranslationBusy": LOCAL.TranslationBusy}
+        from prompt_helper import CLOUD_ENGINES
+        env = {"json": json, "TRANSLATOR": self.translator, "PROMPT_HELPER": self.helper, "TranslationBusy": LOCAL.TranslationBusy,
+               "CLOUD_ENGINES": CLOUD_ENGINES, "urllib": urllib}
         exec(compile(ast.Module(body=[function], type_ignores=[]), "synthetic-translation-route", "exec"), env)
         self.handler = env["do_POST"]
 

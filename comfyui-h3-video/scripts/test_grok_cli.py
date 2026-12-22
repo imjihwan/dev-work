@@ -58,6 +58,7 @@ class GrokTests(unittest.TestCase):
     def test_discussion_does_not_propose_edits_or_run_extra_review(self):
         job,complete=self.run_pipeline({"idea":"Is the timing possible?","discuss":True},[{"reply":"한 동작으로 유지하세요."}])
         self.assertEqual(job["state"],"done");self.assertTrue(job["draft"]["discussion"])
+        self.assertIn("triggering event",complete.call_args.args[1])
         self.assertEqual(job["draft"]["f"],{});self.assertNotIn("shots",job["draft"]);self.assertEqual(complete.call_count,1)
 
     def test_new_single_phase_draft_and_exact_partial_edit_share_guards(self):
@@ -66,12 +67,40 @@ class GrokTests(unittest.TestCase):
         job,complete=self.run_pipeline(body,[draft,{"status":"ok","summary":"문제 없음","issues":[]}])
         self.assertEqual(job["state"],"done");self.assertEqual(job["draft"]["reply"],draft["reply"])
         self.assertEqual(complete.call_args_list[0].args[3]["properties"]["shots"]["maxItems"],1)
+        self.assertEqual(job["draft"]["f"]["summary"],"")
+        self.assertEqual(job["draft"]["shots"][0][1],draft["shots"][0]["text"])
+        self.assertIn("one continuous video prompt",complete.call_args_list[0].args[1])
+        self.assertIn("fixed.keep covers only original reference features",complete.call_args_list[0].args[1])
+        self.assertNotIn("1-3 connected beats",complete.call_args_list[0].args[1])
         self.assertEqual(complete.call_args_list[0].args[2]["fixed"],body["fixed"])
         body.update(idea="Change only the music.",context={"summary":"  Exact summary.  ","music":"N/A","sound":"Quiet room.","shots":[[0,"Exact action."]]})
         job,_=self.run_pipeline(body,[{"reply":"음악만 제안했습니다.","edits":[{"target":"music","index":0,"before":"N/A","after":"Gentle piano."}]},{"status":"ok","summary":"문제 없음","issues":[]}])
         self.assertEqual(job["draft"]["f"],{"music":"Gentle piano."});self.assertNotIn("shots",job["draft"])
         request=helper.validate_request({"engine":"grok","idea":"Synthetic","one_take":True})
         with self.assertRaises(ValueError):helper.enforce_dutchit_constraints({"f":{"summary":"Cut to another angle."},"shots":[]},request)
+
+    def test_single_edit_preserves_existing_timing_and_does_not_create_a_summary(self):
+        body={"idea":"Use a slower movement.","duration":6,"action_mode":"single","one_take":True,
+              "context":{"summary":"","music":"N/A","sound":"Room tone.","shots":[[0,"Hold.\n\n[2.5s] Move quickly."]]}}
+        response={"reply":"속도를 고쳤습니다.","edits":[{"target":"shot_text","index":0,"before":"quickly","after":"slowly"}]}
+        job,complete=self.run_pipeline(body,[response,{"status":"ok","summary":"문제 없음","issues":[]}])
+        self.assertEqual(job["draft"]["shots"],[[0,"Hold.\n\n[2.5s] Move slowly."]])
+        self.assertEqual(job["draft"]["f"],{})
+        self.assertNotIn("summary",complete.call_args_list[0].args[3]["properties"]["edits"]["items"]["properties"]["target"]["enum"])
+        self.assertIn("triggering event",complete.call_args_list[0].args[1])
+
+    def test_motion_addition_conflict_can_return_no_changes(self):
+        original="Hold a cup in the right hand for the entire two seconds."
+        body={"idea":"Wave with that hand without interrupting the hold.","duration":2,"action_mode":"single",
+              "context":{"shots":[[0,original]]}}
+        response={"reply":"컵을 쥔 손으로 동시에 흔들 수 없어요. 다른 손을 사용해 보세요.","edits":[]}
+        job,complete=self.run_pipeline(body,[response,{"status":"ok","summary":"원문 유지","issues":[]}])
+        guide=complete.call_args_list[0].args[1]
+        self.assertIn("occupied hands",guide)
+        self.assertIn("return edits=[]",guide)
+        self.assertEqual(job["draft"]["changes"],[])
+        self.assertNotIn("shots",job["draft"])
+        self.assertEqual(job["draft"]["reply"],response["reply"])
 
     def test_transport_owns_no_api_key_or_filesystem_tools_and_hides_prompts(self):
         c=GrokCLI("synthetic")
@@ -169,6 +198,75 @@ class GrokTests(unittest.TestCase):
         self.assertNotIn('PRIVATE',json.dumps(record.call_args.args[0]));self.assertNotIn('PRIVATE',json.dumps(updates))
         self.assertEqual(launch.call_count,1)
         return value,record.call_args.args[0]
+
+    def test_resume_keeps_empty_cwd_but_not_prompt_files(self):
+        from grok_cli import ResumeUnavailable
+        c=GrokCLI('synthetic')
+        sid="11111111-1111-4111-8111-111111111111"
+        folders=[];inputs=[]
+        def launch(cmd,**kwargs):
+            cwd=Path(kwargs["cwd"])
+            self.assertEqual(cwd,Path(cmd[cmd.index("--cwd")+1]))
+            folders.append(cwd)
+            inputs.extend(Path(cmd[cmd.index(k)+1]) for k in ("--prompt-file","--agent"))
+            self.assertTrue(all(f.is_file() for f in inputs[-2:]))
+            proc=MagicMock()
+            proc.poll.return_value=0;proc.returncode=0
+            proc.stdout=io.BytesIO(wire({"ok":True},session_id=sid))
+            return proc
+        with patch.object(c,"ready",return_value=True),patch.object(c,"_record_metrics"),patch("grok_cli.subprocess.Popen",side_effect=launch):
+            for resume in (None,sid):
+                c.complete("Static",{},helper.GROK_REPLY_SCHEMA,threading.Event(),resume_id=resume)
+                self.assertEqual(list(folders[-1].iterdir()),[])
+                self.assertFalse(any(f.exists() for f in inputs))
+            self.assertEqual(folders[0],folders[1])
+            folders[0].rmdir()
+            with self.assertRaises(ResumeUnavailable):
+                c.complete("Static",{},helper.GROK_REPLY_SCHEMA,threading.Event(),resume_id=sid)
+            self.assertEqual(len(folders),2)
+
+    def test_explicit_resume_verifies_identity_and_only_records_numeric_usage(self):
+        from grok_cli import ResumeUnavailable
+        sid="11111111-1111-4111-8111-111111111111"
+        def run(events):
+            c=GrokCLI('synthetic');process=MagicMock();process.poll.return_value=0;process.returncode=0
+            process.stdout=io.BytesIO(b'\n'.join(json.dumps(e).encode() for e in events))
+            with patch.object(c,"ready",return_value=True),patch.object(c,"_record_metrics") as record,patch("grok_cli.subprocess.Popen",return_value=process) as launch:
+                c.complete('Static',{},helper.GROK_REPLY_SCHEMA,threading.Event(),resume_id=sid)
+            command=launch.call_args.args[0]
+            self.assertEqual(command[command.index("--resume")+1],sid)
+            self.assertNotIn("--continue",command)
+            self.assertNotIn(sid,json.dumps(record.call_args.args))
+            return record.call_args.args[0]
+        events=self.schema_events()
+        events[0]["session_id"]=sid
+        events[-1].update(session_id=sid,usage={"input_tokens":350,"output_tokens":20,"input_tokens_details":{"cached_tokens":200},"other":"PRIVATE"})
+        metrics=run(events)
+        self.assertTrue(metrics["resumed"])
+        self.assertEqual(metrics["cached_tokens"],200)
+        self.assertEqual(metrics["input_tokens"],350)
+        self.assertNotIn("PRIVATE",json.dumps(metrics))
+        events[0]["session_id"]="22222222-2222-4222-8222-222222222222"
+        with self.assertRaises(ValueError):run(events)
+        miss={"type":"error","message":"No session found"}
+        with self.assertRaises(ResumeUnavailable):run([miss])
+        events[0]["session_id"]=sid
+        for started in (events[1],{"type":"assistant","message":{"content":[{"type":"text","text":"Partial"}]}}):
+            with self.assertRaises(ValueError):run([events[0],started,miss])
+
+    def test_nil_or_inconsistent_session_does_not_seed_a_continuation(self):
+        from grok_cli import session_uuid
+        self.assertIsNone(session_uuid("00000000-0000-0000-0000-000000000000"))
+        events=self.schema_events()
+        events[0]["session_id"]="11111111-1111-4111-8111-111111111111"
+        events[-1]["session_id"]="22222222-2222-4222-8222-222222222222"
+        c=GrokCLI("synthetic");process=MagicMock();process.poll.return_value=0;process.returncode=0
+        process.stdout=io.BytesIO(b'\n'.join(json.dumps(e).encode() for e in events))
+        usage=MagicMock()
+        with patch.object(c,"ready",return_value=True),patch.object(c,"_record_metrics"),patch("grok_cli.subprocess.Popen",return_value=process):
+            value=c.complete("Static",{},helper.GROK_REPLY_SCHEMA,threading.Event(),on_usage=usage)
+        self.assertEqual(value,{"reply":"Synthetic final"})
+        self.assertIsNone(usage.call_args.args[1])
 
     def test_internal_formatter_stream_and_tool_result_reach_validated_final_without_echo(self):
         value,metrics=self.run_schema_events(self.schema_events())

@@ -16,6 +16,12 @@ from functools import lru_cache
 VIDEO_TYPES = ("mp4", "mov", "webm", "mkv")
 VIDEO_LIMIT = 256 * 1024**2
 FORM_LIMIT = 28 * 1024**2
+REFERENCE_LIMIT = 20 * 1024**2
+MAX_REFERENCES = 9
+FPS = 24
+MAX_FRAMES = 3592
+PIXELS = {"480": 500_000, "768": 1_000_000}
+BUFFER_BYTES_PER_PIXEL = 40
 OUTPUT_FOLDER = "video/character-swap"
 ADAPTER = "h3_character_swap_v1.5.safetensors"
 TEMPLATES = {"body": "character_swap_api.json", "head": "head_swap_api.json"}
@@ -102,12 +108,49 @@ def check_video(path):
     try:
         probe = subprocess.run([
             ffprobe, "-v", "error", "-protocol_whitelist", "file", "-format_whitelist", "mov,matroska,webm",
-            "-select_streams", "V:0", "-show_entries", "stream=index", "-of", "csv=p=0", str(path),
+            "-select_streams", "V:0", "-show_entries", "stream=width,height,duration:format=duration",
+            "-of", "json", str(path),
         ], capture_output=True, timeout=15, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     except subprocess.TimeoutExpired:
         raise ValueError("원본 영상 형식을 확인하는 데 시간이 초과됐습니다.") from None
-    if probe.returncode or not probe.stdout.strip():
+    try:
+        info = json.loads(probe.stdout) if not probe.returncode else {}
+        video = info["streams"][0]
+        if video["width"] <= 0 or video["height"] <= 0:
+            raise ValueError()
+    except (KeyError, IndexError, ValueError, TypeError):
         raise ValueError("영상 트랙이 있는 MP4, MOV, WebM 또는 MKV 파일을 올려 주세요.")
+    for field in (video, info.get("format", {})):
+        try:
+            duration = float(field.get("duration"))
+        except (ValueError, TypeError):
+            continue
+        if math.isfinite(duration) and duration > 0:
+            return duration
+    return None
+
+
+def preflight(source_duration, options, free_bytes):
+    start, duration = options["start"], options["duration"]
+    if source_duration is not None and start >= source_duration:
+        raise ValueError("시작 위치를 원본 영상 길이 안에서 골라 주세요.")
+    remaining = None if source_duration is None else source_duration - start
+    seconds = min(duration, remaining) if duration and remaining is not None else duration or remaining
+    if seconds is None:
+        raise ValueError("원본 길이를 확인할 수 없습니다. 처리 길이를 직접 입력해 주세요.")
+    bytes_per_frame = PIXELS[options["resolution"]] * BUFFER_BYTES_PER_PIXEL
+    budget = min(24 * 1024**3, max(0, free_bytes - 4 * 1024**3))
+    max_frames = min(MAX_FRAMES, budget // bytes_per_frame)
+    if max_frames < FPS:
+        raise ValueError("영상 처리에 사용할 메모리가 부족합니다. 잠시 뒤 다시 시도해 주세요.")
+    frames = max(1, math.ceil(seconds * FPS - 1e-7))
+    if frames > max_frames:
+        allowed = math.floor(max_frames / FPS * 10) / 10
+        estimated = frames * bytes_per_frame / 1024**3
+        raise ValueError(f"선택 구간 {seconds:.1f}초가 현재 {options['resolution']}급 처리 한도를 넘습니다"
+                         f"(프레임 버퍼 약 {estimated:.1f}GiB). "
+                         f"처리 길이를 {allowed:.1f}초 이하로 입력하거나 해상도를 낮춰 주세요.")
+    return {"seconds": round(seconds, 3), "frames": frames, "estimated_gib": round(frames * bytes_per_frame / 1024**3, 1)}
 
 
 def store_video(root, stream, size, extension):
@@ -147,13 +190,14 @@ def settings(body):
         raise ValueError("캐릭터 스왑 설정 형식이 올바르지 않습니다.")
     mode = swap_mode(body.get("mode", "body"))
     subject = str(body.get("subject") or "").strip() or DEFAULT_SUBJECTS[mode]
-    prompt = str(body.get("prompt") or "").strip() or DEFAULT_PROMPTS[mode]
+    custom = str(body.get("prompt") or "").strip()
+    prompt = custom or DEFAULT_PROMPTS[mode]
     resolution = body.get("resolution", "480")
     if len(subject) > 160 or len(prompt) > 4000:
         raise ValueError("교체 대상은 160자, 프롬프트는 4000자 이내로 입력해 주세요.")
     if mode == "head" and not prompt.lower().startswith("head_swap:"):
         prompt = "head_swap:\n\n" + prompt
-    if resolution not in ("480", "768"):
+    if not isinstance(resolution, str) or resolution not in PIXELS:
         raise ValueError("해상도는 480 또는 768을 선택해 주세요.")
     try:
         duration = float(body.get("duration") or 0)
@@ -161,27 +205,80 @@ def settings(body):
         raise ValueError("길이는 0(전체)부터 149초까지 입력해 주세요.") from None
     if not math.isfinite(duration) or not 0 <= duration <= 149:
         raise ValueError("길이는 0(전체)부터 149초까지 입력해 주세요.")
+    try:
+        start = float(body.get("start") or 0)
+    except (TypeError, ValueError):
+        raise ValueError("영상 시작 위치는 0초 이상의 숫자로 입력해 주세요.") from None
+    if not math.isfinite(start) or start < 0:
+        raise ValueError("영상 시작 위치는 0초 이상의 숫자로 입력해 주세요.")
     seed_value = body.get("seed")
     seed = "" if seed_value is None else str(seed_value).strip()
     if seed and (not re.fullmatch(r"[0-9]{1,16}", seed) or int(seed) >= 2**53):
         raise ValueError("시드는 0 이상 9007199254740991 이하의 정수로 입력해 주세요.")
-    return {"mode": mode, "subject": subject, "prompt": prompt, "resolution": resolution, "duration": duration,
+    return {"mode": mode, "subject": subject, "prompt": prompt, "custom": bool(custom),
+            "resolution": resolution, "start": start, "duration": duration,
             "seed": int(seed) if seed else int.from_bytes(os.urandom(6), "big")}
 
 
-def build(source, reference, options, installed):
+def set_source(graph, source, options, duration, trim_duration):
+    graph["source"]["inputs"]["file"] = source
+    graph["prepare"]["inputs"].update(resolution=options["resolution"], duration_seconds=duration)
+    if options["start"]:
+        graph["trim_source"] = {"class_type": "VideoTrim", "inputs": {"video": ["source", 0],
+            "trim": {"trim": {"start_time": options["start"], "duration": trim_duration}}, "strict_duration": False}}
+        graph["prepare"]["inputs"]["video"] = ["trim_source", 0]
+
+
+def preview_graph(source, options, installed):
+    base = template(options["mode"])
+    keys = ("source", "prepare", "first_frame", "sam", "subject", "detect")
+    graph = {key: copy.deepcopy(base[key]) for key in keys}
+    graph["sam"]["inputs"]["ckpt_name"] = installed["sam"]
+    graph["subject"]["inputs"]["text"] = options["subject"]
+    set_source(graph, source, options, 0.05, 0.25)
+    graph.update(
+        preview_frame={"class_type": "PreviewImage", "inputs": {"images": ["first_frame", 0]}},
+        mask_images={"class_type": "MaskToImage", "inputs": {"mask": ["detect", 0]}},
+        preview_masks={"class_type": "PreviewImage", "inputs": {"images": ["mask_images", 0]}},
+    )
+    return graph
+
+
+def build(source, references, options, installed, *, selected_mask=None, seconds=0):
     graph = copy.deepcopy(template(options["mode"]))
     for key, field in MODEL_FIELDS.items():
         graph[key]["inputs"][field] = installed[key]
-    graph["source"]["inputs"]["file"] = source
-    graph["reference"]["inputs"]["image"] = reference
+    set_source(graph, source, options, options["duration"], seconds)
+    if isinstance(references, str):
+        references = [references]
+    condition = graph["reference_conditioning"]["inputs"]
+    graph["reference"]["inputs"]["image"] = references[0]
+    for index, reference in enumerate(references[1:], start=1):
+        key = f"reference_{index + 1}"
+        graph[key] = {"class_type": "LoadImage", "inputs": {"image": reference}}
+        condition[f"ref_images.ref_image_{index}"] = [key, 0]
     graph["subject"]["inputs"]["text"] = options["subject"]
-    graph["reference_conditioning"]["inputs"]["prompt"] = options["prompt"]
-    graph["prepare"]["inputs"].update(resolution=options["resolution"], duration_seconds=options["duration"])
+    prompt = options["prompt"]
+    if len(references) > 1 and not options["custom"]:
+        tags = ", ".join(f"<Picture {number}>" for number in range(2, len(references) + 1))
+        prompt += f"\n\nUse {tags} only as additional views of the same identity in <Picture 1>."
+    condition["prompt"] = prompt
+    if selected_mask:
+        graph["selected_mask_image"] = {"class_type": "LoadImage", "inputs": {"image": selected_mask}}
+        graph["selected_mask"] = {"class_type": "ImageToMask", "inputs": {"image": ["selected_mask_image", 0], "channel": "red"}}
+        graph["track"]["inputs"]["initial_mask"] = ["selected_mask", 0]
+        graph["track"]["inputs"].pop("conditioning", None)
+        graph["expand_mask"]["inputs"]["masks"] = ["mask", 0]
     graph["plan"]["inputs"]["seed"] = options["seed"]
     if options["mode"] == "body":
         graph["save"]["inputs"]["filename_prefix"] = f"{OUTPUT_FOLDER}/akatz-v15"
     return graph
+
+
+def preview_files(entry, key):
+    files = (entry.get("outputs", {}).get(key) or {}).get("images") or []
+    return [{"filename": row["filename"], "subfolder": row.get("subfolder", ""), "type": "temp"}
+            for row in files if row.get("type") == "temp" and re.fullmatch(r"[A-Za-z0-9_.-]+\.png", row.get("filename", ""))]
 
 
 def result_video(entry):

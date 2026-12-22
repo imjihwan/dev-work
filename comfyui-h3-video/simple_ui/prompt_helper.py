@@ -14,10 +14,42 @@ import urllib.error
 import urllib.request
 import uuid
 from grok_cli import GrokCLI
+from claude_cli import ClaudeCLI
+from codex_cli import ASTRA_MODEL, CodexCLI
+from deepseek import DeepSeek, NOT_READY as DEEPSEEK_NOT_READY
 from story_workflow import visible_seconds
 
 FIELDS = ("summary", "sound", "music")
-PROTECTED_ENGINES = ("dutchit", "grok")
+CLOUD_ENGINES = ("grok", "claude", "codex", "astra", "deepseek")
+PROTECTED_ENGINES = ("dutchit", *CLOUD_ENGINES)
+GROK_MOTION_ADDITION_GUIDE = """
+When adding motion to an existing prompt, preserve the original performance.
+Use the latest editable text. Identify the action in progress, available time,
+occupied hands, prop contact, balance, gaze, speech and the next required pose.
+Insert the smallest clear cue once at the relevant beat. Prefer a short compatible
+overlap or an existing gap. For example, a brief nod can accompany a cup lift
+if gaze and speech allow it. A hand holding that cup cannot wave until released.
+Keep the original action order, timestamps, pace, holds, dialogue, camera and
+ending unless the user requests a change. Fit the addition to the available
+time by simplifying its preparation or extent first. Never silently drop,
+speed up or retime existing actions, extend the clip or invent a release.
+Check the moments before and after the insertion for a continuous path into
+the next action and any clip handoff. Preserve unaffected wording verbatim.
+If no feasible insertion meets the request, preserve the original and flag
+the specific conflict with one minimal alternative when the format permits.
+"""
+GROK_FIELD_GUIDE = """
+In the regular editor, decide what persists and from when. The word 유지 alone
+does not select a field. fixed.subject identifies the reference actors/objects,
+fixed.keep covers only original reference features unchanged throughout, and
+fixed.style covers setting, lighting, framing and camera movement. These are
+read-only here. For changes to those controls, explain where to edit them.
+A state first established during the video belongs with its triggering event in
+the motion text. Describe when it begins and how long it lasts. For example,
+picking up a cup and continuing to hold it go together, never as an original
+reference condition. Do not copy shared rules into the action. Place dialogue
+with the speaker, effects in sound and background music in music.
+"""
 GROK_DISCUSS_SYSTEM = """You discuss and refine a MiniMax H3 video prompt with its author.
 Reply in Korean, directly answering the latest question. Explain feasibility and suggest
 specific improvements when useful. Do not produce a draft or imply text was applied.
@@ -63,18 +95,25 @@ whitespace, time values, phase order and all fixed constraints remain byte-for-b
 The host may use the same adapter for first/end-frame mode and a variable-length story; obey
 that mode and story_context instead of forcing reference-mode defaults.
 """
-SYSTEM = """You write detailed, executable MiniMax H3 video prompts from a user's idea.
-Return JSON only, with summary, sound, music, shots.
-All descriptions must be English; preserve the original language of spoken dialogue.
-Each shot is {"time": seconds, "text": description}. First time is 0; every time must
+TIMELINE_PHASES = """Each shot is {"time": seconds, "text": description}. First time is 0; every time must
 be before the video ends, strictly increasing. Times mark continuous action phases,
 not cuts. Use 1-3 connected beats within the requested duration. Spread the beat start
 times across the whole duration in proportion to how long each action takes; never
 crowd several actions into the first seconds and leave one long idle beat at the end. The final beat must
 leave time for its action to complete or hand off naturally to the following clip.
-Keep summary to ONE sentence. Start the requested movement at time 0, rather than
+Keep summary to ONE sentence."""
+SINGLE_PHASE = """Use one continuous video prompt. Return summary="" and exactly one
+shot {"time":0,"text":"..."} containing all visual action. Use natural prose.
+Only add explicit timing when requested. Write each instruction once, with no
+section labels, overview, camera or appearance reminders. The app adds common
+settings. Keep sound effects and music in their own fields."""
+DRAFT_SYSTEM = """You write detailed, executable MiniMax H3 video prompts from a user's idea.
+Return JSON only, with summary, sound, music, shots.
+All descriptions must be English; preserve the original language of spoken dialogue.
+{phase_instructions}
+Start the requested movement at time 0, rather than
 spending the first phase standing still. Put every requested action, including the
-final lowering/releasing/settling action, in shots as well as summary.
+final lowering/releasing/settling action, in the motion text once.
 Keep shots concise: about 60-150 English words in total across the action descriptions.
 Describe only the requested actions. Never fill space with appearance, clothing, hair,
 colors, props, furniture or setting details; those come from <Picture 1> and the fixed fields.
@@ -113,6 +152,8 @@ Do not guess an unseen photo's pose, limb side, layout or available props. Use t
 established starting state and relative movements when those details are unspecified.
 No section headings inside field values. No markdown or explanation.
 """
+SYSTEM = DRAFT_SYSTEM.replace("{phase_instructions}", TIMELINE_PHASES)
+SINGLE_SYSTEM = DRAFT_SYSTEM.replace("{phase_instructions}", SINGLE_PHASE)
 SCHEMA = {"type": "object", "properties": {**{key: {"type": "string"} for key in FIELDS},
     "shots": {"type": "array", "minItems": 1, "maxItems": 3, "items": {"type": "object",
         "properties": {"time": {"type": "number"}, "text": {"type": "string"}},
@@ -489,6 +530,8 @@ def apply_edits(output, request):
             updated=replace_exact(manual,before,after)
             changed_before,changed_after=check_manual_edit(manual,updated,request.get("fixed",{}))
             manual=updated
+        elif request.get("action_mode")=="single" and "story_context" not in request and (target not in ("shot_text","sound","music") or index!=0):
+            raise ValueError("한 칸 편집에 맞지 않는 수정안입니다. 원문을 유지했습니다.")
         elif target in FIELDS and index==0:
             value=merged.get(target,"")
             merged[target]=replace_exact(value,before,after)
@@ -527,7 +570,7 @@ def available_memory():
 
 def validate_request(body):
     engine = body.get("engine", "legacy")
-    if engine not in ("legacy", "dutchit", "grok"):
+    if engine not in ("legacy", *PROTECTED_ENGINES):
         raise ValueError("프롬프트 도우미 방식을 확인해 주세요.")
     review_only = body.get("review_only") is True
     idea = body.get("idea") or ("현재 프롬프트의 동작과 시간 흐름을 검토해 주세요." if review_only else "")
@@ -540,7 +583,7 @@ def validate_request(body):
         raise ValueError("영상 길이는 1~15초로 정해 주세요.")
     clean = {"idea": idea.strip(), "duration": duration, "one_take": body.get("one_take") is True, "detail": body.get("detail") is True,
              "mode": "REF2VA" if body.get("mode") == "REF2VA" else "I2VA/FL2VA", "engine": engine}
-    if engine == "grok":
+    if engine in CLOUD_ENGINES:
         if body.get("discuss") is True:
             if review_only: raise ValueError("상의하기와 동작 검토는 따로 요청해 주세요.")
             clean["discuss"] = True
@@ -610,12 +653,16 @@ def validate_request(body):
     return clean
 
 
-def validate_draft(draft, duration):
+def validate_draft(draft, duration, *, single=False):
     if not isinstance(draft, dict) or not all(isinstance(draft.get(key), str) for key in FIELDS):
         raise ValueError("도우미 응답 형식이 맞지 않습니다. 다시 작성해 주세요.")
     fields = {key: draft[key].strip()[:2500] for key in FIELDS}
     shots = draft.get("shots")
-    if not fields["summary"] or not isinstance(shots, list) or not 1 <= len(shots) <= 6:
+    if single:
+        if not isinstance(shots, list) or len(shots)!=1:
+            raise ValueError("한 칸에 들어갈 영상 프롬프트를 받지 못했습니다. 원문을 유지했습니다.")
+        fields["summary"]=""  # compatibility key only, never a second copy of the action
+    if (not single and not fields["summary"]) or not isinstance(shots, list) or not 1 <= len(shots) <= 6:
         raise ValueError("요약이나 장면이 비어 있습니다. 다시 작성해 주세요.")
     beats = []
     for shot in shots:
@@ -627,7 +674,7 @@ def validate_draft(draft, duration):
         beats.append([start, shot["text"].strip()])
     beats.sort(key=lambda beat: beat[0])
     beats[0][0] = 0
-    if not beats[0][1].startswith(REFERENCE_APPEARANCE):
+    if not single and not beats[0][1].startswith(REFERENCE_APPEARANCE):
         beats[0][1] = REFERENCE_APPEARANCE + " " + beats[0][1]
     return {"f": fields, "shots": beats}
 
@@ -721,6 +768,10 @@ class PromptHelper:
         self.model = self.home / "Qwen3.5-2B-Q4_K_M.gguf"
         self.dutchit_model = self.home / DUTCHIT_MODEL
         self.grok = GrokCLI(self.home)
+        self.claude = ClaudeCLI()
+        self.codex = CodexCLI()
+        self.astra = CodexCLI(ASTRA_MODEL)
+        self.deepseek = DeepSeek()
         self.active_engine = "legacy"
         self.lock = threading.Lock()
         self.job = None
@@ -730,18 +781,21 @@ class PromptHelper:
         request = validate_request(body)
         engine = request["engine"]
         model = self.dutchit_model if engine == "dutchit" else self.model
+        if engine == "deepseek" and not self.deepseek.ready():raise ValueError(DEEPSEEK_NOT_READY)
+        if engine in ("codex", "astra") and not getattr(self,engine).ready():raise ValueError("PC에서 Codex 앱 설치 상태를 확인해 주세요.")
+        if engine == "claude" and not self.claude.ready():raise ValueError("PC에 Claude Code가 설치되어 있지 않습니다.")
         if engine == "grok" and not self.grok.ready():
             raise ValueError("Grok CLI 로그인이 필요합니다. PC에서 Connect-Grok.ps1을 실행해 주세요.")
-        if engine != "grok" and (not self.exe.is_file() or not model.is_file()):
+        if engine not in CLOUD_ENGINES and (not self.exe.is_file() or not model.is_file()):
             raise ValueError("도우미 모델 준비가 아직 끝나지 않았습니다.")
         minimum = 8 if engine == "dutchit" else 4
-        if engine != "grok" and available_memory() < minimum * 1024**3:
+        if engine not in CLOUD_ENGINES and available_memory() < minimum * 1024**3:
             raise ValueError(f"영상 작업에 메모리를 남기기 위해 도우미를 시작하지 않았습니다. {'DutchIT 8B는' if engine == 'dutchit' else '기존 도우미는'} RAM 여유가 {minimum}GB 이상일 때 실행할 수 있습니다.")
         with self.lock:
             if self.job and self.job["state"] in ("starting", "generating", "enriching", "reviewing"):
                 raise ValueError("도우미가 작성 중입니다. 완료하거나 취소한 뒤 다시 요청해 주세요.")
             self.cancel_event = threading.Event()
-            self.job = {"id": uuid.uuid4().hex, "state": "starting", "created": time.time(), "engine":engine, "cpu_only":engine != "grok", "external":engine == "grok"}
+            self.job = {"id": uuid.uuid4().hex, "state": "starting", "created": time.time(), "engine":engine, "cpu_only":engine not in CLOUD_ENGINES, "external":engine in CLOUD_ENGINES}
             result = dict(self.job)
             threading.Thread(target=self._run, args=(request,), daemon=True).start()
         return result
@@ -774,13 +828,14 @@ class PromptHelper:
         return args
 
     def _complete(self, base, system, content, schema, tokens, temperature):
-        if self.active_engine == "grok":
+        if self.active_engine in CLOUD_ENGINES:
             def cli_progress(info):
                 with self.lock:
                     if self.job:self.job.update(info)
             remaining=getattr(self,"_grok_deadline",time.monotonic()+900)-time.monotonic()
-            if remaining<=0:raise RuntimeError("Grok 요청 전체 대기 시간(900초)이 초과됐습니다. 앱에서 자동 재요청하지 않았습니다.")
-            return self.grok.complete(system, content, schema, self.cancel_event,on_progress=cli_progress,timeout_s=remaining)
+            if remaining<=0:raise RuntimeError("도우미 요청 전체 대기 시간(900초)이 초과됐습니다. 앱에서 자동 재요청하지 않았습니다.")
+            client=getattr(self,self.active_engine)  # restricted to CLOUD_ENGINES above
+            return client.complete(system, content, schema, self.cancel_event,on_progress=cli_progress,timeout_s=remaining)
         if self.active_engine == "dutchit":
             # Count the actual chat template, including Korean and fixed constraints;
             # reject excess input instead of letting llama.cpp discard its beginning.
@@ -806,9 +861,9 @@ class PromptHelper:
         final = {}
         try:
             self.active_engine = request.get("engine", "legacy")
-            if self.active_engine=="grok":self._grok_deadline=time.monotonic()+900
+            if self.active_engine in CLOUD_ENGINES:self._grok_deadline=time.monotonic()+900
             base = None
-            if self.active_engine != "grok":
+            if self.active_engine not in CLOUD_ENGINES:
                 with socket.socket() as sock:
                     sock.bind(("127.0.0.1", 0))
                     port = sock.getsockname()[1]
@@ -846,16 +901,23 @@ class PromptHelper:
                 if not ready: raise RuntimeError("CPU 도우미 준비 시간이 초과됐습니다.")
             with self.lock: self.job["state"] = "generating"
             editing="existing" in request
+            field_guide=""
+            if self.active_engine in CLOUD_ENGINES:
+                if "story_context" not in request:
+                    field_guide=GROK_FIELD_GUIDE
+                if editing or request.get("discuss"):
+                    field_guide+=GROK_MOTION_ADDITION_GUIDE
             if request.get("discuss"):
-                reply=self._complete(base,GROK_DISCUSS_SYSTEM,request,GROK_REPLY_SCHEMA,1900,.2)
+                reply=self._complete(base,GROK_DISCUSS_SYSTEM+field_guide,request,GROK_REPLY_SCHEMA,1900,.2)
                 if not isinstance(reply,dict) or not isinstance(reply.get("reply"),str) or not reply["reply"].strip():
-                    raise ValueError("Grok의 설명 응답을 확인하지 못했습니다.")
+                    raise ValueError("도우미의 설명 응답을 확인하지 못했습니다.")
                 if self.cancel_event.is_set(): raise RuntimeError("작성을 취소했습니다.")
-                final={"state":"done","draft":{"discussion":True,"reply":reply["reply"][:4000],"engine":"grok","f":{}}}
+                final={"state":"done","draft":{"discussion":True,"reply":reply["reply"][:4000],"engine":self.active_engine,"f":{}}}
                 return
             if request.get("review_only"):
                 draft={"review_only":True,"f":{}}
             else:
+                single=request.get("action_mode")=="single" and "story_context" not in request
                 model_request=dict(request)
                 if editing and "manual_prompt" in model_request: model_request.pop("existing")
                 schema=json.loads(json.dumps(EDIT_SCHEMA if editing else SCHEMA))
@@ -867,24 +929,29 @@ class PromptHelper:
                         if tick / 10 < request["duration"]]
                 if editing:
                     schema["properties"]["edits"]["items"]["properties"]["target"]["enum"] = ["prompt"] if "manual_prompt" in request else [*FIELDS,"shot_text","shot_time"]
-                system=(EDIT_SYSTEM if editing else SYSTEM)+(STORY_SYSTEM if "story_context" in request else "")
+                system=(EDIT_SYSTEM if editing else SINGLE_SYSTEM if single else SYSTEM)+(STORY_SYSTEM if "story_context" in request else "")
+                if single and editing and "manual_prompt" not in request:
+                    schema["properties"]["edits"]["items"]["properties"]["target"]["enum"]=["shot_text","sound","music"]
+                    system=system.replace("targets are summary, sound, music, shot_text, shot_time.", "targets are shot_text, sound, music.")
+                    system+="\nThe video prompt lives in shot_text at index 0. Replace the affected passage in place, once. Preserve existing [2.5s] paragraph markers. Never append a restatement or copy fixed settings."
                 if self.active_engine in PROTECTED_ENGINES:
                     system=DUTCHIT_SYSTEM+"\n"+system.replace("about 60-150 English words", "about 80-240 English words, scaled to the requested action without padding")
                     system=system.replace("Start the requested movement at time 0, rather than\nspending the first phase standing still.", "Respect an opening hold or delayed movement already specified in fixed fields.\nOtherwise start the requested movement at time 0.")
                     system += "\nFINAL OUTPUT RULE: The editor inserts fixed.style separately. In summary and shots describe ONLY the subject/object action. Do not repeat even matching camera instructions from fixed.style. The camera must never be the actor of an output sentence."
-                if request.get("action_mode") == "single" and not editing:
+                if single and not editing:
                     schema["properties"]["shots"]["maxItems"]=1
-                    system += "\nUse exactly one action phase starting at 0. Describe its natural continuous flow without timestamps in its text."
-                if self.active_engine == "grok":
+                    schema["properties"]["shots"]["items"]["properties"]["time"]["enum"]=[0]
+                    schema["properties"]["summary"]["enum"]=[""]
+                if self.active_engine in CLOUD_ENGINES:
                     schema["properties"]["reply"]={"type":"string"}
                     schema["required"].append("reply")
-                    system += "\nAlso return reply: a concise Korean explanation of the proposed changes. Natural language input needs no timestamps. Use a single continuous phase unless the request needs distinct timing. Never claim changes were applied."
-                    if request.get("action_mode") == "single" and not editing:
-                        schema["properties"]["shots"]["maxItems"]=1
-                        system += "\nThe editor uses one action textarea. Return exactly one phase at time 0, describing the full continuous action in natural prose without adding timestamps."
+                    system += field_guide
+                    if editing:
+                        system += "\nFor an addition, use an exact short before span and include it unchanged in after alongside the new cue. If infeasible, return edits=[] and explain the conflict in reply."
+                    system += "\nAlso return reply: a concise Korean explanation of the proposed changes. Never claim changes were applied."
                 output=self._complete(base,system,model_request,schema,1600 if editing else 1900,.1 if editing else .2 if self.active_engine == "dutchit" else .25)
-                draft=apply_edits(output,request) if editing else validate_draft(output,request["duration"])
-                if self.active_engine == "grok": draft["reply"]=str(output.get("reply",""))[:4000]
+                draft=apply_edits(output,request) if editing else validate_draft(output,request["duration"],single=single)
+                if self.active_engine in CLOUD_ENGINES: draft["reply"]=str(output.get("reply",""))[:4000]
                 # 상세 보강은 분량을 늘리며 외모·소품을 지어내는 주원인이라 자동으로 하지 않는다(detail=true 일 때만)
                 if not editing and request.get("detail") and sum(len(text.split()) for _,text in draft["shots"])<180:
                     with self.lock: self.job["state"]="enriching"
@@ -899,7 +966,7 @@ class PromptHelper:
                             raise ValueError("상세 보강 응답을 확인하지 못했습니다.")
                         if sum(len(text.split()) for text in expanded)>sum(len(text.split()) for _,text in draft["shots"]):
                             draft["shots"]=[[when,text.strip()] for (when,_),text in zip(draft["shots"],expanded)]
-                            if not draft["shots"][0][1].startswith(REFERENCE_APPEARANCE): draft["shots"][0][1]=REFERENCE_APPEARANCE+" "+draft["shots"][0][1]
+                            if not single and not draft["shots"][0][1].startswith(REFERENCE_APPEARANCE): draft["shots"][0][1]=REFERENCE_APPEARANCE+" "+draft["shots"][0][1]
                     except (OSError,ValueError,KeyError,IndexError,TypeError):
                         if reason or self.cancel_event.is_set(): raise RuntimeError("상세 보강을 중지했습니다.")
                         # A failed optional expansion must not discard an otherwise usable draft.
@@ -916,8 +983,8 @@ class PromptHelper:
                 repair_request["candidate_to_correct"]={**draft["f"],"shots":[{"time":when,"text":text} for when,text in draft["shots"]]}
                 repair_request["correction_required"]="The candidate violates the host contract. Rewrite summary and action phases without ANY camera/framing instructions, cuts or nonexistent reference pictures. Describe the subject/object movement only. The unchanged fixed style is inserted elsewhere. Keep the requested action, duration, sound and music."
                 corrected=self._complete(base,system,repair_request,schema,1900,.1)
-                draft=validate_draft(corrected,request["duration"])
-                if self.active_engine == "grok": draft["reply"]=str(corrected.get("reply",""))[:4000]
+                draft=validate_draft(corrected,request["duration"],single=single)
+                if self.active_engine in CLOUD_ENGINES: draft["reply"]=str(corrected.get("reply",""))[:4000]
                 enforce_dutchit_constraints(draft,request)
             notes=[]
             if not request.get("review_only"):

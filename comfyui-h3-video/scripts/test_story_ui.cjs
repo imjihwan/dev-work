@@ -65,7 +65,7 @@ const plain=value=>JSON.parse(JSON.stringify(value));
   handler=originalHandler;
   await context.loadProject(existingId);
   assert(!html.includes('storyHelperEngine')&&!html.includes('aiNew')&&!html.includes('/api/prompt-helper/start'));
-  assert(html.includes('그록으로 전체 구성 작성'));
+  assert(html.includes('도우미로 전체 구성 작성'));
   let opened=0;context.window.parent.H3ProductionAssistant={openStory(){opened++;}};
   context.bind();get('openStoryGrok').onclick();assert.equal(opened,1);
   vm.runInContext("project={id:'a'.repeat(32),definition:readDefinition(),renders:Array.from({length:4},()=>({state:'empty',approved:false,stale:false})),active:null,merged:null};dirty=false;",context);

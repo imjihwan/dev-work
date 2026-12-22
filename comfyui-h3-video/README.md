@@ -52,6 +52,33 @@ PC 화면은 `http://127.0.0.1:8190/`이다. 다른 기기는 같은 네트워�
 
 다른 웹 사이트가 브라우저를 통해 이 서버로 보내는 변경 요청(POST)은 거절한다(요청의 `Origin` 이 화면을 연 주소와 다르면 403). 주소를 바꿔 전달하는 프록시 뒤에 둘 때만 화면 주소를 환경 변수 `SIMPLEUI_TRUSTED_ORIGINS`(쉼표 구분, 예: `https://video.example.test`)에 적는다. 한 요청의 본문 한도는 `SIMPLEUI_MAX_BODY_MB`(기본 1024)다. 결과가 같은 속도 노드(청크 피드포워드, [PERFORMANCE](docs/PERFORMANCE.md))를 빼고 틀 그대로 돌리려면 `SIMPLEUI_CHUNK_FF=0` 을 준다. 네 편 이어 만들기의 최종 파일을 각 편의 코덱 그대로가 아니라 항상 H.264 로 다시 인코딩해 받으려면 `SIMPLEUI_STORY_MERGE=reencode` 를 준다([STORY](docs/STORY.md)). 얼굴인식강화·폴더별 번갈아 추가가 만드는 보조 얼굴 크롭의 긴 변을 줄여 사진이 여러 장인 작업을 빠르게 하려면 `SIMPLEUI_FACE_CROP_MAX=640` 처럼 준다(기본은 줄이지 않음 — 실측과 한계는 [PERFORMANCE](docs/PERFORMANCE.md)의 '참조 사진 수와 보조 사진 크기'). 조회에는 여전히 로그인이 없으므로 신뢰하는 네트워크에서만 연다.
 
+### 이미지 제작
+
+**이미지** 탭은 [FLUX.2 Klein 4B Distilled](https://huggingface.co/Comfy-Org/Flux-2-Klein-4B)와 [ComfyUI의 이미지 편집 예제](https://docs.comfy.org/tutorials/flux/flux-2-klein)를 바탕으로 만든 별도 워크플로를 사용한다. 새 PC에서는 화면 서버 설치 후 아래 명령으로 선택 모델 3개를 설치한다. 총 용량은 약 16.1GB다.
+
+```powershell
+.\ComfyUI\.venv\Scripts\python.exe scripts/get_models.py --comfy .\ComfyUI --only klein4b klein_text klein_vae
+```
+
+- 사진 없이 설명으로 만들거나, 원본 한 장과 참조 최대 두 장을 올린다. 부분 편집에서는 칠한 부분만 생성본으로 합성하고 나머지는 출력 크기에 맞춘 원본을 사용한다. 마스크는 결과를 합성할 때 사용하므로 어느 부분을 어떻게 바꿀지 설명에도 적는다.
+- DeepSeek는 사진 수, 작성 중인 설명과 이 탭의 최근 대화만 받는다. 사진은 보지 못한다. **설명 다듬기**를 거치지 않고 직접 작성해도 된다.
+- **실사 표현**을 켜면 렌더링과 질감을 사진에 가깝게 요청한다. 인물의 동일성이나 실사 변환 정도는 입력에 따라 달라진다.
+- 한 번에 최대 네 장을 별도 시드로 생성한다. 공용 대기열을 사용하며 우선 생성을 켜면 현재 영상 완료 후 대기 중인 영상보다 먼저 처리할 수 있다. 대기열이 일시정지된 상태에서는 재개해야 한다.
+- **다시 편집**은 결과를 새 원본으로 사용한다. **영상으로**는 개별 영상의 사진 1로 전달한다. 다른 사진과 설정은 유지한다.
+- 최근 요청 번호는 같은 브라우저에서 30건까지 기억한다. 원본과 설명은 새로고침 시 복원하지 않는다. PC의 `ComfyUI/output/H3Images`에 저장한 PNG에는 ComfyUI의 생성 정보가 포함될 수 있다. 화면에서 **PNG 저장**을 누르면 해당 정보를 제거한 이미지를 받는다.
+
+### 집의 DeepSeek 연결
+
+제작 도우미 상단에서 **DeepSeek**를 선택하거나 프롬프트 작성 도우미에서 **DeepSeek V4.1 Flash · 집**을 선택한다. 각 선택은 브라우저에 저장된다. 선택한 편집 정보와 요청은 SSH를 통해 집의 추론 서버에서 처리되며, 웹 검색이나 다른 AI로 자동 전환은 지원하지 않는다.
+
+화면 서버를 실행하는 Windows 계정의 `%USERPROFILE%\.h3\deepseek.json`에 아래와 같은 형식으로 접속 대상과 SSH 키 파일 이름을 지정한다. 실제 접속 설정과 키는 저장소 밖에 둔다.
+
+```json
+{"destination":"user@inference.local","identity":"id_ed25519"}
+```
+
+키는 계정의 `.ssh` 폴더에 있어야 하며, 등록된 호스트 키로 비대화형 SSH 로그인이 가능해야 한다. 집의 추론 서버는 curl과 `127.0.0.1:8008/v1/chat/completions`에서 `deepseek-v4.1-flash-1214`를 제공해야 한다. 추론 포트를 외부에 열 필요가 없다.
+
 ## 업데이트와 검증
 
 수정 소스는 `simple_ui/`, 실제 실행 복사본은 `ComfyUI/simple_ui/`에 있다. 코드만 업데이트하며 이력·저장 설정·프로젝트 폴더를 덮어쓰지 않는다. 화면 파일만 바뀌었으면 새로고침으로 반영된다. Python 서버 변경은 UI 서버 재시작이 필요하며, 실행 중인 ComfyUI를 함께 재시작하지 않는다.

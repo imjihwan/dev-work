@@ -3,6 +3,7 @@
 <head><script src="/bulk-progress.js" defer></script>
 <script src="/production-assistant.js" defer></script>
 <script src="/queue-pause.js" defer></script>
+<link rel="stylesheet" href="/video-range.css"><script src="/video-range.js"></script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>결과 갤러리</title>
@@ -17,7 +18,7 @@ main{max-width:1680px;margin:auto;padding:0 18px 40px}.toolbar{position:sticky;t
 .toolbar{padding:8px 0 6px}.toolbar .work-progress{margin-bottom:0}.work-progress-line .hint{margin:0}.gallery-tools{padding:10px 0;border-bottom:1px solid var(--line)}.gallery-tools select{min-height:44px;border:1px solid var(--line);border-radius:9px;background:var(--card);padding:8px}
 .work-progress{margin-bottom:10px;padding:9px 12px;border:1px solid var(--line);border-radius:9px;background:var(--card)}.work-progress-line{display:flex;justify-content:space-between;align-items:center;gap:12px;font-size:13px}.work-progress-line strong{font-variant-numeric:tabular-nums}.work-progress progress{display:block;width:100%;height:8px;margin-top:7px;accent-color:var(--acc)}.completion-notice{margin:8px 0 0;color:var(--acc);font-size:13px}.regenerated-badge{display:inline-block;padding:2px 6px;margin-bottom:5px;border-radius:5px;background:var(--accent-bg);color:var(--acc);font-size:11px;font-weight:600}.tile.completed-focus{outline:2px solid var(--acc);outline-offset:2px}
 .regenerate{width:100%;margin-top:8px;min-height:44px;color:var(--acc);font-size:12px}.tile.regenerate-target{outline:2px dashed var(--acc);outline-offset:2px}.regeneration-bar{display:flex;gap:10px;align-items:center;justify-content:space-between;margin-top:10px;padding:10px;border-radius:9px;background:var(--accent-bg);font-size:13px}.regeneration-bar button{flex-shrink:0}.regeneration-dialog{width:min(480px,calc(100vw - 24px));max-height:calc(100dvh - 24px);overflow:auto;border:1px solid var(--line);border-radius:12px;padding:16px;background:var(--card);color:var(--ink)}.regeneration-dialog::backdrop{background:#000b}.regeneration-dialog h2{font-size:17px;margin:0 0 12px}.regeneration-pair{display:grid;grid-template-columns:1fr 1fr;gap:12px}.regeneration-pair figure{margin:0;min-width:0}.regeneration-pair img{display:block;width:100%;height:140px;object-fit:contain;background:var(--soft);border-radius:7px}.regeneration-pair figcaption{font-size:12px;margin:5px 0}.regeneration-buttons{display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap;margin-top:12px}.regeneration-error{font-size:13px;color:var(--danger)}
-.viewer-nav{display:flex;align-items:center;gap:8px;margin-top:8px}.viewer-nav button{width:44px;flex-shrink:0;font-size:24px;padding:0}.viewer-nav span{flex:1;text-align:center;font-size:12px;color:var(--mute);font-variant-numeric:tabular-nums}
+.viewer-nav{display:flex;align-items:center;gap:8px;margin-top:8px}.viewer-nav button{width:44px;flex-shrink:0;font-size:24px;padding:0}.viewer-nav select{flex:0 1 auto;max-width:32vw;min-height:44px;border:1px solid var(--line);border-radius:7px;background:var(--card);color:var(--ink);font:inherit;font-size:12px}.viewer-nav span{flex:1;text-align:center;font-size:12px;color:var(--mute);font-variant-numeric:tabular-nums}
 @media(min-width:1800px){.grid{grid-template-columns:repeat(6,minmax(0,1fr))}}@media(max-width:900px){.grid{grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}}@media(max-width:600px){main{padding:0 10px calc(24px + env(safe-area-inset-bottom))}.toolbar{padding-top:6px}.toolbar-row{gap:6px}.filters{width:100%;gap:6px}.filters button{flex:1;padding:7px 5px}.search{min-width:120px}.grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;padding-top:10px}.tile-body{padding:8px}.tile-date{font-size:12px}.tile-actions{gap:4px}.tile-actions button,.tile-actions a{font-size:11px}.selection button{font-size:12px;padding:7px 9px}.status{width:100%;margin:0;min-height:18px}.viewer-tools{gap:6px}.viewer-tools button{font-size:12px}.viewer{padding:6px}.players{gap:10px}}
 @media(max-width:330px){.grid{grid-template-columns:1fr}}
 .playback-preference{display:inline-flex;align-items:center;gap:5px;margin:4px 0;font-size:13px;white-space:nowrap}.playback-preference input{width:auto;margin:0}.app-view-options{gap:8px 14px;flex-wrap:wrap}
@@ -28,6 +29,22 @@ main{max-width:1680px;margin:auto;padding:0 18px 40px}.toolbar{position:sticky;t
 .viewer.immersive[open]{display:flex;flex-direction:column;gap:4px;width:var(--viewer-width,calc(100vw - 8px));max-width:calc(100vw - 8px);height:var(--viewer-height,calc(100dvh - 8px));max-height:calc(100dvh - 8px);padding:max(4px,env(safe-area-inset-top)) max(4px,env(safe-area-inset-right)) max(4px,env(safe-area-inset-bottom)) max(4px,env(safe-area-inset-left));overflow:hidden;border-radius:8px}
 .viewer.immersive .players{flex:1;min-height:0;gap:0}.viewer.immersive .player{height:100%;min-height:0;display:flex;flex-direction:column}.viewer.immersive .stage{flex:1;min-height:0;aspect-ratio:auto;border-radius:4px}.viewer.immersive .stage video{object-fit:contain;touch-action:pinch-zoom}
 .viewer.immersive .player-meta{display:none;flex:none;max-height:32vh;max-height:32dvh;overflow:auto;overscroll-behavior:contain;touch-action:pan-y;padding:4px}.viewer.immersive.show-info .player-meta{display:block}.viewer.immersive .viewer-nav{flex:none;min-height:44px;margin:0}.viewer-nav .viewer-info{width:auto;min-width:68px;font-size:12px;padding:6px}.viewer.immersive .viewer-close{top:max(8px,env(safe-area-inset-top));right:max(8px,env(safe-area-inset-right));width:44px;min-height:44px}.viewer-status:empty{display:none}
+.viewer.compact-compare[open]{display:flex;flex-direction:column;gap:6px;width:var(--viewer-width);max-width:calc(100vw - 8px);height:var(--viewer-height);max-height:calc(100dvh - 8px);padding:max(4px,env(safe-area-inset-top)) max(4px,env(safe-area-inset-right)) max(4px,env(safe-area-inset-bottom)) max(4px,env(safe-area-inset-left));overflow:hidden;border-radius:8px}
+.viewer.compact-compare .viewer-close{top:max(4px,env(safe-area-inset-top));right:max(4px,env(safe-area-inset-right));width:44px;min-height:44px}
+.viewer.compact-compare .viewer-tools{order:-1;display:grid;grid-template-columns:repeat(4,minmax(0,auto));align-self:start;width:max-content;max-width:100%;margin:0;padding-right:48px;gap:4px}
+.viewer.compact-compare .viewer-tools button,.viewer.compact-compare .viewer-tools select{min-width:0;min-height:44px;padding:4px;font-size:13px;white-space:nowrap}
+.viewer.compact-compare .players{flex:1;min-height:0;grid-auto-rows:minmax(0,1fr);align-items:stretch;gap:6px;overflow:hidden}
+.viewer.compact-compare .player{display:flex;flex-direction:column;min-height:0}
+.viewer.compact-compare .stage{flex:1;min-height:0;aspect-ratio:auto;background:transparent}
+@supports (height:1cqh){
+  .viewer.compact-compare:not(.show-info) .stage{container-type:size}
+  .viewer.compact-compare:not(.show-info) .stage video{inset:50% auto auto 50%;width:min(100cqw,calc(100cqh * (var(--aspect,16/9))));height:min(100cqh,calc(100cqw / (var(--aspect,16/9))));transform:translate(-50%,-50%)}
+}
+.viewer.compact-compare.compare-paired .player:nth-child(3){grid-column:1 / -1}
+.viewer.compact-compare:not(.show-info) :is(.player-meta,.video-range){display:none}
+.viewer.compact-compare.show-info .players{grid-auto-rows:auto;align-items:start;overflow:auto;overscroll-behavior:contain}
+.viewer.compact-compare.show-info .stage{flex:none;aspect-ratio:var(--aspect,16/9);max-height:44dvh;background:var(--soft)}
+.viewer.compact-compare .viewer-status{margin:0}
 button.primary{background:var(--primary);border-color:var(--primary)}
 :is(summary,select):focus-visible{outline:2px solid var(--acc);outline-offset:2px}
 .gallery-tools{padding:16px 0 12px}
@@ -37,7 +54,8 @@ button.primary{background:var(--primary);border-color:var(--primary)}
 .gallery-options>summary,.tile-more>summary{min-height:44px;display:flex;align-items:center;list-style:none;cursor:pointer}
 .gallery-options>summary::-webkit-details-marker,.tile-more>summary::-webkit-details-marker{display:none}
 .gallery-options>summary{padding:7px 10px;border:1px solid var(--line);border-radius:9px;background:var(--card);white-space:nowrap;font-size:13px}
-.gallery-options .playback-preference{position:absolute;top:calc(100% + 5px);right:0;min-height:44px;margin:0;padding:6px 12px;border:1px solid var(--line);border-radius:9px;background:var(--card);box-shadow:0 8px 20px #0002}
+.gallery-preferences{position:absolute;top:calc(100% + 5px);right:0;display:grid;padding:4px 12px;border:1px solid var(--line);border-radius:9px;background:var(--card);box-shadow:0 8px 20px #0002}
+.gallery-preferences .playback-preference{min-height:36px;margin:0}
 .toolbar-row #refresh{min-width:44px}
 .toolbar .work-progress{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:3px 12px;padding:6px 10px}
 .work-progress-line{grid-column:1;grid-row:1;align-self:end;flex-wrap:wrap;gap:0 8px}
@@ -72,6 +90,9 @@ body:has(.selection:not([hidden])) #h3ProductionToggle{bottom:calc(var(--gallery
 }
 /* 아이폰 사파리는 16px 보다 작은 입력칸을 누르면 화면을 키우고 되돌리지 않는다 */
 @media (pointer:coarse){input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=file]),select,textarea{font-size:16px}}
+video.repeat-hold{cursor:pointer}
+video.repeat-hold::-webkit-media-controls{display:none!important}
+video.repeat-hold::-webkit-media-controls-start-playback-button{display:none!important}
 </style>
 </head>
 <body>
@@ -84,7 +105,7 @@ body:has(.selection:not([hidden])) #h3ProductionToggle{bottom:calc(var(--gallery
     </div>
   </header>
   <section class="gallery-tools" aria-label="갤러리 필터와 작업 도구">
-    <div class="gallery-heading"><h1>결과 갤러리</h1><details class="gallery-options"><summary>재생 설정</summary><label class="playback-preference" title="이 브라우저에 저장됩니다. 접속 주소가 다르면 별도로 기억합니다."><input type="checkbox" id="defaultMuteToggle"> 기본 음소거</label></details></div>
+    <div class="gallery-heading"><h1>결과 갤러리</h1><details class="gallery-options"><summary>재생 설정</summary><div class="gallery-preferences"><label class="playback-preference" title="이 브라우저에 저장됩니다. 접속 주소가 다르면 별도로 기억합니다."><input type="checkbox" id="defaultMuteToggle"> 기본 음소거</label><label class="playback-preference"><input type="checkbox" id="galleryLoraToggle"> LoRA 정보 표시</label></div></details></div>
     <p class="completion-notice" id="completionNotice" role="status" hidden></p>
     <div class="toolbar-row">
       <div class="filters" role="group" aria-label="영상 분류">
@@ -105,7 +126,7 @@ body:has(.selection:not([hidden])) #h3ProductionToggle{bottom:calc(var(--gallery
   <div class="loading" id="loading" hidden>더 불러오는 중…</div>
   <div class="sentinel" id="sentinel" aria-hidden="true"></div>
   <div class="selection" id="selectionBar" role="group" aria-label="선택한 영상" hidden>
-    <button type="button" id="playSelected" class="primary" disabled>선택 재생 (0/3)</button>
+    <button type="button" id="playSelected" class="primary" disabled>선택 재생</button>
     <button type="button" id="clearSelected" hidden>선택 해제</button>
     <button type="button" id="trashSelected" class="danger" hidden>선택 삭제</button>
   </div>
@@ -118,11 +139,15 @@ body:has(.selection:not([hidden])) #h3ProductionToggle{bottom:calc(var(--gallery
     <button type="button" id="previousVideo" aria-label="이전 영상" title="이전 영상">‹</button>
     <span id="viewerPosition" aria-live="polite"></span>
     <button type="button" id="nextVideo" aria-label="다음 영상" title="다음 영상">›</button>
+    <select id="playOrder" aria-label="영상 종료 후 재생 방식" title="영상 종료 후 재생 방식">
+      <option value="repeat">3초 후 반복</option><option value="instant">바로 반복</option><option value="forward">앞으로 재생 ›</option><option value="backward">뒤로 재생 ‹</option>
+    </select>
     <button type="button" id="viewerInfo" class="viewer-info" aria-expanded="false" aria-controls="players">정보·LoRA</button>
   </div>
   <div class="viewer-tools" id="viewerTools" hidden>
-    <button type="button" id="replay">처음부터 함께 재생</button><button type="button" id="pause">전체 일시정지</button>
+    <button type="button" id="replay" aria-label="처음부터 함께 재생">처음부터 함께 재생</button><button type="button" id="pause" aria-label="전체 일시정지">전체 일시정지</button>
     <select id="audio" aria-label="소리를 재생할 영상"></select>
+    <button type="button" id="compareInfo" aria-expanded="false" aria-controls="players" hidden>정보</button>
   </div>
   <p class="viewer-status" id="viewerStatus" role="status"></p>
 </dialog>
@@ -168,11 +193,11 @@ const $=id=>document.getElementById(id);
 const esc=value=>String(value??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const base=value=>String(value||"").split(/[\\/]/).pop();
 const G={items:[],total:0,mode:"all",order:"newest",query:"",revision:"",selected:new Set(),loading:false,request:null,again:false,epoch:0,active:true,timer:null,searchTimer:null,busy:new Set(),deleteIds:[]};
-const PLAYER={entries:[],sizes:[],token:0,mediaToken:0,session:0,opener:null,overflow:"",navigating:false,swipe:null,ignoreClickUntil:0,infoOpen:false,galleryPosition:null,restorePosition:null};
+const PLAYER={entries:[],sizes:[],repeatHold:null,token:0,mediaToken:0,session:0,opener:null,overflow:"",navigating:false,swipe:null,ignoreClickUntil:0,infoOpen:false,galleryPosition:null,restorePosition:null};
 const REGEN={target:null,source:null,requestId:null,busy:false};
 const ACTIVITY={timer:null,clockTimer:null,clock:null,loading:false,states:new Map(),waiting:new Set(),ready:null};
 const REGEN_WAIT_KEY="h3simple.gallery.regeneration.waiting.v1";
-const PAGE=48,LORA_KEY="h3simple.loraOverlay.v1";
+const PAGE=48,MAX_PLAY_SELECTION=4,LORA_KEY="h3simple.loraOverlay.v1";
 const dateLabel=value=>new Date(value*1000).toLocaleString("ko-KR",{month:"numeric",day:"numeric",hour:"2-digit",minute:"2-digit",second:"2-digit",hourCycle:"h23"});
 function setStatus(message,error=false){$("status").textContent=message;$("status").classList.toggle("error",error);}
 async function api(url,body){
@@ -241,8 +266,8 @@ function showCompletedRegeneration(){
 function setCounts(counts){for(const [key,id] of [["all","countAll"],["favorites","countFavorites"],["trash","countTrash"]])$(id).textContent=String(counts[key]||0);}
 function selection(){
   const available=new Set(G.items.map(item=>item.id));for(const id of G.selected)if(!available.has(id))G.selected.delete(id);
-  $("grid").querySelectorAll("[data-pick]").forEach(input=>{input.checked=G.selected.has(input.dataset.pick);input.disabled=G.selected.size>=3&&!input.checked;input.closest(".tile").classList.toggle("selected",input.checked);});
-  $("playSelected").disabled=!G.selected.size;$("playSelected").textContent=`선택 재생 (${G.selected.size}/3)`;
+  $("grid").querySelectorAll("[data-pick]").forEach(input=>{input.checked=G.selected.has(input.dataset.pick);input.disabled=G.selected.size>=MAX_PLAY_SELECTION&&!input.checked;input.closest(".tile").classList.toggle("selected",input.checked);});
+  $("playSelected").disabled=!G.selected.size;$("playSelected").textContent=`선택 재생 (${G.selected.size}/${MAX_PLAY_SELECTION})`;
   $("clearSelected").hidden=!G.selected.size;$("trashSelected").hidden=!G.selected.size;$("trashSelected").textContent=G.mode==="trash"?"선택 복원":"선택 삭제";
   const bar=$("selectionBar"),active=G.selected.size>0,changed=bar.hidden===active;
   bar.hidden=!active;
@@ -333,6 +358,7 @@ function tileHtml(item){
     ${item.settings_bundle?'<div class="tile-meta">'+esc([item.batch_photo,item.settings_bundle].filter(Boolean).join(" · "))+'</div>':""}
     <details class="tile-more"><summary>영상 정보·작업</summary>
       <div class="tile-meta">${esc(meta)}</div><div class="tile-meta" title="${esc(base(item.model))}">${esc(base(item.model))}</div>
+      <div class="lora-info">${loraHtml(item)}</div>
       ${identifierHtml(item)}
       <div class="tile-actions"><a href="${videoUrl(item,true)}" download>다운로드</a><button type="button" class="danger" data-remove="${item.id}">${item.trashed?"복원":"삭제"}</button></div>
       ${REGEN.target?"":regenerate}
@@ -446,7 +472,13 @@ function loraHtml(item){
   if(!item.loras.length)return "LoRA 없음";
   return `LoRA ${item.loras.length}개`+item.loras.map(lora=>`<div class="lora-row"><span>${esc(base(lora.name).replace(/\.(safetensors|gguf)$/i,""))}</span><span>${esc(lora.strength??"?")}</span></div>`).join("");
 }
-function setLoras(enabled){document.body.classList.toggle("show-loras",!!enabled);if(PLAYER.entries.length)layoutViewer();}
+function setLoras(enabled,persist=false){
+  $("galleryLoraToggle").checked=!!enabled;
+  document.body.classList.toggle("show-loras",!!enabled);
+  if(persist){try{localStorage.setItem(LORA_KEY,enabled?"1":"0");}catch{}}
+  if(PLAYER.entries.length)layoutViewer();
+}
+$("galleryLoraToggle").onchange=()=>setLoras($("galleryLoraToggle").checked,true);
 function refreshPlayerLoras(){
   if(!$("viewer").open||!PLAYER.entries.length)return;
   const latest=new Map(G.items.map(item=>[item.id,item])),players=[...$("players").querySelectorAll("video")];let changed=false;
@@ -464,31 +496,96 @@ function layoutViewer(){
   const width=window.visualViewport?.width||window.innerWidth,height=window.visualViewport?.height||window.innerHeight;
   const entries=PLAYER.entries;if(!entries.length)return;
   const ratios=entries.map((item,index)=>{const size=PLAYER.sizes[index]||item;return Number(size.width)>0&&Number(size.height)>0?size.width/size.height:16/9;});
-  const columns=width<700?1:entries.length,ratio=columns===1?Math.min(...ratios):ratios.reduce((a,b)=>a+b,0);
-  const single=entries.length===1;
-  $("viewer").classList.toggle("immersive",single);$("viewer").classList.toggle("show-info",single&&PLAYER.infoOpen);
+  const viewer=$("viewer"),players=$("players");
+  const single=entries.length===1,compact=!single&&width<960;
+  const compactChanged=viewer.classList.contains("compact-compare")!==compact;
+  const portraitClips=ratios.filter(ratio=>ratio<1).length;
+  let columns=entries.length;
+  if(compact&&height>width)columns=portraitClips>=(entries.length===4?1:2)?2:1;
+  else if(compact&&entries.length===4&&portraitClips<3)columns=2;
+  viewer.classList.toggle("immersive",single);
+  viewer.classList.toggle("compact-compare",compact);
+  viewer.classList.toggle("compare-paired",compact&&columns===2&&entries.length===3);
+  viewer.classList.toggle("show-info",(single||compact)&&PLAYER.infoOpen);
+  if(viewer.open&&compactChanged)notifyViewerShell(single||compact);
   $("viewerInfo").setAttribute("aria-expanded",String(PLAYER.infoOpen));$("viewerInfo").textContent=PLAYER.infoOpen?"정보 접기":"정보·LoRA";
-  if(single){
-    $("viewer").style.setProperty("--viewer-width",Math.max(180,width-8)+"px");
-    $("viewer").style.setProperty("--viewer-height",Math.max(160,height-8)+"px");
-    $("players").style.gridTemplateColumns="minmax(0,1fr)";return;
+  $("compareInfo").hidden=!compact;
+  $("compareInfo").setAttribute("aria-expanded",String(compact&&PLAYER.infoOpen));
+  $("compareInfo").textContent=PLAYER.infoOpen?"접기":"정보";
+  $("replay").textContent=compact?"함께 재생":"처음부터 함께 재생";
+  $("pause").textContent=compact?"일시정지":"전체 일시정지";
+  if(single||compact){
+    viewer.style.setProperty("--viewer-width",Math.max(180,width-8)+"px");
+    viewer.style.setProperty("--viewer-height",Math.max(160,height-8)+"px");
+    players.style.gridTemplateColumns=columns===1?"minmax(0,1fr)":`repeat(${columns},minmax(0,1fr))`;
+    return;
   }
   const info=document.body.classList.contains("show-loras")?Math.max(...entries.map(item=>24+(item.loras?.length||0)*17)):0;
-  const panelWidth=Math.max(180,Math.min(width-16,entries.length===1?1100:1800,Math.max(120,height-150-info)*ratio+16+(columns-1)*8));
-  $("viewer").style.setProperty("--viewer-width",Math.floor(panelWidth)+"px");const minimum=Math.min(...ratios);
-  $("players").style.gridTemplateColumns=columns===1?"minmax(0,1fr)":ratios.map(value=>`minmax(0,${value/minimum}fr)`).join(" ");
+  const rangeHeight=window.H3VideoRange?.controlsHeight(players)??0;
+  const ratio=ratios.reduce((a,b)=>a+b,0);
+  const panelWidth=Math.max(180,Math.min(width-16,1800,Math.max(120,height-150-info-rangeHeight)*ratio+16+(columns-1)*8));
+  viewer.style.setProperty("--viewer-width",Math.floor(panelWidth)+"px");const minimum=Math.min(...ratios);
+  players.style.gridTemplateColumns=ratios.map(value=>`minmax(0,${value/minimum}fr)`).join(" ");
 }
 function audio(){const value=$("audio").value;$("players").querySelectorAll("video").forEach((video,index)=>video.muted=value==="none"||index!==Number(value));}
-function pause(){PLAYER.token++;$("players").querySelectorAll("video").forEach(video=>video.pause());}
+function cancelRepeatHold(){
+  const hold=PLAYER.repeatHold;
+  if(!hold)return;
+  PLAYER.repeatHold=null;
+  clearTimeout(hold.timer);
+  hold.video.onclick=hold.onclick;
+  hold.video.controls=hold.controls;
+  hold.video.classList.toggle("repeat-hold",false);
+}
+function pause(){cancelRepeatHold();PLAYER.token++;$("players").querySelectorAll("video").forEach(video=>video.pause());}
 async function replay(){
+  cancelRepeatHold();
   const token=++PLAYER.token,players=[...$("players").querySelectorAll("video")];audio();
-  players.forEach(video=>{video.pause();video.currentTime=0;});
+  players.forEach(video=>{video.pause();video.currentTime=window.H3VideoRange?.startTime(video)??0;});
   const results=await Promise.allSettled(players.map(video=>video.play()));
   if(token!==PLAYER.token||!$("viewer").open)return;
   $("viewerStatus").textContent=results.some(result=>result.status==="rejected")?"영상의 재생 버튼을 눌러 주세요.":"";
 }
 function releasePlayers(){
-  PLAYER.mediaToken++;pause();$("players").querySelectorAll("video").forEach(video=>{video.onloadedmetadata=null;video.onerror=null;video.removeAttribute("src");video.load();});$("players").replaceChildren();
+  PLAYER.mediaToken++;pause();$("players").querySelectorAll("video").forEach(video=>{window.H3VideoRange?.detach(video);video.onloadedmetadata=null;video.onerror=null;video.onended=video.onplay=video.onseeking=null;video.removeAttribute("src");video.load();});$("players").replaceChildren();
+}
+function applyGalleryPlayOrder(video){
+  cancelRepeatHold();
+  const mode=$("playOrder").value,token=PLAYER.mediaToken,range=window.H3VideoRange;
+  const immediate=PLAYER.entries.length!==1||mode==="instant";
+  if(range)range.wholeLoop(video,immediate);else video.loop=immediate;
+  video.onplay=video.onseeking=mode==="repeat"&&!immediate?cancelRepeatHold:null;
+  const current=()=>token===PLAYER.mediaToken&&video.isConnected&&G.active&&$("viewer").open&&$("playOrder").value===mode;
+  const finished=()=>current()&&video.ended&&!range?.active(video);
+  video.onended=immediate?null:()=>{
+    if(!finished())return;
+    if(mode!=="repeat")return moveViewer(mode==="forward"?1:-1,finished);
+    // Keep the last frame visible without the browser's replay overlay.
+    if(PLAYER.repeatHold)return;
+    const hold={video,controls:video.controls,onclick:video.onclick};
+    const restart=async()=>{
+      if(PLAYER.repeatHold!==hold)return;
+      cancelRepeatHold();
+      if(!finished()||document.hidden||PLAYER.navigating)return;
+      const playback=PLAYER.token;
+      try{
+        video.currentTime=0;
+        await video.play();
+      }catch{
+        if(current()&&playback===PLAYER.token)$("viewerStatus").textContent="영상의 재생 버튼을 눌러 주세요.";
+      }
+    };
+    PLAYER.repeatHold=hold;
+    hold.timer=setTimeout(restart,3000);
+    video.classList.toggle("repeat-hold",true);
+    video.controls=false;
+    video.onclick=event=>{
+      event.preventDefault();
+      event.stopPropagation();
+      if(event.detail!==0&&Date.now()<PLAYER.ignoreClickUntil)return;
+      return restart();
+    };
+  };
 }
 function renderPlayers(entries,sound=null){
   const startMuted=sound?!!sound.muted:isDefaultPlaybackMuted();
@@ -496,6 +593,7 @@ function renderPlayers(entries,sound=null){
   if(reuse){
     // Safari grants playback permission per element. Keep it when swiping.
     pause();const video=previous[0],item=entries[0],card=video.closest(".player");
+    window.H3VideoRange?.reset(video);
     video.parentElement.style.setProperty("--aspect",item.width&&item.height?item.width/item.height:16/9);
     card.querySelector(".lora-info").innerHTML=loraHtml(item);
     card.querySelector(".regeneration-control").innerHTML=regenerationButton(item);
@@ -503,12 +601,14 @@ function renderPlayers(entries,sound=null){
     const infoPane=card.querySelector(".player-meta");if(infoPane)infoPane.scrollTop=0;
   }else{
     releasePlayers();
-    $("players").innerHTML=entries.map((item,index)=>{const aspect=item.width&&item.height?item.width/item.height:16/9;return `<div class="player"><div class="stage" style="--aspect:${aspect}"><video controls loop playsinline preload="metadata" aria-label="영상 ${index+1}" src="${esc(videoUrl(item))}"></video></div><div class="player-meta"><div class="lora-info">${loraHtml(item)}</div><div class="identifier-info">${identifierHtml(item)}</div><div class="regeneration-control">${regenerationButton(item)}</div></div></div>`;}).join("");
+    $("players").innerHTML=entries.map((item,index)=>{const aspect=item.width&&item.height?item.width/item.height:16/9;return `<div class="player"><div class="stage" style="--aspect:${aspect}"><video controls playsinline preload="metadata" aria-label="영상 ${index+1}" src="${esc(videoUrl(item))}"></video></div><div class="player-meta"><div class="lora-info">${loraHtml(item)}</div><div class="identifier-info">${identifierHtml(item)}</div><div class="regeneration-control">${regenerationButton(item)}</div></div></div>`;}).join("");
   }
   PLAYER.entries=entries;PLAYER.sizes=[];PLAYER.swipe=null;const mediaToken=++PLAYER.mediaToken;
   $("audio").innerHTML=entries.map((_,index)=>`<option value="${index}">영상 ${index+1} 소리</option>`).join("")+`<option value="none">모두 음소거</option>`;$("audio").value=startMuted?"none":"0";$("viewerTools").hidden=entries.length===1;$("viewerStatus").textContent="";
   $("players").querySelectorAll("video").forEach((video,index)=>{
+    window.H3VideoRange?.attach(video,{after:video.parentElement,onLayout:layoutViewer});
     video.defaultMuted=startMuted;video.muted=startMuted||index>0;
+    applyGalleryPlayOrder(video);
     if(sound)video.volume=sound.volume;
     video.onloadedmetadata=()=>{if(mediaToken!==PLAYER.mediaToken||!video.isConnected||!video.videoWidth||!video.videoHeight)return;PLAYER.sizes[index]={width:video.videoWidth,height:video.videoHeight};video.parentElement.style.setProperty("--aspect",video.videoWidth+"/"+video.videoHeight);layoutViewer();};
     video.onerror=()=>{if(mediaToken===PLAYER.mediaToken&&video.isConnected)$("viewerStatus").textContent="영상을 불러오지 못했습니다.";};
@@ -518,26 +618,28 @@ function renderPlayers(entries,sound=null){
 }
 function openViewer(id){
   if(id&&!G.selected.has(id)){G.selected.clear();G.selected.add(id);selection();}
-  const entries=[...G.selected].map(key=>G.items.find(item=>item.id===key)).filter(Boolean);if(!entries.length||entries.length>3)return;
+  const entries=[...G.selected].map(key=>G.items.find(item=>item.id===key)).filter(Boolean);if(!entries.length||entries.length>MAX_PLAY_SELECTION)return;
   const galleryPosition=$("viewer").open?PLAYER.galleryPosition:{x:window.scrollX||0,y:window.scrollY||0};
   if($("viewer").open)closeViewer();PLAYER.galleryPosition=galleryPosition;PLAYER.restorePosition=null;PLAYER.session++;PLAYER.navigating=false;PLAYER.opener=document.activeElement;PLAYER.overflow=document.body.style.overflow;
   PLAYER.infoOpen=false;renderPlayers(entries);
-  layoutViewer();document.body.style.overflow="hidden";$("viewer").showModal();$("closeViewer").focus({preventScroll:true});notifyViewerShell(entries.length===1);replay();
+  document.body.style.overflow="hidden";$("viewer").showModal();layoutViewer();$("closeViewer").focus({preventScroll:true});notifyViewerShell(entries.length===1||$("viewer").classList.contains("compact-compare"));replay();
 }
 function closeViewer(){
-  if(!$("viewer").open)return;PLAYER.session++;PLAYER.navigating=false;PLAYER.swipe=null;PLAYER.ignoreClickUntil=0;releasePlayers();$("viewer").close();PLAYER.restorePosition={...PLAYER.galleryPosition,session:PLAYER.session};const sent=notifyViewerShell(false);if(sent){const session=PLAYER.session;setTimeout(()=>restoreGalleryPosition(session),200);}else restoreGalleryPosition(PLAYER.session);PLAYER.infoOpen=false;$("viewer").classList.toggle("immersive",false);$("viewer").classList.toggle("show-info",false);PLAYER.entries=[];PLAYER.sizes=[];updateViewerNavigation();document.body.style.overflow=PLAYER.overflow;if(G.active)PLAYER.opener?.focus({preventScroll:true});PLAYER.opener=null;setTimeout(showCompletedRegeneration,0);
+  if(!$("viewer").open)return;PLAYER.session++;PLAYER.navigating=false;PLAYER.swipe=null;PLAYER.ignoreClickUntil=0;releasePlayers();$("viewer").close();PLAYER.restorePosition={...PLAYER.galleryPosition,session:PLAYER.session};const sent=notifyViewerShell(false);if(sent){const session=PLAYER.session;setTimeout(()=>restoreGalleryPosition(session),200);}else restoreGalleryPosition(PLAYER.session);PLAYER.infoOpen=false;for(const name of ["immersive","compact-compare","compare-paired","show-info"])$("viewer").classList.toggle(name,false);PLAYER.entries=[];PLAYER.sizes=[];updateViewerNavigation();document.body.style.overflow=PLAYER.overflow;if(G.active)PLAYER.opener?.focus({preventScroll:true});PLAYER.opener=null;setTimeout(showCompletedRegeneration,0);
 }
 function updateViewerNavigation(){
   $("viewerNav").hidden=PLAYER.entries.length!==1;if(PLAYER.entries.length!==1)return;
   const index=G.items.findIndex(item=>item.id===PLAYER.entries[0].id);
+  $("playOrder").disabled=PLAYER.navigating;
   $("previousVideo").disabled=PLAYER.navigating||index<=0;
   $("nextVideo").disabled=PLAYER.navigating||index<0||index+1>=G.total;
   $("viewerPosition").textContent=index<0?"목록에서 제외된 영상":`${index+1} / ${G.total} · 좌우 이동 · ↓ 정보 · ↑ 닫기`;
 }
-async function moveViewer(direction){
+async function moveViewer(direction,stillWanted=()=>true){
   if(!$("viewer").open||PLAYER.entries.length!==1||PLAYER.navigating)return;
+  cancelRepeatHold();
   const id=PLAYER.entries[0].id,session=PLAYER.session,epoch=G.epoch;
-  const current=()=>$("viewer").open&&PLAYER.session===session&&G.epoch===epoch&&PLAYER.entries[0]?.id===id;
+  const current=()=>stillWanted()&&$("viewer").open&&PLAYER.session===session&&G.epoch===epoch&&PLAYER.entries[0]?.id===id;
   PLAYER.navigating=true;updateViewerNavigation();
   try{
     let index=G.items.findIndex(item=>item.id===id);if(index<0)return;
@@ -606,7 +708,7 @@ function endSwipe(event){
   if(swipe.axis||horizontal||upward||downward){if(event.cancelable)event.preventDefault();PLAYER.ignoreClickUntil=Date.now()+350;}
   if(upward){closeViewer();PLAYER.ignoreClickUntil=Date.now()+350;}else if(downward){PLAYER.infoOpen=true;layoutViewer();}else if(horizontal)moveViewer(dx<0?1:-1);
 }
-$("grid").onchange=event=>{const id=event.target.dataset.pick;if(!id)return;if(event.target.checked&&G.selected.size<3)G.selected.add(id);else G.selected.delete(id);selection();};
+$("grid").onchange=event=>{const id=event.target.dataset.pick;if(!id)return;if(event.target.checked&&G.selected.size<MAX_PLAY_SELECTION)G.selected.add(id);else G.selected.delete(id);selection();};
 $("grid").onclick=event=>{
   const button=event.target.closest("button");if(!button)return;
   if(button.dataset.copyIds)return copyIdsById(button.dataset.copyIds);
@@ -623,7 +725,18 @@ $("refresh").onclick=()=>{G.revision="";retryGalleryThumbnails(true);loadGallery
 $("clearSelected").onclick=()=>{G.selected.clear();selection();};$("trashSelected").onclick=()=>requestDelete([...G.selected]);
 $("cancelDelete").onclick=()=>$("deleteDialog").close();$("confirmDelete").onclick=()=>{const ids=G.deleteIds;G.deleteIds=[];$("deleteDialog").close();updateItems(ids,"trash");};
 $("closeViewer").onclick=closeViewer;$("replay").onclick=replay;$("pause").onclick=pause;$("audio").onchange=audio;
+const PLAY_ORDER_KEY="h3simple.gallery.playOrder.v1";
+let savedOrder;try{savedOrder=localStorage.getItem(PLAY_ORDER_KEY);}catch{}
+$("playOrder").value=["instant","forward","backward"].includes(savedOrder)?savedOrder:"repeat";
+$("playOrder").onchange=()=>{
+  const mode=$("playOrder").value;try{localStorage.setItem(PLAY_ORDER_KEY,mode);}catch{}
+  if(PLAYER.entries.length!==1||!$("viewer").open)return;
+  const video=$("players").querySelectorAll("video")[0],wasEnded=video.ended;
+  applyGalleryPlayOrder(video);
+  if(wasEnded){if(video.onended)video.onended();else replay();}
+};
 $("viewerInfo").onclick=()=>{PLAYER.infoOpen=!PLAYER.infoOpen;layoutViewer();};
+$("compareInfo").onclick=()=>{PLAYER.infoOpen=!PLAYER.infoOpen;layoutViewer();if(!PLAYER.infoOpen)$("players").scrollTop=0;};
 $("previousVideo").onclick=()=>moveViewer(-1);$("nextVideo").onclick=()=>moveViewer(1);
 $("players").addEventListener("touchstart",startSwipe,{passive:true});
 $("players").onclick=event=>{const button=event.target.closest("[data-regenerate],[data-copy-ids]");if(button?.dataset.copyIds)return copyIdsById(button.dataset.copyIds);if(button)chooseRegeneration(button.dataset.regenerate);};

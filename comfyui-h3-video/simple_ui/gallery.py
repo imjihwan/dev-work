@@ -128,8 +128,23 @@ class VideoGallery:
     def _source_version(name):
         return hashlib.sha256(("source-image-480-v1:" + name).encode()).hexdigest()
 
+    @staticmethod
+    def _recorded_loras(value):
+        if not isinstance(value, list):
+            return None
+        loras = []
+        for row in value:
+            if not isinstance(row, dict) or not isinstance(row.get("name"), str) or not row["name"].strip():
+                continue
+            lora = {"name": row["name"]}
+            strength = row.get("strength")
+            if type(strength) in (int, float) and math.isfinite(strength):
+                lora["strength"] = strength
+            loras.append(lora)
+        return None if value and not loras else loras
+
     def remember(self, entries):
-        """Save only the output-to-first-input link; never decode media or store prompts."""
+        """Save gallery metadata without reading media or storing prompts."""
         with self.lock:
             self._load_state()
             changed = False
@@ -148,6 +163,10 @@ class VideoGallery:
                 seconds=entry.get("generation_seconds")
                 if type(seconds) in (int,float) and math.isfinite(seconds) and seconds>=0 and flags.get("generation_seconds")!=seconds:
                     flags["generation_seconds"]=seconds;changed=True
+                loras = self._recorded_loras(entry.get("loras"))
+                if loras is not None and flags.get("loras") != loras:
+                    flags["loras"] = loras
+                    changed = True
                 if name and flags.get("source_image") != name:
                     flags["source_image"] = name
                     changed = True
@@ -198,7 +217,9 @@ class VideoGallery:
                 result.update(favorite=favorite, trashed=trash,
                               thumbnail=f"/api/gallery/thumbnail?id={identity}&v={self._source_version(source)}" if source else None,
                               thumbnail_kind="source", thumbnail_state="ready" if source else "missing")
-                result.update({key: details[key] for key in ("width", "height", "duration", "model", "steps", "seed", "loras", "settings_bundle", "batch_photo") if key in details})
+                result.update({key: details[key] for key in ("width", "height", "duration", "model", "steps", "seed", "settings_bundle", "batch_photo") if key in details})
+                if "loras" in flags:
+                    result["loras"] = flags["loras"]
                 seconds=details.get("generation_seconds",flags.get("generation_seconds"))
                 if type(seconds) in (int,float) and math.isfinite(seconds) and seconds>=0:result["generation_seconds"]=seconds
                 result["source_id"] = details.get("id") if details.get("mode") in ("REF2VA", "I2VA", "FL2VA") else None

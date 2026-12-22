@@ -73,6 +73,16 @@ class TimingTests(unittest.TestCase):
         self.env['_on_message']({'type':'progress','data':{'prompt_id':'synthetic','node':'n','value':1,'max':2}})
         self.assertEqual(self.env['PROGRESS']['synthetic']['generation_started_at'],1000)
 
+    def test_native_loop_sampler_progress_resolves_to_original_node(self):
+        self.env['PROGRESS']['synthetic'] = {'classes': {'sample': 'SamplerCustomAdvanced'}, 'pct': 15}
+        stage = MagicMock(return_value=(15, 82, '영상 생성'))
+        self.env['stage_of'] = stage
+        self.env['_on_message']({'type': 'progress', 'data': {
+            'prompt_id': 'synthetic', 'node': 'end.0.0.0_sample', 'value': 4, 'max': 8,
+        }})
+        stage.assert_called_once_with('SamplerCustomAdvanced')
+        self.assertEqual(self.env['PROGRESS']['synthetic']['pct'], 48.5)
+
     def test_start_event_resets_an_observed_or_previous_attempt_clock(self):
         self.env['PROGRESS']['synthetic']={'classes':{},'pct':80,'generation_started_at':10,'elapsed_estimated':True,'elapsed_only':True}
         self.row.update(generation_seconds=99,generation_finished_at=100)

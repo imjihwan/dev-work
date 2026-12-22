@@ -23,6 +23,7 @@ import production_assistant as P
 from bulk_progress import BulkProgress
 from production_chat import ProductionChat
 from story import StoryProjects
+from story_workflow import validate_continuation_prompt
 
 
 def control(ref='main:1',value='Original synthetic action.',type='textarea',**extra):
@@ -38,6 +39,48 @@ def plan(actions=None,reads=None,intent='execute'):
 
 
 class PlannerTests(unittest.TestCase):
+    def test_home_analysis_never_executes_model_edits(self):
+        for message in ("현재 프롬프트 분석해줘","현재프롭프트 분석해줘","프롬프트 검토해 줄래?"):
+            self.assertTrue(P.home_prompt_analysis(message))
+        for message in ("프롬프트 분석하고 수정해줘","대기열 상태 분석해줘","프롬프트 적용해줘"):
+            self.assertFalse(P.home_prompt_analysis(message))
+        req={**self.request,"message":"현재 프롬프트 분석해줘","provider":"deepseek"}
+        self.helper.deepseek.complete.side_effect=[plan([action()]),{"reply":"분석 결과입니다."}]
+        self.manager.queue_snapshot=MagicMock(side_effect=AssertionError("no queue access"))
+        self.manager._run(req,"synthetic",self.helper.cancel_event)
+        result=self.helper.job["production"]
+        self.assertEqual(result["reply"],"분석 결과입니다.")
+        self.assertEqual(result["intent"],"explain")
+        self.assertFalse(result["actions"] or result["auto_prompt"] or result["auto_eligible"])
+        self.assertTrue(self.helper.deepseek.complete.call_args.kwargs["analysis_only"])
+        self.read.assert_not_called()
+        self.writer.assert_not_called()
+
+    def test_deepseek_normalizes_types_but_keeps_original_guards(self):
+        req={"controls":[control(),control("main:2","4","number"),control("main:3","false","checkbox")],
+             "message":"Synthetic"}
+        compact=plan([{"kind":"set","target":"main:1","before":"Original","value":"New","args":{}},
+                      {"kind":"set","target":"main:2","before":4,"value":6},
+                      {"kind":"replace","target":"main:3","value":True}])
+        with self.assertRaisesRegex(ValueError,"변경안 형식"):P.validate_plan(compact,req)
+        clean=P.normalize_home_plan(compact,req)
+        result=P.validate_plan(clean,req)
+        self.assertEqual([a["value"] for a in result["actions"]],["New","6","true"])
+        self.assertTrue(all(set(a)==set(P.ACTION_SCHEMA["required"]) for a in result["actions"]))
+        for key in ("kind","target","before","value"):
+            bad={k:v for k,v in compact["actions"][0].items() if k!=key}
+            with self.assertRaises(P.HomePlanFormatError):P.normalize_home_plan(plan([bad]),req)
+        with self.assertRaises(P.InvalidEdit):
+            P.validate_plan(P.normalize_home_plan(plan([{**compact["actions"][0],"before":"wrong"}]),req),req)
+        with self.assertRaises(P.UnavailableTarget):
+            P.validate_plan(P.normalize_home_plan(plan([{**compact["actions"][0],"target":"main:100"}]),req),req)
+        with self.assertRaises(P.HomePlanFormatError):
+            P.normalize_home_plan(plan([{"kind":"api","path":"/api/generate"}]),req)
+        with self.assertRaises(ValueError):
+            P.validate_plan(P.normalize_home_plan(plan([{"kind":"api","path":"/not-allowed","args":{}}]),req),req)
+        read=P.normalize_home_plan(plan(reads=[{"path":"queue","args":{"limit":2}}]),req)
+        self.assertEqual(P.json_args(P.validate_plan(read,req)["reads"][0]["args"]),{"limit":2})
+
     def story_review(self,decision="accept",issues=None,question=""):
         return {"decision":decision,"intent_summary":"블록을 밀어 책상 가장자리에서 멈추는 영상",
                 "issues":issues or [],"question":question}
@@ -438,7 +481,7 @@ class PlannerTests(unittest.TestCase):
     def test_input_and_read_scrubbing_never_forward_media_or_unknown_properties(self):
         clean=P.validate_input({'message':'Explain','controls':[control()], 'images':['PRIVATE_PHOTO'],'tokens':'PRIVATE_TOKEN'})
         self.assertNotIn('PRIVATE',json.dumps(clean))
-        value=P.scrub({'prompt':'A synthetic block.','ui':{'f':{'summary':'Keep this text.'}},'images':['PRIVATE_PHOTO'],'video':{'filename':'PRIVATE_RESULT'},'nested':{'any':'data:image/png;base64,PRIVATE'}})
+        value=P.scrub({'prompt':'A synthetic block.','ui':{'f':{'summary':'Keep this text.'}},'images':['PRIVATE_PHOTO'],'source_images':['PRIVATE_ORIGINAL'],'video':{'filename':'PRIVATE_RESULT'},'nested':{'any':'data:image/png;base64,PRIVATE'}})
         self.assertEqual(value['prompt'],'A synthetic block.');self.assertNotIn('PRIVATE',json.dumps(value))
         for body in ({'message':'','controls':[]},{'message':'x','controls':[control(),control()]},{'message':'x','controls':[control(type='password')]}):
             with self.assertRaises(ValueError):P.validate_input(body)
@@ -483,6 +526,66 @@ class PlannerTests(unittest.TestCase):
         self.helper.grok.complete.assert_not_called()
         self.assertTrue(result["auto_prompt"])
         self.assertEqual([(a["target"],a["value"]) for a in result["actions"]],[("main:2",""),("main:3","")])
+
+    def test_main_guide_distinguishes_reference_and_later_state(self):
+        controls=[dict(control(),id="actionText"),dict(control(ref="main:2",value="Original frame color."),id="keep")]
+        request=P.validate_input({"message":"컵을 들고 이후 끝까지 유지하도록 바꿔줘","controls":controls,
+            "contexts":[{"page":"main","active_tab":True,"action_mode":"single","final_mode":"automatic"}]})
+        edit=action(kind="replace",before="",value="Pick up the cup and hold it through the last frame.")
+        result=self.run_fake([plan([edit])],request)["production"]
+        guide=self.helper.grok.complete.call_args.args[0]
+        for rule in ("original reference attributes", "triggering event", "retention_analysis", "detailed_description"):
+            self.assertIn(rule,guide)
+        self.assertEqual([a["target"] for a in result["actions"]],["main:1"])
+
+    def test_added_motion_targets_one_passage_and_preserves_next_beat(self):
+        original="Lift the cup with the right hand.\n\n[2.5s] Hold the cup still."
+        request=P.validate_input({"message":"컵을 들면서 가볍게 끄덕이는 동작만 넣어줘",
+            "controls":[dict(control(value=original),id="actionText")],
+            "contexts":[{"page":"main","active_tab":True,"action_mode":"single","final_mode":"automatic"}]})
+        edit=action(before="right hand.",value="right hand. Nod briefly during the lift.")
+        result=self.run_fake([plan([edit])],request)["production"]
+        guide=self.helper.grok.complete.call_args.args[0]
+        for system in (guide,P.STORY_MOTION_SYSTEM,P.STORY_DRAFT_SYSTEM):
+            self.assertIn("occupied hands",system)
+            self.assertIn("simplifying its preparation or extent first",system)
+        self.assertEqual(len(result["actions"]),1)
+        patch=result["actions"][0]
+        self.assertEqual(P.replacement(original,patch["before"],patch["value"]),
+            "Lift the cup with the right hand. Nod briefly during the lift.\n\n[2.5s] Hold the cup still.")
+
+    def test_conflicting_addition_can_leave_original_untouched_on_retry(self):
+        request=P.validate_input({"message":"동작에 같은 손으로 손 흔들기도 넣어줘",
+            "controls":[dict(control(value="Hold a cup in the right hand throughout."),id="actionText")]})
+        answer=dict(plan(intent="explain"),reply="오른손은 컵을 쥐고 있어요. 왼손을 쓸 수 있어요.")
+        instructions=[]
+        def respond(system,content,*args,**kwargs):
+            # The planner clears transient feedback after validating the response.
+            instructions.append(content.get("action_feedback",{}).get("instruction",""))
+            return answer
+        result=self.run_fake(respond,request)["production"]
+        self.assertEqual(result["actions"],[])
+        self.assertEqual(result["reply"],answer["reply"])
+        self.assertEqual(len(instructions),2)
+        self.assertIn("motion addition",instructions[1])
+
+    def test_unified_clear_preserves_shared_fields_and_audio(self):
+        controls=[dict(control(),id="actionText"),dict(control(ref="main:2"),id="sound"),dict(control(ref="main:3"),id="style")]
+        request=P.validate_input({"message":"영상 프롬프트를 비워줘","controls":controls})
+        self.assertEqual([a["target"] for a in P.clear_prompt_plan(request)["actions"]],["main:1"])
+
+    def test_new_copied_paragraph_is_repaired_before_any_edit(self):
+        shared="A stable camera remains at the same height."
+        controls=[dict(control(),id="actionText"),dict(control(ref="main:2",value=shared),id="style")]
+        request=P.validate_input({"message":"영상 프롬프트를 고쳐줘","controls":controls,
+            "contexts":[{"page":"main","active_tab":True,"action_mode":"single","final_mode":"automatic"}]})
+        repeated=action(kind="replace",before="",value=shared+"\n\nA block stops.")
+        unique=action(kind="replace",before="",value="A block stops.")
+        job=self.run_fake([plan([repeated]),plan([unique])],request)
+        self.assertEqual(job["production"]["actions"][0]["value"],"A block stops.")
+        self.assertEqual(self.helper.grok.complete.call_count,2)
+        request["message"]="카메라 지시를 반복해서 넣어줘"
+        self.assertEqual(P.validate_plan(plan([repeated]),request)["actions"][0]["value"],repeated["value"])
 
     def test_clear_follow_up_uses_previous_named_field(self):
         controls=[control(),dict(control(ref="main:2"),id="actionText"),dict(control(ref="main:3"),id="style")]
@@ -630,6 +733,27 @@ class PlannerTests(unittest.TestCase):
         self.manager.finish({'plan_id':pid,'index':0,'ok':False})
         with self.assertRaises(ValueError):self.manager.claim({'plan_id':pid,'index':1})
 
+    def test_batch_claim_allows_prompt_edits_once_and_requires_one_receipt(self):
+        controls=[control(),{**control(ref='main:2'),'id':'style'}]
+        request=P.validate_input({'message':'내용과 카메라를 수정해줘','controls':controls})
+        job=self.run_fake([plan([action(),action(target='main:2')])],request)
+        pid=job['production']['plan_id']
+        receipt={'plan_id':pid,'batch':True}
+        self.assertEqual(len(self.manager.claim(receipt)['actions']),2)
+        self.assertTrue(self.manager.claim(receipt)['already_claimed'])
+        with self.assertRaises(ValueError):self.manager.finish({'plan_id':pid,'index':0,'ok':True})
+        self.assertEqual(self.manager.finish({**receipt,'ok':True})['state'],'done')
+        self.assertEqual(self.manager.finish({**receipt,'ok':False})['state'],'done')
+        self.assertTrue(self.manager.claim({'plan_id':pid,'index':1})['already_claimed'])
+        self.writer.assert_not_called()
+
+    def test_batch_claim_rejects_plans_with_app_actions(self):
+        save=action(kind='api',path='/api/settings/save',args='{"name":"Synthetic"}')
+        job=self.run_fake([plan([action(),save])])
+        pid=job['production']['plan_id']
+        with self.assertRaises(ValueError):self.manager.claim({'plan_id':pid,'batch':True})
+        self.assertIsNotNone(self.manager.claim({'plan_id':pid,'index':0}).get('action'))
+
     def test_api_execution_rejects_modified_arguments_and_does_not_retry(self):
         request_action=dict(action(),kind='api',path='/api/settings/rename',target='',before='',value='',args='{"name":"Old","new_name":"New"}')
         job=self.run_fake([plan([request_action])]);pid=job['production']['plan_id'];self.manager.claim({'plan_id':pid,'index':0})
@@ -720,6 +844,25 @@ class PlannerTests(unittest.TestCase):
         self.helper.job={'id':'synthetic','state':'starting'}
         self.run_fake([plan(reads=[read],intent='explain'),plan(intent='explain')]);self.assertEqual(self.item.call_count,2)
 
+    def test_identical_reads_with_reordered_args_stop_after_one_correction(self):
+        def repeat(args):
+            return plan(reads=[{"path":"queue","args":args}],intent="explain")
+        first=repeat('{"limit":1,"offset":0}')
+        other=repeat('{ "offset": 0, "limit": 1 }')
+        job=self.run_fake([first,other,first,plan([action()])])
+        self.assertEqual(job["state"],"error")
+        self.assertIn("같은 조회",job["error"])
+        self.assertEqual(self.helper.grok.complete.call_count,3)
+        self.assertEqual(len(self.helper.grok.complete.call_args.args[1]["read_results"]),1)
+        self.writer.assert_not_called()
+
+    def test_cache_in_earlier_round_does_not_mask_expensive_continuation(self):
+        for cached in (0,1,100,999):
+            usage=P.PlannerUsage()
+            usage.record({"input_tokens":500,"cached_tokens":499},None)
+            usage.record({"input_tokens":1000,"cached_tokens":cached},None)
+            self.assertEqual(usage.continuation_grew(500),cached<500)
+
     def test_model_view_preserves_text_true_flags_and_original_request(self):
         original=control(value='  Exact synthetic action.\n\n  ',hidden=False)
         request=P.validate_input({'message':'Synthetic','controls':[original,dict(control(ref='main:2'),readonly=True)]})
@@ -733,6 +876,90 @@ class PlannerTests(unittest.TestCase):
         controls += [{**control(ref=f'main:{n+7}',value='',type='button'),'id':f'button-{n}'} for n in range(1100)]
         controls += [{**control(ref='story:1200',type='select',value='choice-0'),'id':'large-choice','page':'story','options':[{'value':f'choice-{n}','label':f'Synthetic choice {n} '+('X'*100)} for n in range(500)]}]
         return P.validate_input({'message':'동작만 수정하고 전체 반영해줘','controls':controls})
+
+    def test_short_addition_is_small_and_reversible_without_sending_the_queue(self):
+        controls=[dict(control(value="Current exact action."),id="actionText"),
+                  dict(control("main:2","Do not repeat me."),id="final"),
+                  dict(control("main:3","8",type="number"),id="duration")]
+        controls.extend(dict(control(f"main:{i}","",type="button"),id=f"row{i}",label="Synthetic unused list item") for i in range(4,254))
+        request=P.validate_input({"message":"끄덕임도 추가해줘","controls":controls,
+            "contexts":[{"page":"main","active_tab":True,"final_mode":"automatic","statuses":[{"text":"UNRELATED_STATUS"}]}]})
+        old="Prior reply.\n[이전 변경안 기록 · 입력에 반영됨]\n수정\n기존: "+"Z"*4000+"\n변경: "+"R"*3500
+        request["conversation"]=[{"role":"assistant","text":old},{"role":"user","text":"Keep the pace."}]
+        self.run_fake([plan(intent="explain")],request)
+        payload=self.helper.grok.complete.call_args.args[1]
+        self.assertNotIn("queue",payload)
+        self.assertLess(P.payload_size(payload),P.payload_size(request)//2)
+        serialized=json.dumps(payload)
+        for text in ("UNRELATED_STATUS","Do not repeat me.","Synthetic unused list item","Z"*200):
+            self.assertNotIn(text,serialized)
+        for text in ("Current exact action.","Prior reply.","Keep the pace.","duration"):
+            self.assertIn(text,serialized)
+        self.assertEqual(P.ui_controls_page(request,{"history_turn":0})["turn"]["text"],old)
+        with self.assertRaises(ValueError):P.ui_controls_page(request,{"history_turn":-1})
+        request["message"]="이전 프롬프트로 원복해줘"
+        self.assertEqual(P.model_request(request)["conversation"][0]["text"],old)
+        request["message"]="수정하고 대기열 전체에 적용해줘"
+        self.assertFalse(P.editor_request(request))
+        request["message"]="최종 프롬프트를 확인해줘"
+        self.assertIn("Do not repeat me.",json.dumps(P.model_request(request)))
+
+    def test_keep_settings_clause_is_local_but_app_operations_remain_available(self):
+        request=P.validate_input({"message":"모델 설정은 그대로 두고 동작만 바꿔줘",
+            "controls":[dict(control(),id="actionText"),dict(control("main:2","8",type="number"),id="steps"),
+                        dict(control("main:3","",type="button"),id="bulkEditAll")],
+            "contexts":[{"page":"main","active_tab":True}]})
+        self.assertTrue(P.editor_request(request))
+        view=P.model_request(request)
+        self.assertEqual(view["message"],request["message"])
+        self.assertEqual({c["id"] for c in view["controls"]},{"steps","actionText"})
+        for message in ("시드는 그대로 두고 동작 바꾼 뒤 대기열 전체에 적용해줘",
+                        "설정은 그대로 두고 동작 수정 후 저장해줘","모델 설정 바꾸고 동작도 바꿔줘"):
+            request["message"]=message
+            self.assertFalse(P.editor_request(request))
+            self.assertIn("bulkEditAll",str(P.model_request(request)))
+
+    def test_unseen_target_cannot_be_cleared_or_clicked_from_earlier_context(self):
+        request=P.validate_input({"message":"동작 확인해줘","controls":[control(),
+            control("main:2","",type="button")]})
+        for edit in (action(kind="replace",before="",value=""),
+                     action(kind="click",target="main:2",before="",value="")):
+            with self.assertRaises(P.InvalidEdit) as caught:
+                P.validate_plan(plan([edit]),request,set())
+            self.assertEqual(caught.exception.feedback["reason"],"read_full_input_with_ui_controls")
+            self.assertTrue(P.validate_plan(plan([edit]),request,{edit["target"]})["actions"])
+
+    def test_same_length_auto_final_change_invalidates_session_scope(self):
+        def state(value):
+            request=P.validate_input({"message":"동작 검토해줘","controls":[dict(control(),id="actionText"),
+                dict(control("main:2",value),id="final")],
+                "contexts":[{"page":"main","active_tab":True,"final_mode":"automatic"}]})
+            view=P.model_request(request)
+            return view,P.editor_scope(view,"high",request)
+        a,b=state("Alpha"),state("Bravo")
+        self.assertEqual(a[0],b[0])
+        self.assertNotEqual(a[1],b[1])
+
+    def test_editor_read_resumes_only_one_matching_turn_and_totals_metrics(self):
+        sid="11111111-1111-4111-8111-111111111111"
+        request=P.validate_input({"message":"동작만 고쳐줘","controls":[dict(control(),id="actionText"),
+            dict(control("main:2","Synthetic assembled final."),id="final")],
+            "contexts":[{"page":"main","active_tab":True,"final_mode":"automatic"}]})
+        def respond(system,content,schema,cancel,**kwargs):
+            resumed=kwargs.get("resume_id")
+            kwargs["on_usage"]({"input_tokens":550 if resumed else 500,"output_tokens":40,"cached_tokens":120,
+                "request_bytes":200,"resumed":bool(resumed)},sid)
+            if not resumed:
+                return plan(reads=[{"path":"ui_controls","args":'{"ids":["final"]}'}])
+            self.assertEqual(resumed,sid)
+            self.assertEqual(content["read_results"][0]["result"]["controls"][0]["value"],"Synthetic assembled final.")
+            self.assertNotIn("read_catalog",content)
+            return plan([action()])
+        job=self.run_fake(respond,request)
+        self.assertEqual(job["state"],"done")
+        self.assertEqual(job["usage"],{"calls":2,"reported":2,"input_tokens":1050,"output_tokens":80,
+                        "cached_tokens":240,"request_bytes":400,"resumed":1})
+        self.assertNotIn(sid,json.dumps(job))
 
     def test_large_screen_is_bounded_for_model_but_original_values_remain_readable(self):
         request=self.large_screen();raw=json.dumps(request,ensure_ascii=False);self.assertGreater(len(raw),240000)
@@ -767,10 +994,42 @@ class PlannerTests(unittest.TestCase):
 
     def test_unread_preview_cannot_be_rewritten_and_feedback_allows_a_targeted_read(self):
         request=self.large_screen();updated=action(kind='replace',target='main:3',before='',value='Revised synthetic action.')
-        read={'path':'ui_controls','args':'{"refs":["main:3"]}'}
-        job=self.run_fake([plan([updated]),plan(reads=[read]),plan([updated])],request)
-        self.assertEqual(job['state'],'done');self.assertEqual(self.helper.grok.complete.call_count,3)
+        def execute(system,payload,*args,**kwargs):
+            if payload.get('action_feedback'):
+                original=payload['read_results'][0]['result']['controls'][0]['value']
+                self.assertEqual(original,request['controls'][2]['value'])
+            return plan([updated])
+        job=self.run_fake(execute,request)
+        self.assertEqual(job['state'],'done');self.assertEqual(self.helper.grok.complete.call_count,2)
         self.assertEqual(job['production']['actions'][0]['before'],request['controls'][2]['value']);self.writer.assert_not_called()
+
+    def test_focused_edit_keeps_long_target_and_makes_other_controls_available_on_request(self):
+        request=self.large_screen()
+        request.update(message='통합 동작을 부드럽게 수정해줘',contexts=[{'page':'main','active_tab':True,'final_mode':'automatic'}])
+        view=P.model_request(request)
+        controls={control['id']:control for control in view['controls']}
+        self.assertEqual(controls['actionText']['value'],request['controls'][2]['value'])
+        self.assertTrue(controls['final']['value_omitted'])
+        self.assertNotIn('large-choice',controls)
+        self.assertEqual(P.ui_controls_page(request,{'ids':['large-choice']})['total'],1)
+        request['message']='카메라를 끝까지 고정해줘.'
+        view=P.model_request(request)
+        self.assertEqual(view['controls'][0]['id'],'style')
+        self.assertEqual(view['controls'][0]['value'],request['controls'][3]['value'])
+
+    def test_manual_prompt_edit_replans_against_final_without_discarding_other_text(self):
+        summary=control(value='The block moves quickly.')
+        final={**control(ref='main:2',value='The block moves quickly. Keep the taped marker visible.'),'id':'final'}
+        request=P.validate_input({'message':'동작을 천천히 바꿔줘','controls':[summary,final],
+                                  'contexts':[{'page':'main','active_tab':True,'final_mode':'manual'}]})
+        self.assertIsNone(P.clear_prompt_plan({**request,'message':'동작만 비워줘'}))
+        job=self.run_fake([plan([action(before='quickly',value='slowly')]),
+                           plan([action(target='main:2',before='quickly',value='slowly')])],request)
+        self.assertEqual(job['state'],'done')
+        planned,=job['production']['actions']
+        self.assertEqual(planned['target'],'main:2')
+        self.assertEqual(P.replacement(final['value'],planned['before'],planned['value']),
+                         'The block moves slowly. Keep the taped marker visible.')
 
     def test_large_pending_proposal_has_retrievable_full_new_text(self):
         request=self.large_screen();new='Revised synthetic scene. '*2500
@@ -785,8 +1044,9 @@ class PlannerTests(unittest.TestCase):
         handler=next(item for item in source.body if isinstance(item,ast.ClassDef) and item.name=='H')
         post=next(item for item in handler.body if isinstance(item,ast.FunctionDef) and item.name=='do_POST')
         paths={item.value for item in ast.walk(post) if isinstance(item,ast.Constant) and isinstance(item.value,str) and item.value.startswith('/api/')}
-        # Character-swap forms accept original media and are submitted from their own tab.
-        manual = {'/api/character-swap/', '/api/character-swap/video', '/api/character-swap/generate'}
+        # Media upload and nested AI calls are confined to their own tabs.
+        manual = {'/api/images/', '/api/images/generate', '/api/images/refine', '/api/character-swap/', '/api/character-swap/video', '/api/character-swap/preview',
+                  '/api/character-swap/generate', '/api/character-swap/request', '/api/loras/install'}
         paths-={'/api/ui-state', *manual};paths={path for path in paths if not path.startswith('/api/production-assistant/')}
         self.assertTrue(paths<=P.WRITES.keys())
         self.assertFalse(manual & P.WRITES.keys())
@@ -807,6 +1067,7 @@ class NativeBridgeTests(unittest.TestCase):
         self.replace=MagicMock(return_value={'prompt_verified':True})
         self.env={'json':json,'hashlib':hashlib,'time':__import__('time'),'urllib':urllib,'comfy':comfy,'HLOCK':threading.Lock(),'PLOCK':threading.Lock(),'QUEUE_EDIT_LOCK':threading.Lock(),'HIST_DB':self.db,'PROGRESS':{'b':{'pct':12}},'DIRECTOR':'director','PRODUCTION_READS':P.READS,'PRODUCTION_WRITES':P.WRITES,'_status':lambda pid,queue:{'state':'unknown'},'hist_result':MagicMock(),'replace_queued_prompt':self.replace,'_save_json':MagicMock(),'HIST':'SYNTHETIC','PORT':8190}
         self.env['BULK_PROGRESS']=BulkProgress()
+        self.env['validate_continuation_prompt']=validate_continuation_prompt
         source=ast.parse((SOURCE/'server.py').read_text(encoding='utf-8-sig'));functions=[item for item in source.body if isinstance(item,ast.FunctionDef) and (item.name.startswith('production_') or item.name=='commit_bulk_history')]
         exec(compile(ast.Module(body=functions,type_ignores=[]),'<synthetic native bridge>','exec'),self.env)
         from types import SimpleNamespace
@@ -836,8 +1097,24 @@ class NativeBridgeTests(unittest.TestCase):
     def assert_mirrors(self,graph,text):
         d=graph['director']['inputs'];b=json.loads(d['builder_state']);tl=json.loads(d['timeline_data'])
         self.assertEqual(d['prompt'],text);self.assertEqual(b['simple_prompt'],text);self.assertEqual(b['prompt_mode'],'simple')
-        self.assertEqual(tl['builder_state']['simple_prompt'],text);self.assertEqual(tl['resolved_prompt'],text);self.assertEqual(tl['continuity']['continuation_prompt'],text)
+        self.assertEqual(tl['builder_state']['simple_prompt'],text);self.assertEqual(tl['resolved_prompt'],text);self.assertEqual(tl['continuity']['continuation_prompt'],'')
         self.assertEqual(b['unchanged'],'KEEP');self.assertEqual(tl['continuity']['keep'],'KEEP');self.assertEqual(tl['items'],[{'synthetic_reference':'KEEP'}])
+
+    def test_queue_prompt_update_respects_continuation_limit_only_with_a_source(self):
+        self.with_builder()
+        edit = self.env['production_prompt_graph']
+        oversized = 'Synthetic action. ' * 3000
+        self.assert_mirrors(edit(self.graph, oversized), oversized)
+        director = self.graph['director']['inputs']
+        timeline = json.loads(director['timeline_data'])
+        timeline['continuity'].update(version=3, source_kind='video', source_video_id='synthetic-parent')
+        director['timeline_data'] = json.dumps(timeline)
+        with self.assertRaisesRegex(ValueError, '50,000자'):
+            edit(self.graph, oversized)
+        generated = edit(self.graph, 'The block continues sliding.')
+        continuation = json.loads(generated['director']['inputs']['timeline_data'])['continuity']
+        self.assertEqual(continuation['continuation_prompt'], 'The block continues sliding.')
+        self.assertEqual(continuation['source_video_id'], 'synthetic-parent')
 
     def test_repeated_whole_queue_apply_updates_actual_dasiwa_builder_and_all_mirrors(self):
         self.with_builder()

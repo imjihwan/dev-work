@@ -151,6 +151,19 @@ class GalleryTests(unittest.TestCase):
         restored=MODULE.VideoGallery(self.output,self.home)
         self.assertEqual(restored.list()['items'][0]['generation_seconds'],85.123)
 
+    def test_lora_metadata_remains_after_history_is_removed(self):
+        self.video("video/test.mp4")
+        video = {"filename": "test.mp4", "subfolder": "video", "type": "output"}
+        loras = [{"name": "synthetic.safetensors", "strength": 0.3}]
+        entry = {"video": video, "loras": [{**loras[0], "prompt": "synthetic prompt"}]}
+        first = self.gallery.list(metadata=[entry])["items"][0]
+        self.assertEqual(first["loras"], loras)
+
+        restored = MODULE.VideoGallery(self.output, self.home)
+        self.assertEqual(restored.list()["items"][0]["loras"], loras)
+        self.assertEqual(restored.list(metadata=[{"video": video}])["items"][0]["loras"], loras)
+        self.assertEqual(restored.list(metadata=[{"video": video, "loras": []}])["items"][0]["loras"], [])
+
     def test_favorites_trash_and_restore_persist_without_touching_files(self):
         path = self.video()
         original = (path.read_bytes(), path.stat().st_mtime_ns)

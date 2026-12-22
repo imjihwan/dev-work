@@ -47,6 +47,7 @@ class RegenerationTests(unittest.TestCase):
         self.env.update(HIST_DB=self.history, HLOCK=threading.Lock(), PLOCK=threading.Lock(), QUEUE_EDIT_LOCK=threading.Lock(),
                         GALLERY_REGENERATE_LOCK=threading.Lock(), CLIENT_ID="synthetic-client", PROGRESS={}, time=time, re=re,
                         urllib=urllib, Image=Image, ImageOps=ImageOps, io=io, comfy=self.comfy, upload=self.upload, hist_add=lambda entries: self.history.extend(copy.deepcopy(entries)),
+                        card_for=lambda kind, name: {"auto": {"h3": name == "source-lora" or kind == "model"}},
                         object_options=lambda kind, field: ["synthetic-model", "source-model"] if kind=="UNETLoader" else ["source-lora"])
         self.request = {"target_id": "target", "source_id": "source", "request_id": "synthetic-request-0001"}
 

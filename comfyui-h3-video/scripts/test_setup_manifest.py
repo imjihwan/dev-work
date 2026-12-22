@@ -30,7 +30,7 @@ def ui_sources():
     for path in UI.iterdir():
         if not path.is_file() or path.name in STATE_FILES or path.suffix == ".tmp":
             continue
-        if path.suffix in (".py", ".html", ".js", ".bat") or path.name.endswith(".seed.json") or path.name in (
+        if path.suffix in (".py", ".html", ".js", ".css", ".bat") or path.name.endswith(".seed.json") or path.name in (
             "template_api.json", "character_swap_api.json", "head_swap_api.json", "character_swap_license.txt"
         ):
             names.add(path.name)
@@ -62,7 +62,7 @@ class SetupManifestTests(unittest.TestCase):
                         self.assertIn(local, copied, f"{path.name} 이(가) 불러오는 {local} 이 설치 복사 목록에 없다")
         server = (UI / "server.py").read_text(encoding="utf-8-sig")
         for page in UI.glob("*.html"):
-            for source in re.findall(r'<script\s+src="/([^"]+)"', page.read_text(encoding="utf-8-sig")):
+            for source in re.findall(r'(?:<script\s+src|<link\s+rel="stylesheet"\s+href)="/([^"]+)"', page.read_text(encoding="utf-8-sig")):
                 # 서버가 그 주소로 내보내는 실제 파일(예: /production-assistant.js → production_assistant.js)
                 served = re.search(r'u\.path == "/%s":\s*\n\s*self\._page\(os\.path\.join\(HERE,"([^"]+)"\)' % re.escape(source), server)
                 self.assertIsNotNone(served, f"{page.name} 이(가) 불러오는 /{source} 를 서버가 내보내지 않는다")

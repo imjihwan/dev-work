@@ -13,16 +13,19 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from functools import lru_cache
 
 from PIL import Image, ImageOps
-from prompt_helper import PromptHelper
+from prompt_helper import PromptHelper, available_memory, CLOUD_ENGINES
 from bulk_progress import BulkProgress
 from queue_bulk import BuildCache, QueueBulkEditor
 from production_chat import ProductionChat
 from production_assistant import ProductionAssistant, READS as PRODUCTION_READS, WRITES as PRODUCTION_WRITES
 from local_translate import LocalTranslator, TranslationBusy
 from story import StoryProjects
+from story_workflow import validate_continuation_prompt
 from story_vision import StoryEndingAnalyzer
 from gallery import VideoGallery
 import character_swap
+import image_studio
+import lora_library
 
 BULK_PROGRESS = BulkProgress()
 
@@ -61,6 +64,7 @@ PRESETS = os.path.join(HERE, "presets.json")
 OUTPUT = os.path.join(ROOT, "output")
 GALLERY = VideoGallery(OUTPUT, os.path.join(HERE, "gallery_data"), thumbnailer=lambda name: input_thumbnail(name, 480))
 MODELS = os.path.join(ROOT, "models")
+LORA_GUIDES = lora_library.library(MODELS)
 DIRECTOR, SEED, SAVE = "2730", "2739", "2568"
 LOADERS = ("1512:2586", "1512:2588")      # Director 의 fl2va_model / ref2va_model 입력(선택된 모드 쪽만 실제로 불러옴)
 SCHED, SAMPLER, SHIFT, LORA = "1512:2590", "1512:2598", "1512:2692", "2678"
@@ -695,11 +699,10 @@ def delete_history(req):
                 ids = list(dict.fromkeys(e["id"] for e in HIST_DB if e.get("state") in states))
             else:
                 ids = list(dict.fromkeys(e["id"] for e in HIST_DB if req.get("all") or e["id"] in requested))
-            links = [{**{key: e[key] for key in ("video", "images", "generation_seconds") if key in e},
+            links = [{**{key: e[key] for key in ("video", "images", "generation_seconds", "loras") if key in e},
                       "regenerated": bool(e.get("regenerated") or (e.get("ui") or {}).get("regeneration"))}
                      for e in HIST_DB if e["id"] in ids and e.get("video")]
-        # Preserve the first-input association before removing its last history record.
-        # No image/video decoding, and no prompts or generation settings are copied.
+        # Preserve gallery metadata before removing its history record.
         if links:
             GALLERY.remember(links)
         if ids and states is None:
@@ -757,7 +760,7 @@ def hist_result(pid, st):
                     e.update(timing)
                     _save_json(HIST, HIST_DB)
                 if e.get("video"):
-                    changed = {key: e[key] for key in ("video", "images", "regenerated", "generation_seconds") if key in e}
+                    changed = {key: e[key] for key in ("video", "images", "regenerated", "generation_seconds", "loras") if key in e}
                     changed["regenerated"] = bool(e.get("regenerated") or (e.get("ui") or {}).get("regeneration"))
                 break
     if changed is not None:
@@ -786,6 +789,10 @@ def object_options(cls, field):
 
 def resolve(kind, name):
     rel = name.replace("\\", os.sep).replace("/", os.sep)
+    if kind == "lora" and os.sep in rel:
+        mounted = lora_library.mounted_file(MODELS, LORA_GUIDES, rel)
+        if mounted:
+            return mounted
     for d in DIRS[kind]:
         base = os.path.realpath(os.path.join(MODELS, d))
         p = os.path.realpath(os.path.join(base, rel))
@@ -803,6 +810,7 @@ def st_header(path):
 
 
 _H3_MODS = None
+_H3_SHAPES = {}
 
 
 def _norm_mod(k):
@@ -826,6 +834,7 @@ def h3_modules():
                         except Exception:  # noqa: BLE001
                             continue
                         if "audio_patch_proj.weight" in h:
+                            _H3_SHAPES.update(lora_library.shapes(h))
                             mods = {_norm_mod(k) for k in h if k != "__metadata__"}
                             break
                 if mods:
@@ -895,8 +904,7 @@ def analyze(kind, name):
         ref = h3_modules()
         mods = {_norm_mod(k) for k in keys}
         hit = len(mods & ref) / max(1, len(mods)) if ref else 0
-        base = " ".join(str(v) for v in meta.values())[:2000].lower()
-        a["h3"] = hit >= 0.6 or "minimax-h3" in base or "minimax_h3" in base
+        a["h3"] = lora_library.inspect_video(h, name, _H3_SHAPES)
         a["match"] = round(hit, 2)
         a["turbo"] = "turbo" in low or "distill" in low
         if not a["h3"]:
@@ -970,6 +978,8 @@ def fetch_worker():
                     "base_model": v.get("baseModel"), "trained_words": v.get("trainedWords") or [],
                     "url": f"https://civitai.com/models/{mid}?modelVersionId={v.get('id')}" if mid else "",
                     "description": text[:6000], "suggest": _suggest(text, kind)}
+            if kind == "lora":
+                info.update(lora_library.public_details(v))
             with CLOCK:
                 CARD_DB[kind].setdefault(name, {})["civitai"] = info
                 _save_json(CARDS, CARD_DB)
@@ -1017,6 +1027,11 @@ def card_for(kind, name):
         card = CARD_DB[kind].setdefault(name, {})
         path = resolve(kind, name)
         stamp = [os.path.getsize(path), int(os.path.getmtime(path))] if path else None
+        if kind=="lora" and path:
+            stamp[1]=os.stat(path).st_mtime_ns
+        previous=card.get("stamp")
+        if kind=="lora" and previous and stamp and previous==[stamp[0],int(os.path.getmtime(path))]:
+            card["civitai_stamp"]=stamp
         if card.get("stamp") != stamp or "auto" not in card:
             card["auto"] = analyze(kind, name)
             card["stamp"] = stamp
@@ -1028,6 +1043,8 @@ def card_for(kind, name):
                "fetch": FETCH.get((kind, name), {"state": "idle"})}
         out.pop("stamp", None)
         out.pop("civitai_stamp", None)
+        if kind=="lora":
+            out["guide"]=lora_library.describe(LORA_GUIDES,out,path)
         return out
 
 
@@ -1075,7 +1092,7 @@ H3_SAMPLING_NOTES = {
 
 
 def catalog():
-    models = object_options("UNETLoader", "unet_name")
+    models = [n for n in object_options("UNETLoader", "unet_name") if n != "flux-2-klein-4b.safetensors"]
     loras = object_options("LoraLoaderModelOnly", "lora_name")
     out = {"models": [card_for("model", n) for n in models], "loras": [card_for("lora", n) for n in loras],
            "samplers": [name for name in object_options("KSamplerSelect", "sampler_name") if not h3_sampler_broken(name)],
@@ -1085,8 +1102,11 @@ def catalog():
            "capabilities": {"queue_edit": True, "bulk_edit": True, "bulk_edit_all": True, "photo_sequence": True, "photo_reference_pool": True, "saved_settings": True, "settings_variants": True, "restart_running": True, "priority_queue": True,
                             "speed_modes": speed_modes_available(), "eros_sla": eros_sla_available(),
                             "upscale_modes": upscale_modes_available(), "face_crop_max": face_crop_max()}}
-    # 작은 LoRA 는 처음 보면 Civitai 정보를 자동으로 가져온다(큰 본체 모델은 버튼으로)
+    out["loras"] = [c for c in out["loras"] if lora_library.is_video(c)]
+    # Known local entries already have a pinned source. Avoid hashing large files again.
     for c in out["loras"]:
+        if c["guide"]["url"]:
+            continue
         if "civitai" not in c and c["fetch"]["state"] == "idle" and (c["auto"].get("size_gb") or 99) < 4:
             queue_fetch("lora", c["name"])
             c["fetch"] = FETCH[("lora", c["name"])]
@@ -1427,6 +1447,13 @@ def build_and_queue(req, reference=None, prepare_only=False, queue_first=False, 
     if not need[0] <= len(imgs) <= need[1]:
         raise ValueError({"REF2VA": "사진은 1~9장 넣어 주세요.", "FL2VA": "첫·끝 프레임 사진 2장이 필요합니다.",
                           "I2VA": "첫 프레임 사진 1장이 필요합니다."}[mode])
+    # Limit only the auxiliary slots, never the set of rotating originals.
+    aux_limit = req.get("sequence_aux_limit", 8)
+    if type(aux_limit) is not int or aux_limit not in (2, 8) or (aux_limit != 8 and not sequence):
+        raise ValueError("순차 등록의 보조 사진 수를 확인해 주세요.")
+    if sequence and aux_limit < len(imgs) - 1 and any(
+            int(n) > aux_limit + 1 for n in re.findall(r"<\s*picture\s*(\d+)\s*>", text, re.I)):
+        raise ValueError("프롬프트가 보조 범위 밖의 사진을 지정합니다. 추가 옵션에서 보조 사진을 전체로 바꿔 주세요.")
     duration = float(req.get("duration") or 5)
     if not 1 <= duration <= 15:
         raise ValueError("길이는 1~15초 사이로 정해 주세요(H3 최대 15초).")
@@ -1524,8 +1551,17 @@ def build_and_queue(req, reference=None, prepare_only=False, queue_first=False, 
     for x in loras:
         if x["name"] not in known:
             raise ValueError(f"LoRA 파일이 목록에 없습니다: {x['name']}")
-        if cached(("lora",x["name"]),lambda:card_for("lora", x["name"]))["auto"].get("h3") is False:
+        lora_card = cached(("lora",x["name"]),lambda:card_for("lora", x["name"]))
+        if lora_card["auto"].get("h3") is not True:
             raise ValueError(f"H3 용이 아닌 LoRA 입니다: {x['name']}")
+        guide = lora_card.get("guide") or {}
+        if guide:
+            if not lora_library.is_video(lora_card):
+                raise ValueError(f"일반 영상용 LoRA가 아닙니다. {x['name']}")
+            if guide.get("profile") and guide["profile"] != mc["auto"].get("profile"):
+                raise ValueError(f"선택한 모델과 LoRA 전용 버전이 맞지 않습니다. {x['name']}")
+            if guide.get("modes") and ("FL2VA" if mode=="I2VA" else mode) not in guide["modes"]:
+                raise ValueError(f"현재 영상 생성 방식과 맞지 않는 LoRA입니다. {x['name']}")
         rows.append({"on": True, "lora": x["name"], "str": float(x.get("strength", 1)), "vs": 1, "as": 1})
     rows += [{"on": True, "lora": "None", "str": 1, "vs": 1, "as": 1}] * (LORA_SLOTS - len(rows))
     p[LORA]["inputs"]["stack_data"] = json.dumps(rows)
@@ -1591,6 +1627,11 @@ def build_and_queue(req, reference=None, prepare_only=False, queue_first=False, 
     w, h = canvas(aspect, resolution, sizes[0])
 
     d = p[DIRECTOR]["inputs"]
+    original_names = list(names)
+    if reference:
+        stored = reference["entry"].get("source_images")
+        if isinstance(stored,list) and len(stored)==len(names) and stored[0]==names[0]:
+            original_names = list(stored)
     if face_mode and not sequence:
         items = [items[0]] + face_items[1:]
         names = [item["value"] for item in items]
@@ -1602,11 +1643,11 @@ def build_and_queue(req, reference=None, prepare_only=False, queue_first=False, 
                             input_scaling="Auto" if mode=="REF2VA" else "Fill and crop")
     bs = json.loads(d["builder_state"])
     bs.update(duration=duration, mode=mode)
+    tl["continuity"].update(continuation_prompt="", idea="")
 
     def set_prompt(job_text):
         tl["builder_state"]["simple_prompt"] = job_text
         tl["resolved_prompt"] = job_text
-        tl["continuity"]["continuation_prompt"] = job_text
         bs.update(simple_prompt=job_text)
         d.update(prompt=job_text, timeline_data=json.dumps(tl, ensure_ascii=False), builder_state=json.dumps(bs, ensure_ascii=False))
 
@@ -1652,6 +1693,7 @@ def build_and_queue(req, reference=None, prepare_only=False, queue_first=False, 
                "loras": [{"name": x["name"], "strength": float(x.get("strength", 1))} for x in loras],
                "aspect": j.get("actual_aspect",aspect), "requested_aspect":aspect,"protect_person":protect_person,"framing_fallback":j.get("framing_fallback",False), "resolution": resolution, "duration": duration, "width": j["width"], "height": j["height"],
                "count": count, "anchor": anchor, "prompt": text, "images": j["images"], "ref_area": j.get("ref_area"), "face_side": j.get("face_side"),
+               **({"source_images":j["source_images"]} if "source_images" in j else {}),
                "sequence_index": j["sequence_index"], "ui": req.get("ui")} for j in done]
 
     def reference_area(job_items, job_w, job_h):
@@ -1667,7 +1709,8 @@ def build_and_queue(req, reference=None, prepare_only=False, queue_first=False, 
     priority_number = None
     try:
         for index, s in enumerate(seeds):
-            job_names = names[index:] + names[:index] if sequence else names
+            job_names = names
+            job_sources = original_names
             job_w, job_h = canvas(aspect, resolution, sizes[index] if sequence else sizes[0])
             actual_aspect,fallback=aspect,False
             if protect_person:
@@ -1675,26 +1718,36 @@ def build_and_queue(req, reference=None, prepare_only=False, queue_first=False, 
             d.update(width=job_w,height=job_h)
             tl["resolution"]["aspect"]=actual_aspect
             # Bounds are metadata on original files, not replacement/cropped photos.
-            if not sequence:tl["items"]=items
+            if sequence:
+                order = [(index + offset) % len(items) for offset in range(min(len(items), 1 + aux_limit))]
+                job_sources = [original_names[i] for i in order]
+                rotated = [items[index]] + [(face_items[i] if face_mode else items[i]) for i in order[1:]]
+                job_names = [item["value"] for item in rotated]
+                tl["items"] = [dict(item, slot=i, order=i, start=i) for i, item in enumerate(rotated)]
+            else:
+                tl["items"] = items
+            if anchor:
+                p[ANCHOR_IMG]["inputs"]["image"] = job_sources[0]
             set_prompt(text.replace(FACE_SIDE_TOKEN,(face_side_for(index if sequence else 0) or {}).get("used","right")))
             if sequence:
-                order = list(range(index, len(items))) + list(range(index))
-                rotated = [items[index]] + [(face_items[i] if face_mode else items[i]) for i in order[1:]]
-                job_names = [item['value'] for item in rotated]
-                tl["items"] = [dict(item, slot=i, order=i, start=i) for i, item in enumerate(rotated)]
-                d.update(width=job_w, height=job_h)
-                set_prompt(text.replace(FACE_SIDE_TOKEN, (face_side_for(index) or {}).get("used", "right")))
-                if anchor:
-                    p[ANCHOR_IMG]["inputs"]["image"] = job_names[0]
+                # Check the serialized Director input before sending this job.
+                sent = json.loads(d["timeline_data"])["items"]
+                if (sent[0]["value"] != job_sources[0] or job_names[0] != job_sources[0]
+                        or [item["slot"] for item in sent] != list(range(len(job_names)))
+                        or (anchor and (p[ANCHOR_IMG]["inputs"]["image"] != job_sources[0]
+                                        or p[ANCHOR]["inputs"]["frame_idx"] != 0
+                                        or p[GUIDER]["inputs"]["conditioning"] != [ANCHOR,0]))):
+                    raise ValueError("사진 1과 첫 장면의 원본 연결을 확인할 수 없어 등록을 중단했습니다.")
+            source_info = {"source_images":list(job_sources)} if job_sources != job_names else {}
             p[SEED]["inputs"]["seed_value"] = s
             if upscale:
                 p[globals()["UPSCALE"]]["inputs"]["seed"] = s
             if prepare_only:
                 if count != 1 or edit_id and not reference:
                     raise ValueError("별도 워크플로 준비는 한 편씩 진행합니다.")
-                prepared = {"prompt":p,"images":list(names),"width":job_w,"height":job_h,"seed":s}
+                prepared = {"prompt":p,"images":list(job_names),"width":job_w,"height":job_h,"seed":s}
                 if edit_id:
-                    job = {"id":edit_id,"seed":s,"width":job_w,"height":job_h,"model":model,"steps":steps,
+                    job = {**source_info,"id":edit_id,"seed":s,"width":job_w,"height":job_h,"model":model,"steps":steps,
                            "anchor":anchor,"face_side":face_side_for(0),"images":list(names),"ref_area":reference_area(tl["items"],job_w,job_h),"actual_aspect":actual_aspect,"framing_fallback":fallback,
                            "sequence_index":reference["entry"].get("sequence_index")}
                     entry = make_entries([job])[0]
@@ -1713,7 +1766,7 @@ def build_and_queue(req, reference=None, prepare_only=False, queue_first=False, 
                 raise ValueError(json.dumps(r["node_errors"], ensure_ascii=False)[:500])
             with PLOCK:
                 PROGRESS.setdefault(r["prompt_id"],{"pct":0.0,"label":"대기"})["classes"]=classes
-            jobs.append({"id": r["prompt_id"], "seed": s, "width": job_w, "height": job_h,
+            jobs.append({**source_info,"id": r["prompt_id"], "seed": s, "width": job_w, "height": job_h,
                          "model": model, "steps": steps, "anchor": anchor, "actual_aspect":actual_aspect,"framing_fallback":fallback,"prompt_verified": bool(edit_id and r.get("prompt_verified")), "face_side": face_side_for(index if sequence else 0),
                          "images": list(job_names), "ref_area": reference_area(tl["items"], job_w, job_h),
                          "sequence_index": index + 1 if sequence else reference["entry"].get("sequence_index") if reference else None})
@@ -1737,6 +1790,8 @@ def build_and_queue(req, reference=None, prepare_only=False, queue_first=False, 
                 HIST_DB.append(entry)
             else:
                 entries[0]["t"] = entry["t"]
+                if "source_images" not in entries[0] and entry.get("images") != entries[0]["images"]:
+                    entry.pop("source_images",None)
                 entry.update(entries[0])
             entry["edited_at"] = now
             entry.pop("t_end", None)
@@ -2144,36 +2199,184 @@ def video_of(entry):
 
 def character_swap_models(mode="body"):
     with comfy("/object_info", timeout=20) as response:
-        return character_swap.model_names(json.load(response), mode)
+        info = json.load(response)
+    installed, missing = character_swap.model_names(info, mode)
+    missing.extend(sorted({"VideoTrim", "MaskToImage", "ImageToMask"} - info.keys()))
+    return installed, missing
 
 
-def queue_character_swap(body):
-    options = character_swap.settings(body)
-    source = character_swap.video_path(ROOT, body.get("source")).name
-    image = body.get("reference")
-    if not isinstance(image, str) or not image.startswith("data:image/"):
-        raise ValueError("교체할 인물 사진을 선택해 주세요.")
+SWAP_REQUESTS = os.path.join(HERE, "character-swap-requests.json")
+SWAP_REQUEST_LOCK = threading.Lock()
+SWAP_ACTIVE = set()
+
+
+def swap_request_id(value):
+    if not isinstance(value, str) or not re.fullmatch(
+            r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", value):
+        raise ValueError("캐릭터 스왑 요청 번호가 올바르지 않습니다.")
+    return value
+
+
+def swap_record(request_id, **updates):
+    with SWAP_REQUEST_LOCK:
+        records = _load_json(SWAP_REQUESTS, {}, strict=True)
+        row = records.get(request_id)
+        if row is not None and updates:
+            row.update(updates)
+            _save_json(SWAP_REQUESTS, records)
+        return row
+
+
+def swap_preview_context(source, options):
+    return hashlib.sha256(json.dumps([source, *(options[key] for key in
+                         ("mode", "resolution", "start", "subject"))], ensure_ascii=False).encode()).hexdigest()
+
+
+def swap_ticket(request_id, record):
+    return {"id": request_id, **{key: record[key] for key in ("phase", "kind", "mode", "seed", "error") if key in record}}
+
+
+def swap_request_status(request_id):
+    request_id = swap_request_id(request_id)
+    row = swap_record(request_id)
+    if row is None:
+        return {"id": request_id, "phase": "missing"}
+    if row["phase"] == "preparing":
+        with SWAP_REQUEST_LOCK:
+            preparing = request_id in SWAP_ACTIVE
+        if not preparing:
+            row = swap_record(request_id)
+            if row["phase"] == "preparing":
+                row = swap_record(request_id, phase="failed", error="준비 도중 화면 서버가 다시 시작됐습니다. 다시 시도해 주세요.")
+    if row["phase"] == "sending":
+        state = _status(request_id)
+        if state["state"] in ("queued", "running", "done", "error"):
+            row = swap_record(request_id, phase="accepted")
+        elif time.time() - row["sent_at"] > 180:
+            return {**swap_ticket(request_id, row), "phase": "uncertain"}
+    return swap_ticket(request_id, row)
+
+
+def swap_preview_status(request_id):
+    ticket = swap_request_status(request_id)
+    if ticket.get("kind") != "preview" or ticket["phase"] != "accepted":
+        return ticket
+    state = _status(request_id)
+    if state["state"] not in ("done", "error"):
+        return {**ticket, "state": state["state"], "position": state.get("position")}
+    with comfy("/history/" + request_id) as response:
+        entry = json.load(response).get(request_id) or {}
+    frames = character_swap.preview_files(entry, "preview_frame")
+    masks = character_swap.preview_files(entry, "preview_masks")
+    if not frames or not masks or state["state"] == "error":
+        return {**ticket, "state": "error", "error": "대상 후보를 확인하지 못했습니다. 영상에서 대상이 보이는 시작 위치를 고르거나 대상 설명을 바꿔 보세요."}
+    return {**ticket, "state": "done", "frame": frames[0], "masks": masks}
+
+
+def swap_selected_mask(body, context):
+    preview_id = swap_request_id(body.get("preview_id"))
+    row = swap_record(preview_id)
+    if not row or row["kind"] != "preview" or row["context"] != context:
+        raise ValueError("현재 원본과 시작 위치로 교체 대상을 다시 확인해 주세요.")
+    preview = swap_preview_status(preview_id)
+    index = body.get("candidate")
+    if preview.get("state") != "done" or type(index) is not int or not 0 <= index < len(preview["masks"]):
+        raise ValueError("미리보기에서 교체할 인물을 골라 주세요.")
+    mask = preview["masks"][index]
     try:
-        raw = base64.b64decode(image.split(",", 1)[1], validate=True)
-        raw, extension, _ = upright_photo(raw)
-    except (IndexError, OSError, ValueError):
-        raise ValueError("참조 사진을 읽을 수 없습니다. JPEG, PNG 또는 WebP를 올려 주세요.") from None
-    installed, missing = character_swap_models(options["mode"])
-    if missing:
-        raise ValueError("캐릭터 스왑에 필요한 항목을 찾지 못했습니다: " + ", ".join(missing))
-    graph = character_swap.build(source, upload(raw, extension), options, installed)
-    with QUEUE_EDIT_LOCK:
-        with comfy("/prompt", json.dumps({"prompt": graph, "client_id": CLIENT_ID}).encode(),
-                   {"Content-Type": "application/json"}) as response:
-            result = json.load(response)
-    if result.get("node_errors"):
-        raise ValueError(json.dumps(result["node_errors"], ensure_ascii=False)[:600])
-    pid = result["prompt_id"]
-    with PLOCK:
-        PROGRESS.setdefault(pid, {"pct": 0.0, "label": "대기"})["classes"] = {
-            key: node["class_type"] for key, node in graph.items()
-        }
-    return {"id": pid, "seed": str(options["seed"]), "mode": options["mode"]}
+        with comfy("/view?" + urllib.parse.urlencode(mask)) as response:
+            raw = response.read(4 * 1024**2 + 1)
+    except urllib.error.HTTPError as error:
+        if error.code == 404:
+            raise ValueError("대상 미리보기가 만료됐습니다. 다시 확인해 주세요.") from None
+        raise
+    if len(raw) > 4 * 1024**2 or not raw.startswith(b"\x89PNG\r\n\x1a\n"):
+        raise ValueError("선택한 대상 마스크를 읽지 못했습니다. 대상을 다시 확인해 주세요.")
+    return upload(raw, "png")
+
+
+def swap_references(body):
+    images = body.get("references", [body.get("reference")])
+    if not isinstance(images, list) or not 1 <= len(images) <= character_swap.MAX_REFERENCES:
+        raise ValueError("참조 사진을 1~9장 선택해 주세요.")
+    decoded, size = [], 0
+    for image in images:
+        if not isinstance(image, str) or not re.match(r"data:image/(?:jpeg|png|webp);base64,", image, re.I):
+            raise ValueError("참조 사진은 JPEG, PNG 또는 WebP로 올려 주세요.")
+        try:
+            raw = base64.b64decode(image.split(",", 1)[1], validate=True)
+            size += len(raw)
+            raw, extension, _ = upright_photo(raw)
+        except (OSError, ValueError):
+            raise ValueError("참조 사진을 읽을 수 없습니다. JPEG, PNG 또는 WebP를 올려 주세요.") from None
+        if size > character_swap.REFERENCE_LIMIT:
+            raise ValueError("참조 사진은 모두 합쳐 20MiB 이하로 올려 주세요.")
+        decoded.append((raw, extension))
+    return [upload(raw, extension) for raw, extension in decoded]
+
+
+def queue_character_swap(body, kind="generate"):
+    options = character_swap.settings(body)
+    request_id = swap_request_id(body.get("request_id", str(uuid.uuid4())))
+    source = body.get("source")
+    context = swap_preview_context(source, options)
+    fingerprint = hashlib.sha256(json.dumps([kind, body], sort_keys=True, ensure_ascii=True).encode()).hexdigest()
+    row = {"phase": "preparing", "kind": kind, "mode": options["mode"], "seed": str(options["seed"]),
+           "context": context, "fingerprint": fingerprint}
+    with SWAP_REQUEST_LOCK:
+        records = _load_json(SWAP_REQUESTS, {}, strict=True)
+        previous = records.get(request_id)
+        if previous:
+            if previous["fingerprint"] != fingerprint:
+                raise ValueError("이 요청 번호로 이미 다른 설정을 보냈습니다. 새로 요청해 주세요.")
+            return swap_ticket(request_id, previous)
+        records[request_id] = row
+        _save_json(SWAP_REQUESTS, records)
+        SWAP_ACTIVE.add(request_id)
+    sending = False
+    try:
+        path = character_swap.video_path(ROOT, source)
+        original_duration = character_swap.check_video(path)
+        installed, missing = character_swap_models(options["mode"])
+        if missing:
+            raise ValueError("캐릭터 스왑에 필요한 항목을 찾지 못했습니다: " + ", ".join(missing))
+        if kind == "preview":
+            if original_duration is not None and options["start"] >= original_duration:
+                raise ValueError("시작 위치를 원본 영상 길이 안에서 골라 주세요.")
+            graph = character_swap.preview_graph(path.name, options, installed)
+            outputs = ["preview_frame", "preview_masks"]
+        else:
+            try:
+                free_bytes = available_memory()
+            except (AttributeError, OSError, RuntimeError):
+                free_bytes = 16 * 1024**3
+            plan = character_swap.preflight(original_duration, options, free_bytes)
+            selected = swap_selected_mask(body, context) if body.get("request_id") is not None else None
+            graph = character_swap.build(path.name, swap_references(body), options, installed,
+                                         selected_mask=selected, seconds=plan["seconds"])
+            outputs = ["save"]
+        payload = {"prompt": graph, "client_id": CLIENT_ID, "prompt_id": request_id, "partial_execution_targets": outputs}
+        with QUEUE_EDIT_LOCK:
+            swap_record(request_id, phase="sending", sent_at=time.time())
+            sending = True
+            with comfy("/prompt", json.dumps(payload).encode(), {"Content-Type": "application/json"}) as response:
+                received = json.load(response)
+        if received.get("prompt_id") != request_id:
+            raise ValueError("ComfyUI 응답에서 이 요청 번호를 확인하지 못했습니다.")
+        with PLOCK:
+            PROGRESS.setdefault(request_id, {"pct": 0.0, "label": "대기"})["classes"] = {
+                key: node["class_type"] for key, node in graph.items()
+            }
+        return swap_ticket(request_id, swap_record(request_id, phase="accepted"))
+    except Exception as error:
+        if sending and not (isinstance(error, urllib.error.HTTPError) and error.code < 500):
+            return swap_ticket(request_id, row | {"phase": "sending"})
+        message = comfy_rejection(error) if isinstance(error, urllib.error.HTTPError) else H._error_text(error)
+        swap_record(request_id, phase="failed", error=message)
+        raise ValueError(message) from None
+    finally:
+        with SWAP_REQUEST_LOCK:
+            SWAP_ACTIVE.discard(request_id)
 
 
 def status(pid):
@@ -2433,8 +2636,15 @@ def production_prompt_graph(graph,text):
         embedded.update(prompt_mode="simple",simple_prompt=text)
         timeline.update(builder_state=embedded,resolved_prompt=text)
         if "continuity" in timeline:
-            if not isinstance(timeline["continuity"],dict):raise ValueError("프롬프트 구성 정보 형식을 확인해 주세요.")
-            timeline["continuity"]["continuation_prompt"]=text
+            continuation=timeline["continuity"]
+            if not isinstance(continuation,dict):raise ValueError("프롬프트 구성 정보 형식을 확인해 주세요.")
+            source_key="source_video_id" if continuation.get("source_kind")=="video" else "source_id"
+            continuing=bool(continuation.get(source_key)) if int(continuation.get("version",2))>=3 else continuation.get("operation")=="continue"
+            if continuing:
+                validate_continuation_prompt(text)
+                continuation["continuation_prompt"]=text
+            else:
+                continuation.update(continuation_prompt="",idea="")
         d["timeline_data"]=json.dumps(timeline,ensure_ascii=False)
     override=d.get("external_prompt_overwrite")
     if override and not isinstance(override,str):raise ValueError("연결된 외부 프롬프트 입력은 이 방식으로 수정할 수 없습니다.")
@@ -2842,22 +3052,51 @@ class H(BaseHTTPRequestHandler):
             if u.path in ("/","/story","/gallery"):
                 source=INDEX if u.path=="/" else os.path.join(HERE,"story.html" if u.path=="/story" else "gallery.html")
                 self._page(source, "text/html; charset=utf-8")
+            elif u.path == "/image-studio":
+                self._page(os.path.join(HERE,"image_studio.html"), "text/html; charset=utf-8")
+            elif u.path == "/api/images/ready":
+                self._json({"missing":image_studio.missing(ROOT)})
+            elif u.path == "/api/images/status":
+                self._json(image_studio.status(ROOT, q.get("id"), comfy))
+            elif u.path == "/api/images/result":
+                data = image_studio.result(ROOT, q.get("id"), q.get("index"))
+                self.send_response(200)
+                self.send_header("Content-Type", "image/png")
+                self.send_header("Cache-Control", "private, no-store")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
             elif u.path == "/character-swap":
                 self._page(os.path.join(HERE, "character_swap.html"), "text/html; charset=utf-8")
             elif u.path == "/api/character-swap/ready":
                 mode = character_swap.swap_mode(q.get("mode", "body"))
                 _, missing = character_swap_models(mode)
-                self._json({"ready": not missing, "missing": missing, "default_prompt": character_swap.DEFAULT_PROMPTS[mode]})
+                self._json({"ready": not missing, "missing": missing, "default_prompt": character_swap.DEFAULT_PROMPTS[mode],
+                            "reference_limit": character_swap.MAX_REFERENCES})
+            elif u.path == "/api/character-swap/request":
+                self._json(swap_request_status(q.get("id")))
+            elif u.path == "/api/character-swap/preview":
+                self._json(swap_preview_status(q.get("id")))
             elif u.path == "/bulk-progress.js":
                 self._page(os.path.join(HERE,"bulk-progress.js"), "text/javascript; charset=utf-8")
             elif u.path == "/queue-pause.js":
                 self._page(os.path.join(HERE,"queue-pause.js"), "text/javascript; charset=utf-8")
             elif u.path == "/production-assistant.js":
                 self._page(os.path.join(HERE,"production_assistant.js"), "text/javascript; charset=utf-8")
+            elif u.path == "/lora-library.js":
+                self._page(os.path.join(HERE,"lora-library.js"), "text/javascript; charset=utf-8")
+            elif u.path == "/lora-library.css":
+                self._page(os.path.join(HERE,"lora-library.css"), "text/css; charset=utf-8")
+            elif u.path == "/video-range.js":
+                self._page(os.path.join(HERE,"video-range.js"), "text/javascript; charset=utf-8")
+            elif u.path == "/video-range.css":
+                self._page(os.path.join(HERE,"video-range.css"), "text/css; charset=utf-8")
             elif u.path == "/api/production-assistant/conversation":
                 self._json(PRODUCTION_ASSISTANT.conversation(revision=q.get("revision"),session=q.get("session")))
             elif u.path == "/api/production-assistant/status":
-                self._json(PROMPT_HELPER.status(q.get("id")))
+                state = (PRODUCTION_ASSISTANT.resume_proposal(q.get("id"), q["proposal"])
+                         if "proposal" in q else PROMPT_HELPER.status(q.get("id")))
+                self._json(state)
             elif u.path == "/api/queue/bulk-progress":
                 self._json(BULK_PROGRESS.snapshot())
             elif u.path == "/api/queue/pause":
@@ -2981,22 +3220,47 @@ class H(BaseHTTPRequestHandler):
                 self._json({"error":"영상 서버 재시작 중입니다. 대기열 복구가 끝난 뒤 다시 시도해 주세요."}, 503)
                 return
             n = int(self.headers.get("Content-Length") or 0)
+            if self.path == "/api/loras/install":
+                self.close_connection=True
+                if (self.client_address[0] not in ("127.0.0.1","::1") or not self.headers.get("X-H3-Lora")
+                        or not re.fullmatch(r"(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?", self.headers.get("Host",""), re.I)):
+                    self._json({"error":"파일 설치는 이 PC에서 127.0.0.1로 접속해 주세요."},403)
+                    return
+                self.connection.settimeout(90)
+                h3_modules()
+                name=lora_library.install(MODELS,LORA_GUIDES,self.rfile,n,
+                    urllib.parse.unquote(self.headers["X-H3-Lora"]),st_header,_H3_SHAPES)
+                self._json({"ok":True,"name":name})
+                return
+            if self.path.startswith("/api/images/"):
+                limit = image_studio.MAX_BODY if self.path == "/api/images/generate" else 128*1024
+                if not 0 < n <= limit:
+                    self.close_connection = True
+                    self._json({"error":"사진이나 요청이 너무 큽니다. 크기를 줄여 주세요."},413)
+                    return
             if self.path.startswith("/api/character-swap/"):
                 request = urllib.parse.urlparse(self.path)
+                self.connection.settimeout(60)
                 if request.path == "/api/character-swap/video":
                     self.close_connection = True
                     query = dict(urllib.parse.parse_qsl(request.query))
-                    self.connection.settimeout(60)
                     name = character_swap.store_video(ROOT, self.rfile, n, query.get("ext"))
-                    self._json({"source": name})
+                    duration = character_swap.check_video(character_swap.video_path(ROOT, name))
+                    self._json({"source": name, "duration": duration})
                     return
                 if n <= 0 or n > character_swap.FORM_LIMIT:
                     self.close_connection = True
-                    self._json({"error": "참조 사진은 20MiB 이하로 올려 주세요."}, 413)
+                    self._json({"error": "참조 사진은 모두 합쳐 20MiB 이하로 올려 주세요."}, 413)
                     return
             body = json.loads(self.rfile.read(n) or b"{}")
-            if self.path == "/api/character-swap/generate":
+            if self.path == "/api/images/generate":
+                self._json(image_studio.generate(ROOT, body, upload, comfy))
+            elif self.path == "/api/images/refine":
+                self._json(image_studio.refine(body, PROMPT_HELPER.deepseek))
+            elif self.path == "/api/character-swap/generate":
                 self._json(queue_character_swap(body))
+            elif self.path == "/api/character-swap/preview":
+                self._json(queue_character_swap(body, "preview"))
             elif self.path == "/api/photo-references":
                 self._json(prepare_photo_reference(body))
             elif self.path == "/api/photo-references/release":
@@ -3029,7 +3293,7 @@ class H(BaseHTTPRequestHandler):
                 except TranslationBusy as error:
                     self._json({"error": str(error), "busy": True}, 409)
             elif self.path == "/api/prompt-helper/start":
-                if body.get("engine") != "grok": TRANSLATOR.pause()
+                if body.get("engine") not in CLOUD_ENGINES: TRANSLATOR.pause()
                 self._json(PROMPT_HELPER.start(body))
             elif self.path == "/api/prompt-helper/cancel":
                 self._json(PROMPT_HELPER.cancel(body.get("id")))
@@ -3073,8 +3337,10 @@ class H(BaseHTTPRequestHandler):
                 if kind not in DIRS or not resolve(kind, name or ""):
                     raise ValueError("목록에 없는 파일입니다.")
                 allowed = {"model": ("steps", "sampler", "scheduler", "shift_video", "shift_audio"),
-                           "lora": ("strength", "steps", "trigger")}[kind]
+                           "lora": ("strength", "steps", "trigger", "summary")}[kind]
                 vals = {k: body["values"][k] for k in allowed if k in (body.get("values") or {})}
+                if "summary" in vals:
+                    vals["summary"] = str(vals["summary"]).strip()[:220]
                 if "trigger" in vals:   # LoRA 트리거 단어(쉼표로 여러 개). 빈 값이면 지움
                     vals["trigger"] = ", ".join(w.strip() for w in str(vals["trigger"])[:200].split(",") if w.strip())
                 with CLOCK:

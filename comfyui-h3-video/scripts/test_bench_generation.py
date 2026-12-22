@@ -69,9 +69,8 @@ class GraphTests(unittest.TestCase):
         builder = json.loads(director['builder_state'])
         text = director['prompt']
         self.assertTrue(text.startswith('integrated_multimodal_description:'))
-        # 화면 서버가 채우는 프롬프트 사본 네 곳이 모두 같은 글이어야 Director 가 엇갈린 문구를 쓰지 않는다
-        self.assertEqual({timeline['builder_state']['simple_prompt'], timeline['resolved_prompt'],
-                          timeline['continuity']['continuation_prompt'], builder['simple_prompt']}, {text})
+        self.assertEqual({timeline['builder_state']['simple_prompt'], timeline['resolved_prompt'], builder['simple_prompt']}, {text})
+        self.assertEqual(timeline['continuity']['continuation_prompt'], '')
         self.assertEqual(timeline['items'], [])
         self.assertEqual(graph[B.SCHED]['inputs']['model'], [B.SHIFT, 0])
         self.assertEqual((graph[B.SCHED]['inputs']['steps'], graph[B.SAMPLER]['inputs']['sampler_name']), (6, 'lcm'))

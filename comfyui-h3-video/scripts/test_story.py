@@ -427,6 +427,21 @@ class StoryTests(unittest.TestCase):
         self.assertAlmostEqual(visible_seconds(5,0),124/24)
         self.assertAlmostEqual(visible_seconds(15,1),357/24)
 
+    def test_continuation_length_errors_identify_clip_and_section(self):
+        d = definition()
+        clip = d['clips'][0]
+        clip['draft']['shots'] = [['0', 'x' * 50_001]]
+        prompt = compose_prompt(d['common'], clip, 0, d['boundaries'])
+        opening = continuation_graph(graph(), 'synthetic', 0, None, prompt)
+        director = opening[DIRECTOR]['inputs']
+        self.assertEqual(director['external_prompt_overwrite'], prompt)
+        self.assertEqual(json.loads(director['timeline_data'])['continuity']['continuation_prompt'], '')
+        with self.assertRaisesRegex(ValueError, '2편.*50,000자'):
+            compose_prompt(d['common'], clip, 1, d['boundaries'])
+        clip['draft']['shots'] = [['0', 'x' * 12_001]]
+        with self.assertRaisesRegex(ValueError, '2편.*장면별 동작.*12,000자'):
+            compose_prompt(d['common'], clip, 1, d['boundaries'])
+
     def test_shared_continuity_notes_survive_save_and_every_clip_prompt(self):
         d=definition();notes='The blue cup stays in the left hand; the table remains to the right.'
         d['common']['continuity_notes']=notes

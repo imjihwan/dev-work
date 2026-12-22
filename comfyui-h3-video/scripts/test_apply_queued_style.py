@@ -63,6 +63,16 @@ class StyleTests(unittest.TestCase):
         for preserved in ("Synthetic identity.", "Synthetic action.", "Keep synthetic clothing.", "A synthetic movement.", "Synthetic sound."):
             self.assertIn(preserved, body["prompt"])
 
+    def test_legacy_style_update_clears_obsolete_continuation_copy(self):
+        director = self.item[2][self.env['DIRECTOR']]['inputs']
+        timeline = json.loads(director['timeline_data'])
+        timeline['continuity']['continuation_prompt'] = self.text
+        director['timeline_data'] = json.dumps(timeline)
+        body, expected = helper.prepare(self.entry, self.item, self.new, self.env)
+        updated = expected[self.env['DIRECTOR']]['inputs']
+        self.assertEqual(updated['prompt'], body['prompt'])
+        self.assertEqual(json.loads(updated['timeline_data'])['continuity']['continuation_prompt'], '')
+
     def test_manual_final_edits_outside_style_are_kept(self):
         manual = self.text.replace("A synthetic movement.", "A manually edited synthetic movement.")
         self.item[2] = helper.patch_graph(self.item[2], self.env["DIRECTOR"], self.text, manual)

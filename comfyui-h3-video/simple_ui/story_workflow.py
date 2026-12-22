@@ -9,6 +9,37 @@ CLIP_SECONDS = 5
 MIN_CLIPS, MAX_CLIPS = 2, 24
 OVERLAP_FRAMES = 39
 DIRECTOR, GUIDE, GUIDER, SAVE = "2730", "1512:2701", "1512:2592", "2568"
+CONTINUATION_MAX_CHARS = 50_000
+CONTINUATION_SECTION_MAX_CHARS = 12_000
+CONTINUATION_FIELDS = {
+    "subject_definitions": "인물·대상",
+    "summary": "요약",
+    "retention_analysis": "유지 조건·공통 연결 메모",
+    "detailed_description": "장면별 동작·카메라·연결 상태",
+    "soundscape": "소리",
+    "music": "음악",
+}
+CONTINUATION_HEADINGS = re.compile(
+    r"^[ \t]*(subject_definitions|summary|retention_analysis|detailed_description|(?:overall_)?soundscape|(?:non_diegetic_)?music)[ \t]*:[ \t]*",
+    re.IGNORECASE | re.MULTILINE,
+)
+
+
+def validate_continuation_prompt(prompt, index=None):
+    label = f"{index + 1}편 이어 만들기" if index is not None else "이어 만들기"
+    text = prompt.strip()
+    if len(text) > CONTINUATION_MAX_CHARS:
+        raise ValueError(f"{label} 프롬프트가 {len(text):,}자입니다. 전체 {CONTINUATION_MAX_CHARS:,}자 이내로 줄여 주세요.")
+    headings = list(CONTINUATION_HEADINGS.finditer(text))
+    keys = [heading[1].lower().removeprefix("overall_").removeprefix("non_diegetic_") for heading in headings]
+    if len(keys) != 6 or len(set(keys)) != 6 or text[:headings[0].start()].strip():
+        return
+    for i, (key, heading) in enumerate(zip(keys, headings)):
+        end = headings[i + 1].start() if i + 1 < len(headings) else len(text)
+        count = len(text[heading.end():end].strip())
+        if count > CONTINUATION_SECTION_MAX_CHARS:
+            raise ValueError(f"{label}의 ‘{CONTINUATION_FIELDS[key]}’가 {count:,}자입니다. "
+                             f"{CONTINUATION_SECTION_MAX_CHARS:,}자 이내로 줄여 주세요.")
 
 
 def clip_seconds(clip):
@@ -110,12 +141,16 @@ def compose_prompt(common, clip, index, boundaries, context_frames=None, *, obse
         text=re.sub(r"(?:\bthe\s+)?<\s*Picture\s*\d+\s*>","the preceding video",text,flags=re.I)
         text=re.sub(r"(?:the\s+)?\{\{face_side\}\}\s+side","the side established in the preceding video",text,flags=re.I)
         text=text.replace("{{face_side}}","the direction already established on screen")
+    if index:
+        validate_continuation_prompt(text, index)
     return text
 
 
 def continuation_graph(prepared, session, index, parent, prompt, seconds=CLIP_SECONDS, *,
                        context_frames=None, include_photos=False):
     seconds = clip_seconds({"duration": seconds})
+    if index:
+        validate_continuation_prompt(prompt, index)
     graph = copy.deepcopy(prepared)
     required = {"DaSiWaH3ContinuitySegmentPrepare", "DaSiWaH3ContinuitySegmentDecode", "DaSiWaH3ContinuityPublish"}
     if not required.issubset({node["class_type"] for node in graph.values()}):
@@ -130,7 +165,7 @@ def continuation_graph(prepared, session, index, parent, prompt, seconds=CLIP_SE
         "source_kind":"checkpoint","source_id":parent or "","source_video_id":"",
         "use_references":index==0 or include_photos,"output_mode":"segment",
         "overlap_frames":context_frames if context_frames is not None else overlap_frames(seconds),
-        "duration_seconds":seconds,"continuation_prompt":prompt,"idea":""}
+        "duration_seconds":seconds,"continuation_prompt":prompt if index else "","idea":""}
     timeline["refmods"] = []
     timeline["prompt_blocks"] = []
     director.update(mode="REF2VA", duration=seconds, frame_rate=24,

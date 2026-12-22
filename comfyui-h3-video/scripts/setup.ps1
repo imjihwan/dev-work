@@ -70,12 +70,12 @@ if ($LASTEXITCODE -ne 0) { throw "대기열 일시정지 확장 설치 실패" }
 $ui = "$ComfyDir\simple_ui"
 New-Item -ItemType Directory -Force $ui | Out-Null
 $publicUiFiles = @(
-    'server.py', 'index.html', 'start.bat', 'template_api.json', 'queue-pause.js',
-    'bulk_progress.py', 'bulk-progress.js', 'queue_bulk.py', 'person_framing.py',
-    'cards.seed.json', 'presets.seed.json', 'prompt_helper.py', 'grok_cli.py',
+    'server.py', 'index.html', 'start.bat', 'template_api.json', 'queue-pause.js', 'lora_library.py', 'lora-library.js', 'lora-library.css',
+    'bulk_progress.py', 'bulk-progress.js', 'queue_bulk.py', 'person_framing.py', 'video-range.js', 'video-range.css',
+    'cards.seed.json', 'presets.seed.json', 'prompt_helper.py', 'grok_cli.py', 'claude_cli.py', 'codex_cli.py', 'deepseek.py',
     'production_assistant.py', 'production_assistant.js', 'production_chat.py', 'local_translate.py', 'translation_worker.py',
     'story.py', 'story_workflow.py', 'story_vision.py', 'story.html', 'gallery.py', 'gallery.html', 'face_references.py',
-    'character_swap.py', 'character_swap.html', 'character_swap_api.json', 'head_swap_api.json', 'character_swap_license.txt'
+    'image_studio.py', 'image_studio.html', 'character_swap.py', 'character_swap.html', 'character_swap_api.json', 'head_swap_api.json', 'character_swap_license.txt'
 )
 foreach ($publicUiFile in $publicUiFiles) {
     Copy-Item -LiteralPath (Join-Path "$Root\simple_ui" $publicUiFile) -Destination $ui -Force

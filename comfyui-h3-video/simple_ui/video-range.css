@@ -1,0 +1,38 @@
+.video-range {
+  flex: none;
+  margin: 4px 0 0;
+  border: 1px solid var(--line, #dbe2ed);
+  border-radius: 7px;
+  background: var(--card, var(--panel, #fff));
+  color: var(--ink, var(--text, #17223a));
+  font: 12px/1.35 system-ui, sans-serif;
+}
+.video-range > summary {
+  display: list-item;
+  min-height: 32px;
+  padding: 7px 9px;
+  cursor: pointer;
+}
+.video-range[data-active="true"] > summary { color: var(--acc, var(--accent, #2c53c9)); }
+.video-range-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  padding: 0 6px 6px;
+}
+.video-range-controls button {
+  min-height: 36px;
+  padding: 4px 8px;
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+}
+.video-range-controls button[aria-pressed="true"] {
+  border-color: var(--acc, var(--accent, #2c53c9));
+  color: var(--acc, var(--accent, #2c53c9));
+}
+.video-range-status { padding: 0 8px 6px; color: var(--mute, var(--muted, #536278)); }
+.video-range-status:empty { display: none; }
+@media (pointer: coarse) {
+  .video-range > summary { min-height: 40px; padding-block: 11px; }
+  .video-range-controls button { min-height: 44px; }
+}

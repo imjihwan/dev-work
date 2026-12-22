@@ -323,7 +323,7 @@ def build_graph(instance, v, helpers):
     timeline["resolution"].update(aspect=aspect, resolution=resolution if resolution in helpers["RES_MP"] else "auto",
                                   input_scaling="Auto" if mode == "REF2VA" else "Fill and crop")
     timeline["resolved_prompt"] = text
-    timeline["continuity"]["continuation_prompt"] = text
+    timeline["continuity"].update(continuation_prompt="", idea="")
     builder = json.loads(director["builder_state"])
     builder.update(duration=duration, mode=mode, simple_prompt=text)
     director.update(mode=mode, width=width, height=height, duration=duration, prompt=text,

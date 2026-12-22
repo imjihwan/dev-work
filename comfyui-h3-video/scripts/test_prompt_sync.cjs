@@ -173,5 +173,29 @@ const directFinal=text=>{get('final').value=text;get('final').oninput();assert.e
   context.fetch=async()=>{throw new Error('synthetic failure');};await get('priorityGo').onclick();assert.equal(context.queueSubmitting,false);assert.equal(get('priorityGo').disabled,false);
   context.fetch=async(url,options)=>{requests.push({url,body:JSON.parse(options.body)});return{ok:true,json:async()=>({jobs:[{id:'normal-after-priority',seed:45}],width:640,height:384,steps:4,model:'synthetic-model'})};};
   await get('go').onclick();assert.equal(requests.at(-1).url,'/api/generate','Normal add must remain a separate normal-priority action');
+  const sequenceFetch=context.fetch;
+  context.images=Array.from({length:7},(_,i)=>'synthetic-'+i);
+  context.S.anchor=true;context.S.faceBoost=true;context.manualFinal=false;
+  get('sequenceAux').value='2';
+  context.fetch=async(url,options)=>{
+    if(url==='/api/health'){
+      context.images.reverse();
+      return {ok:true,json:async()=>({sequence_face_crop:true})};
+    }
+    return sequenceFetch(url,options);
+  };
+  await context.submitJobs(true);
+  const rotated=requests.at(-1).body;
+  assert.equal(rotated.sequence_aux_limit,2);
+  assert.equal(rotated.images[0],'synthetic-0');
+  assert.equal(rotated.images.length,7);assert.equal(rotated.count,7);assert(rotated.anchor);
+  assert(rotated.prompt.includes('<Picture 3>'));assert(!rotated.prompt.includes('<Picture 4>'));
+  assert(get('final').value.includes('<Picture 7>'));
+  directFinal('Explicitly use <Picture 7>.');
+  const countBefore=requests.length;await context.submitJobs(true);
+  assert.equal(requests.length,countBefore);
+  get('sequenceAux').value='all';await context.submitJobs(true);
+  assert.equal(requests.at(-1).body.sequence_aux_limit,undefined);
+  assert.equal(requests.at(-1).body.prompt,'Explicitly use <Picture 7>.');
   console.log('General-mode prompt sync and priority add passed: fresh prompt, guarded priority route, repeat order, existing running job, double-click prevention, edit rejection and failure recovery.');
 })().catch(error=>{console.error(error);process.exitCode=1;});

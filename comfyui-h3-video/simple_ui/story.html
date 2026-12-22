@@ -1,6 +1,8 @@
 <!doctype html>
 <html lang="ko"><head><meta charset="utf-8"><script src="/bulk-progress.js" defer></script>
 <script src="/production-assistant.js" defer></script><meta name="viewport" content="width=device-width,initial-scale=1"><title>긴 영상 이어붙이기</title>
+<link rel="stylesheet" href="/lora-library.css"><script src="/lora-library.js"></script>
+<link rel="stylesheet" href="/video-range.css"><script src="/video-range.js"></script>
 <style>
 :root{color-scheme:light;--bg:#f2f4f9;--card:#fff;--ink:#17223a;--mute:#536278;--line:#dbe2ed;--soft:#eff3f9;--acc:#2c53c9;--acc-soft:#eaf0ff;--warn:#a04221;--warn-soft:#fff1e7;--ok:#196648;--ok-soft:#e8f6ef;--shadow:0 2px 8px #18254a08}
 @media(prefers-color-scheme:dark){
@@ -151,7 +153,7 @@ details[open]>summary{margin-bottom:2px}
   <section class="editor" aria-labelledby="editorTitle">
     <div class="section-head">
       <div><h2 id="editorTitle">편별 작업</h2><p>직전 편의 끝에서 다음 편을 이어 만듭니다.</p></div>
-      <button id="openStoryGrok">그록으로 전체 구성 작성</button>
+      <button id="openStoryGrok">도우미로 전체 구성 작성</button>
     </div>
     <section class="grid" id="clips" aria-label="편별 생성과 검토"></section>
     <section class="card" id="mergeCard" aria-labelledby="mergeTitle" tabindex="-1">
@@ -193,7 +195,7 @@ details[open]>summary{margin-bottom:2px}
 </div><div class="hint" id="erosAttentionHint"></div></details>
 <label>LoRA</label><div id="loras"></div><div class="actions"><button id="addLora">LoRA 추가</button><button id="importSettings">기존 탭의 모델·LoRA 설정 가져오기</button></div>
 <details><summary>고정 조건·고급 설정</summary><label for="subject">누가/무엇이 나오나</label><textarea id="subject" placeholder="비우면 원본 사진 기준"></textarea><label for="keep">사진에서 그대로 유지할 것</label><textarea id="keep">Keep the face and outfit exactly as in &lt;Picture 1&gt; throughout the video.</textarea><label for="style">장소·분위기·카메라</label><textarea id="style">Photorealistic live-action footage. Preserve the original environment and lighting. One continuous shot with a fixed camera.</textarea><div class="row"><div><label for="sampler">샘플러</label><select id="sampler"></select></div><div><label for="scheduler">스케줄러</label><select id="scheduler"></select></div><div><label for="shift_video">영상 shift</label><input type="number" step="0.5" id="shift_video" value="5"></div><div><label for="shift_audio">소리 shift</label><input type="number" step="0.5" id="shift_audio" value="5"></div><div><label for="speed">속도 우선</label><select id="speed"><option value="">기본</option></select></div></div><div class="hint" id="speedHint"></div></details>
-<label for="continuity_notes">공통 연결 메모 · 선택 사항</label><textarea id="continuity_notes" maxlength="5000" placeholder="그록이 전체 시나리오와 함께 작성할 수 있습니다. 반복 등장하는 인물·물건의 이름과 특징, 위치 관계, 계속 유지할 상태 등을 적어 주세요."></textarea><div class="hint">모든 편의 도우미와 최종 프롬프트에 같은 메모를 전달합니다. 첫 편에서만 일어날 사건은 이곳 대신 1번 동작에 적어 주세요.</div>
+<label for="continuity_notes">공통 연결 메모 · 선택 사항</label><textarea id="continuity_notes" maxlength="5000" placeholder="도우미가 전체 시나리오와 함께 작성할 수 있습니다. 반복 등장하는 인물·물건의 이름과 특징, 위치 관계, 계속 유지할 상태 등을 적어 주세요."></textarea><div class="hint">모든 편의 도우미와 최종 프롬프트에 같은 메모를 전달합니다. 첫 편에서만 일어날 사건은 이곳 대신 1번 동작에 적어 주세요.</div>
 <details><summary>연결 지점의 상태 직접 지정 · 선택 사항</summary><div class="hint">이전 편의 끝과 다음 편의 시작이 공유하는 계획입니다. 손·물건·자세·이동 방향·소리 등 연결에 필요한 상태를 적어 주세요. 실제 생성에서는 직전 영상의 끝 구간을 우선 이어받습니다.</div><div id="boundaries"></div></details>
 </details></fieldset></section>
 <details class="card" id="sequenceCard"><summary>편수와 길이 직접 조정</summary>
@@ -261,11 +263,26 @@ function readDefinition(){
   if(!common.speed)delete common.speed;
   return {title:$('title').value,common,boundaries:Array.from({length:COUNT+1},(_,i)=>$('boundary'+i).value),clips:Array.from({length:COUNT},(_,i)=>({scenario:$('scenario'+i).value,seed:$('seed'+i).value,duration:Number($('duration'+i).value),draft:readDraft(i)}))};
 }
+function storyLoraProfile(){return catalog?.models?.find(m=>m.name===$('model').value)?.auto?.profile;}
 function drawLoras(){
-  $('loras').replaceChildren();advancedLoras.forEach((item,index)=>{
-    const row=document.createElement('div');row.className='lora';row.innerHTML='<select aria-label="LoRA"></select><input type="number" step="0.05" aria-label="강도"><button title="LoRA 제거">×</button>';
-    const select=row.querySelector('select');select.innerHTML=catalog.loras.filter(value=>value.auto?.h3!==false).map(value=>`<option value="${esc(value.name)}">${esc(value.name.split(/[\\/]/).pop())}</option>`).join('');select.value=item.name;
-    row.querySelector('input').value=item.strength;select.onchange=()=>{item.name=select.value;markDirty();};row.querySelector('input').oninput=event=>{item.strength=Number(event.target.value);markDirty();};row.querySelector('button').onclick=()=>{advancedLoras.splice(index,1);drawLoras();markDirty();};$('loras').appendChild(row);
+  $('loras').replaceChildren();
+  advancedLoras.forEach((item,index)=>{
+    const row=document.createElement('div');row.className='lora';
+    const selected=catalog.loras.find(c=>c.name===item.name);
+    const choices=catalog.loras.filter(c=>H3Lora.fits(c,'REF2VA',storyLoraProfile())&&
+        !advancedLoras.some((other,i)=>i!==index&&other.name===c.name));
+    const valid=choices.includes(selected);
+    row.innerHTML='<select aria-label="LoRA"></select><input type="number" min="0" max="2" step="0.05" aria-label="강도"><button title="LoRA 제거">×</button><div class="hl-short"></div>';
+    const select=row.querySelector('select');
+    select.innerHTML=(valid?'':'<option disabled value="'+esc(item.name)+'">호환 확인 필요 · '+esc(item.name)+'</option>')+
+        choices.map(c=>'<option value="'+esc(c.name)+'">'+esc(H3Lora.title(c))+'</option>').join('');
+    select.value=item.name;
+    row.querySelector('.hl-short').innerHTML=selected?esc(H3Lora.summary(selected))+' '+H3Lora.link(selected):'목록에 없는 파일입니다.';
+    row.querySelector('input').value=item.strength;
+    select.onchange=()=>{item.name=select.value;item.strength=choices.find(x=>x.name===item.name)?.effective?.strength??1;drawLoras();markDirty();};
+    row.querySelector('input').oninput=event=>{item.strength=Number(event.target.value);markDirty();};
+    row.querySelector('button').onclick=()=>{advancedLoras.splice(index,1);drawLoras();markDirty();};
+    $('loras').appendChild(row);
   });
 }
 // 고른 모델의 권장값(서버가 모델 카드에서 계산한 effective)을 스텝·샘플러·스케줄러·shift 칸에 넣는다. 권장값을 모르면 그대로 둔다.
@@ -322,7 +339,7 @@ function drawPhotos(){
 }
 function accepted(run){return run?.state==='done'&&run.approved&&!run.stale;}
 function videoUrl(which,download=false){const run=which==='merged'?project.merged:project.renders[Number(which)];return '/api/story/video?'+new URLSearchParams({id:project.id,clip:String(which),v:run?.version||'',...(download?{download:'1'}:{})});}
-function clearPreview(box){box.querySelectorAll('video').forEach(video=>{video.pause();video.removeAttribute?.('src');video.load?.();});box.replaceChildren();box.hidden=true;}
+function clearPreview(box){box.querySelectorAll('video').forEach(video=>{video.pause();window.H3VideoRange?.detach(video);video.removeAttribute?.('src');video.load?.();});box.replaceChildren();box.hidden=true;}
 function syncPreview(which,container,available){const box=$(container),video=box.querySelector('video');if(video&&(!available||video.storyUrl!==videoUrl(which)))clearPreview(box);}
 function loraOverlayHtml(loras){
   if(!Array.isArray(loras))return 'LoRA 기록 없음';if(!loras.length)return 'LoRA 없음';
@@ -348,6 +365,7 @@ function showVideo(which,container,ending=false){
   const overlay=document.createElement('div');overlay.className='lora-overlay';overlay.ariaHidden='true';
   const run=which==='merged'?project.merged:project.renders[Number(which)];
   overlay.innerHTML=loraOverlayHtml(run && !run.stale?project.definition.common.loras:null);box.appendChild(overlay);box.hidden=false;
+  window.H3VideoRange?.attach(video,{after:box});
   if(which!=='merged')updateClipMedia(Number(which));
 }
 function updateClipMedia(index){
@@ -454,8 +472,8 @@ function updateWorkflow(active,firstPending,busy,readyDrafts){
       const index=Math.max(0,firstPending);
       if(!readyDrafts[index]){
         title=readyDrafts.some(Boolean)?`${index+1}편의 프롬프트를 준비하세요`:'영상의 구성을 작성하세요';
-        hint=readyDrafts.some(Boolean)?'요약과 장면별 동작이 준비되면 생성할 수 있어요.':'그록에 전체 길이와 흐름을 알려주면 편별 시나리오와 프롬프트를 작성해요.';
-        label=readyDrafts.some(Boolean)?`${index+1}편 프롬프트 편집`:'그록으로 구성 작성';
+        hint=readyDrafts.some(Boolean)?'요약과 장면별 동작이 준비되면 생성할 수 있어요.':'도우미에 전체 길이와 흐름을 알려주면 편별 시나리오와 프롬프트를 작성해요.';
+        label=readyDrafts.some(Boolean)?`${index+1}편 프롬프트 편집`:'도우미로 구성 작성';
         perform=readyDrafts.some(Boolean)?()=>{$('clipDetails'+index).open=true;jumpTo('clip'+index);}:go('openStoryGrok');
       }else{
         title=`${index+1}편을 ${run?.stale||run?.state==='error'?'다시 생성':'생성'}할 차례예요`;
@@ -670,7 +688,7 @@ function bind(){
   $('openStoryGrok').onclick=()=>{
     const assistant=window.parent.H3ProductionAssistant||window.H3ProductionAssistant;
     if(assistant)assistant.openStory();
-    else say('그록 채팅을 불러오는 중입니다. 잠시 뒤 다시 눌러 주세요.',true);
+    else say('도우미 채팅을 불러오는 중입니다. 잠시 뒤 다시 눌러 주세요.',true);
   };
   $('applyStructure').onclick=()=>{try{changeStructure();}catch(error){say(error.message,true);}};
   $('applyDuration').onclick=()=>{try{changeStructure(true);}catch(error){say(error.message,true);}};
@@ -682,7 +700,10 @@ function bind(){
   $('photoFiles').onchange=async event=>{if(filesReading)return;filesReading++;updateStatus();try{const files=[...event.target.files];if(!files.length)return;if(files.length>9)throw new Error('원본 사진은 9장 이하로 선택해 주세요.');newImages=await Promise.all(files.map(file=>readLocalFile(file)));markDirty();drawPhotos();}catch(error){say(error.message,true);}finally{filesReading--;updateStatus();}};
   $('bgm').onchange=async event=>{const file=event.target.files[0];if(!file||filesReading)return;if(file.size>50*1024**2)return say('배경음악은 50MB 이하로 선택해 주세요.',true);filesReading++;updateStatus();try{newBgm=await readLocalFile(file);markDirty();}catch(error){say(error.message,true);}finally{filesReading--;updateStatus();}};
   $('clearBgm').onclick=()=>{newBgm='';$('bgm').value='';markDirty();updateStatus();};
-  $('addLora').onclick=()=>{const value=catalog.loras.find(item=>item.auto?.h3!==false);if(value&&advancedLoras.length<10){advancedLoras.push({name:value.name,strength:1});drawLoras();markDirty();}};
+  $('addLora').textContent='LoRA 라이브러리';
+  $('addLora').onclick=()=>H3Lora.open({cards:()=>catalog.loras,mode:'REF2VA',profile:storyLoraProfile(),selected:advancedLoras,
+    reload:async()=>{catalog=await api('/api/catalog');drawLoras();},
+    apply:items=>{advancedLoras=items;drawLoras();markDirty();}});
   $('importSettings').disabled=window.parent===window||typeof window.parent.storyModelSettings!=='function';
   $('importSettings').onclick=()=>{const values=window.parent.storyModelSettings();for(const key of ['model','steps','sampler','scheduler','shift_video','shift_audio'])if(values[key]!=null){if(key==='sampler'||key==='scheduler')keepListed(key,values[key]);$(key).value=values[key];}advancedLoras=values.loras;fillErosAttention(values.eros_attention);drawLoras();markDirty();updateStatus();};
   $('savedProjects').onchange=()=>{if($('savedProjects').value)loadProject($('savedProjects').value).catch(error=>say(error.message,true));};
@@ -713,7 +734,7 @@ async function init(){
   for(const [id,items] of [['sampler',catalog.samplers],['scheduler',catalog.schedulers]])$(id).innerHTML=items.map(value=>`<option value="${esc(value)}">${esc(value)}</option>`).join('');
   drawSpeedOptions();fill(defaults());bind();
   $('speed').addEventListener('change',drawSpeedHint);
-  $('model').addEventListener('change',()=>{if(applyModelRecommended($('model').value))say('고른 모델의 권장 스텝·샘플러·shift로 맞췄습니다.');drawErosAttention();});
+  $('model').addEventListener('change',()=>{if(applyModelRecommended($('model').value))say('고른 모델의 권장 스텝·샘플러·shift로 맞췄습니다.');drawErosAttention();drawLoras();});
   $('erosSla').addEventListener('change',drawErosAttention);
   drawSaved();updateStatus();
   await restoreProject();
@@ -736,7 +757,7 @@ window.H3ProductionBridge={
       await saveProject();
       if(dirty)throw Error('저장 중 입력이 바뀌었습니다. 최신 입력으로 다시 요청해 주세요.');
     }
-    say('현재 프로젝트를 저장했습니다. 그록이 이 프로젝트의 초안을 작성합니다.');
+    say('현재 프로젝트를 저장했습니다. 도우미가 이 프로젝트의 초안을 작성합니다.');
   },
   openProject:loadProject,
   bindings(){return {current_story:readDefinition()};},

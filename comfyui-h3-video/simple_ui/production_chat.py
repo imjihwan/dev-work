@@ -31,6 +31,13 @@ def display_plan(actions):
     return {"steps":steps,"state":"확인 대기"} if steps else None
 
 
+def clean_usage(info):
+    keys=("calls","reported","resumed","input_tokens","output_tokens","cached_tokens",
+          "cache_creation_tokens","request_bytes","resume_miss")
+    if not isinstance(info,dict):return {}
+    return {key:info[key] for key in keys if type(info.get(key)) is int and 0<=info[key]<=100_000_000_000}
+
+
 def clean_messages(messages):
     if not isinstance(messages,list):raise ValueError("대화 기록 형식을 확인해 주세요.")
     result=[]
@@ -39,6 +46,9 @@ def clean_messages(messages):
             raise ValueError("대화 기록 형식을 확인해 주세요.")
         entry={"id":row.get("id") if isinstance(row.get("id"),str) and len(row["id"])<=80 else uuid.uuid4().hex,
                "role":row["role"],"text":row["text"][:8000]}
+        if row.get("provider") in ("claude","codex","astra","deepseek"):entry["provider"]=row["provider"]
+        if row["role"]=="assistant" and (usage:=clean_usage(row.get("usage"))):
+            entry["usage"]=usage
         plan=row.get("plan")
         project=row.get("story_project")
         if row["role"]=="assistant" and isinstance(project,str) and re.fullmatch(r"[0-9a-f]{32}",project):
@@ -137,13 +147,20 @@ class ProductionChat:
             data=copy.deepcopy(self.state);data.update(messages=[],active=None,latest_turn=None,session_id=uuid.uuid4().hex);self._save(data)
             return self.snapshot()
 
-    def begin(self,revision,identity,message):
+    def begin(self,revision,identity,message,provider="grok"):
         with self.lock:
             self._load();self._check_revision(revision)
             if self.state["active"]:raise ValueError("다른 기기에서 도우미가 처리 중입니다.")
             data=copy.deepcopy(self.state)
             turns=[]
-            for row in data["messages"][-12:]:
+            # Keep the shared timeline intact. Never forward earlier turns
+            # across providers, including legacy rows without a provider tag.
+            recent=data["messages"][-12:]
+            for index in range(len(recent)-1,-1,-1):
+                if recent[index].get("provider","grok")!=provider:
+                    recent=recent[index+1:]
+                    break
+            for row in recent:
                 text=row["text"]
                 if row["role"]=="assistant" and text.strip() in LEGACY_APP_ERRORS:continue
                 if row.get("plan"):
@@ -153,10 +170,10 @@ class ProductionChat:
             # the older executable plan. A follow-up must still produce a fresh plan.
             for row in data["messages"]:
                 if row.get("plan",{}).get("state")=="확인 대기":row["plan"]["state"]="새 요청으로 대체됨"
-            entry={"id":uuid.uuid4().hex,"role":"user","text":message[:8000]};data["messages"].append(entry)
-            data["active"]={"id":identity,"phase":"prepare","round":0,"created":time.time()};data["latest_turn"]=identity;self._save(data)
+            entry={"id":uuid.uuid4().hex,"role":"user","text":message[:8000],"provider":provider};data["messages"].append(entry)
+            data["active"]={"id":identity,"provider":provider,"phase":"prepare","round":0,"created":time.time()};data["latest_turn"]=identity;self._save(data)
             self.live_progress={}
-            return {"conversation":turns,"revision":self.state["revision"],"user_id":entry["id"]}
+            return {"conversation":turns,"revision":self.state["revision"],"user_id":entry["id"],"session_id":self.state["session_id"]}
 
     def progress(self,identity,phase,round_number):
         with self.lock:
@@ -172,11 +189,12 @@ class ProductionChat:
             if self.state["active"] and self.state["active"]["id"]==identity and self.state["active"]["phase"]=="model":
                 self.live_progress=clean_progress(info)
 
-    def complete(self,identity,text,plan=None,story_project=None):
+    def complete(self,identity,text,plan=None,story_project=None,usage=None):
         with self.lock:
             self._load()
             if not self.state["active"] or self.state["active"]["id"]!=identity:return None
-            data=copy.deepcopy(self.state);entry={"id":uuid.uuid4().hex,"role":"assistant","text":text[:8000]}
+            data=copy.deepcopy(self.state);entry={"id":uuid.uuid4().hex,"role":"assistant","text":text[:8000],"provider":data["active"].get("provider","grok")}
+            if usage:entry["usage"]=clean_usage(usage)
             if plan:entry["plan"]=plan
             if story_project:entry["story_project"]=story_project
             data["messages"].append(entry);data["active"]=None

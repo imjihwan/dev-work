@@ -31,7 +31,7 @@ class Element{
   focus(options){active=this;this.focusOptions=options;}
 }
 class Player extends Element{
-  constructor(){super();this.tagName='VIDEO';this.currentTime=0;this.playCount=0;this.paused=true;this.loads=0;this.muted=false;this.volume=1;this.parentElement=new Element();this.card=new Element();for(const tag of ['.lora-info','.identifier-info','.regeneration-control','.player-meta']){const part=new Element();part.tag=tag;this.card.parts.push(part);}}
+  constructor(){super();this.tagName='VIDEO';this.controls=true;this.onclick=null;this.currentTime=0;this.playCount=0;this.paused=true;this.loads=0;this.muted=false;this.volume=1;this.parentElement=new Element();this.card=new Element();for(const tag of ['.lora-info','.identifier-info','.regeneration-control','.player-meta']){const part=new Element();part.tag=tag;this.card.parts.push(part);}}
   closest(selector){return selector==='.player'?this.card:super.closest(selector);}
   getBoundingClientRect(){return {top:0,bottom:220,left:0,right:640};}
   play(){this.playCount++;this.paused=false;return Promise.resolve();}
@@ -57,6 +57,15 @@ const entries=Array.from({length:60},(_,index)=>({id:`synthetic-${index}`,create
 context.entries=entries;
 assert(run('tileHtml(entries[0])').includes('생성에 사용한 첫 번째 원본 이미지'));
 assert(run('tileHtml(entries[0])').includes('원본 사진 1'));
+assert(run('tileHtml(entries[0])').includes('LoRA 10개'));
+assert(run('tileHtml(entries[0])').includes('synthetic_9_full_suffix'));
+assert.equal(context.loraHtml({loras:[]}), 'LoRA 없음');
+assert.equal(context.loraHtml({}), 'LoRA 기록 없음');
+const loraPreference=new Map();context.localStorage.setItem=(key,value)=>loraPreference.set(key,value);
+get('galleryLoraToggle').checked=true;get('galleryLoraToggle').onchange();
+assert.equal(loraPreference.get(run('LORA_KEY')), '1');
+assert(doc.body.classList.contains('show-loras'));
+context.setLoras(false);assert(!get('galleryLoraToggle').checked);
 assert(run('identifierHtml({...entries[0],source_id:"synthetic-job"})').includes('synthetic-job'));
 assert(run('identifierHtml(entries[0])').includes('연결 기록 없음'));
 assert(run('identifierHtml({id:"bad<img>",source_id:"source<script>"})').includes('bad&lt;img&gt;'));
@@ -103,13 +112,46 @@ async function swipe(video,x1,y1,x2,y2){
   const firstCard=get('grid').children[0];await context.loadGallery(true);assert.equal(get('grid').children.length,60);assert.equal(get('grid').children[0],firstCard,'Infinite scroll preserves existing cards');
   const count=calls.length;await context.loadGallery(false,true);assert.equal(calls.length,count+1);assert.equal(get('grid').children[0],firstCard,'An unchanged refresh must not rebuild cards');
   const inputs=get('grid').querySelectorAll('[data-pick]');
-  for(const index of [0,1,2]){inputs[index].checked=true;get('grid').onchange({target:inputs[index]});}
-  assert(inputs[3].disabled);inputs[3].checked=true;get('grid').onchange({target:inputs[3]});assert.equal(inputs[3].checked,false);assert(get('playSelected').textContent.includes('3/3'));
+  for(const index of [0,1,2,3]){inputs[index].checked=true;get('grid').onchange({target:inputs[index]});}
+  assert(inputs[4].disabled);inputs[4].checked=true;get('grid').onchange({target:inputs[4]});assert.equal(inputs[4].checked,false);assert(get('playSelected').textContent.includes('4/4'));
+  context.window.innerWidth=375;
+  get('playSelected').onclick();await settle();
+  const fourPlayers=get('players').players;
+  assert.equal(fourPlayers.length,4);assert(fourPlayers.every(player=>player.playCount===1));
+  assert.equal(get('players').style.gridTemplateColumns,'repeat(2,minmax(0,1fr))');
+  assert(!get('viewer').classList.contains('compare-paired'),'All four slots have equal spans');
+  get('audio').value='3';get('audio').onchange();assert(fourPlayers.slice(0,3).every(player=>player.muted)&&!fourPlayers[3].muted);
+  context.window.innerWidth=844;context.window.innerHeight=390;context.layoutViewer();
+  assert.equal(get('players').style.gridTemplateColumns,'repeat(4,minmax(0,1fr))');
+  run('PLAYER.sizes=PLAYER.entries.map(()=>({width:1920,height:1080}))');context.layoutViewer();
+  assert.equal(get('players').style.gridTemplateColumns,'repeat(2,minmax(0,1fr))');
+  assert(fourPlayers.every((player,index)=>player===get('players').players[index]&&player.loads===0));
+  get('closeViewer').onclick();assert(fourPlayers.every(player=>player.paused&&player.loads===1));
+  context.window.innerWidth=1024;context.window.innerHeight=768;
+  inputs[3].checked=false;get('grid').onchange({target:inputs[3]});assert(!inputs[4].disabled);
+  assert(get('playSelected').textContent.includes('3/4'));
   active=get('playSelected');get('playSelected').onclick();await settle();
   let players=get('players').players;assert.equal(players.length,3);assert(players.every(player=>player.playCount===1));assert.equal(players[0].muted,false);assert.equal(players[1].muted,true);assert.equal(get('viewer').open,true);
   await context.loadGallery(false,true);assert.equal(get('players').players[0],players[0],'Automatic refresh must not interrupt playback');
-  context.window.innerWidth=375;context.layoutViewer();assert.equal(get('players').style.gridTemplateColumns,'minmax(0,1fr)');assert(parseFloat(get('viewer').style['--viewer-width'])<=359);
-  context.window.innerWidth=1024;context.layoutViewer();assert.equal(get('players').style.gridTemplateColumns.split('minmax').length-1,3);assert(parseFloat(get('viewer').style['--viewer-width'])<=1008);
+  context.window.innerWidth=375;context.layoutViewer();
+  assert(get('viewer').classList.contains('compact-compare'));
+  assert(get('viewer').classList.contains('compare-paired'));
+  assert.equal(get('players').style.gridTemplateColumns,'repeat(2,minmax(0,1fr))');
+  assert.equal(get('viewer').style['--viewer-width'],'367px');
+  assert.equal(get('viewer').style['--viewer-height'],'760px');
+  assert.equal(shellMessages.at(-1).data.open,true,'Phone comparison expands the gallery iframe');
+  assert(!get('compareInfo').hidden);
+  get('compareInfo').onclick();assert(get('viewer').classList.contains('show-info'));
+  get('compareInfo').onclick();assert(!get('viewer').classList.contains('show-info'));
+  run('PLAYER.sizes=PLAYER.entries.map(()=>({width:1920,height:1080}))');context.layoutViewer();
+  assert.equal(get('players').style.gridTemplateColumns,'minmax(0,1fr)','Wide clips stack in portrait orientation');
+  run('PLAYER.sizes=[]');
+  context.window.innerWidth=844;context.window.innerHeight=390;context.layoutViewer();
+  assert.equal(get('players').style.gridTemplateColumns,'repeat(3,minmax(0,1fr))');
+  assert(!get('viewer').classList.contains('compare-paired'));
+  assert(players.every((player,index)=>player===get('players').players[index]&&player.playCount===1&&player.loads===0));
+  context.window.innerWidth=1024;context.window.innerHeight=768;context.layoutViewer();assert.equal(get('players').style.gridTemplateColumns.split('minmax').length-1,3);assert(parseFloat(get('viewer').style['--viewer-width'])<=1008);
+  assert.equal(shellMessages.at(-1).data.open,false,'Desktop comparison restores the regular gallery iframe');
   get('audio').value='2';get('audio').onchange();assert(players[0].muted&&players[1].muted&&!players[2].muted);
   get('pause').onclick();assert(players.every(player=>player.paused));get('replay').onclick();await settle();assert(players.every(player=>!player.paused));
   get('closeViewer').onclick();assert(players.every(player=>player.paused&&player.loads===1));assert.equal(get('players').players.length,0);assert.equal(active,get('playSelected'));assert.equal(active.focusOptions.preventScroll,true);
@@ -239,6 +281,67 @@ async function swipe(video,x1,y1,x2,y2){
     context.fetch=fetchPage;releasePage();await pendingNavigation;await settle();
     assert.equal(get('viewer').open,reopen);assert.equal(run('PLAYER.navigating'),false);
     if(reopen){assert.equal(run('PLAYER.entries[0].id'),entries[5].id);context.closeViewer();}else assert.equal(get('players').players.length,0);
+  }
+  { // Single-video ended events follow the displayed order, including a new page.
+  run('G.items=[];G.total=0;G.revision="";G.selected.clear();');mockPages('ended-page');await context.loadGallery();context.openViewer(entries[47].id);
+  const order=get('playOrder'),single=get('players').players[0];
+  const mode=value=>{order.value=value;order.onchange();};
+  assert.equal(order.value,'repeat');assert.equal(single.loop,false);
+  const savedTimeout=context.setTimeout,holds=[];
+  context.setTimeout=(fn,ms)=>{
+    if(ms!==3000)return savedTimeout(fn,ms);
+    holds.push(fn);return 10000+holds.length;
+  };
+  const finish=video=>{video.currentTime=5;video.ended=true;video.paused=true;video.onended();return holds.at(-1);};
+  const plays=single.playCount;
+  single.volume=.42;single.muted=true;
+  const checkHold=(video,holding)=>{
+    assert.equal(video.controls,!holding);
+    assert.equal(video.classList.contains('repeat-hold'),holding);
+    assert.equal(typeof video.onclick==='function',holding);
+  };
+  const restart=finish(single);single.onended();checkHold(single,true);
+  assert.equal(holds.length,1);assert.equal(single.currentTime,5);assert.equal(single.playCount,plays);
+  await restart();checkHold(single,false);assert.equal(single.currentTime,0);assert.equal(single.playCount,plays+1);
+  assert.equal(single.volume,.42);assert.equal(single.muted,true);
+  for(const stop of [()=>single.onplay(),()=>single.onseeking(),()=>context.pause()]){
+    const stale=finish(single);stop();checkHold(single,false);await stale();
+    assert.equal(single.playCount,plays+1,'Cancelled hold must not restart');
+  }
+  const oldHold=finish(single);single.ended=false;mode('instant');
+  assert.equal(single.loop,true);assert.equal(single.onended,null);
+  await oldHold();assert.equal(single.playCount,plays+1);checkHold(single,false);
+  mode('repeat');
+  const tapped=finish(single),tap={detail:1,preventDefault(){},stopPropagation(){}};
+  run('PLAYER.ignoreClickUntil=Date.now()+350');
+  await single.onclick(tap);checkHold(single,true);assert.equal(single.playCount,plays+1);
+  run('PLAYER.ignoreClickUntil=0');
+  await single.onclick(tap);checkHold(single,false);assert.equal(single.currentTime,0);
+  assert.equal(single.playCount,plays+2);
+  await tapped();assert.equal(single.playCount,plays+2,'Tap must cancel the delayed replay');
+  window.H3VideoRange={active:()=>true,wholeLoop:(video,enabled)=>{video.loop=enabled;}};
+  context.applyGalleryPlayOrder(single);
+  const beforeRange=holds.length;finish(single);assert.equal(holds.length,beforeRange);
+  delete window.H3VideoRange;single.ended=false;context.applyGalleryPlayOrder(single);
+  const beforeSwipe=finish(single);await context.moveViewer(-1);checkHold(single,false);
+  const moved=single.playCount;await beforeSwipe();assert.equal(single.playCount,moved);
+  single.ended=false;await context.moveViewer(1);assert.equal(run('PLAYER.entries[0].id'),entries[47].id);
+  single.ended=false;
+  mode('forward');assert.equal(single.loop,false);const oldEnded=single.onended;
+  window.H3VideoRange={active:()=>true,wholeLoop:(video,enabled)=>{video.loop=enabled;}};
+  context.applyGalleryPlayOrder(single);single.ended=true;await single.onended();
+  assert.equal(run('PLAYER.entries[0].id'),entries[47].id,'An active range takes priority over playlist advance');
+  delete window.H3VideoRange;single.ended=false;context.applyGalleryPlayOrder(single);
+  single.muted=true;single.volume=.4;single.ended=true;await oldEnded();
+  assert.equal(run('PLAYER.entries[0].id'),entries[48].id);assert.equal(get('players').players[0],single);assert.equal(single.volume,.4);assert.equal(single.muted,true);
+  await oldEnded();assert.equal(run('PLAYER.entries[0].id'),entries[48].id,'Ignore ended from the preceding source');
+  single.ended=false;mode('backward');assert.equal(run('PLAYER.entries[0].id'),entries[48].id);single.ended=true;await single.onended();assert.equal(run('PLAYER.entries[0].id'),entries[47].id);
+  for(const [index,orderValue] of [[0,'backward'],[59,'forward']]){context.openViewer(entries[index].id);const v=get('players').players[0];mode(orderValue);const count=v.playCount;v.ended=true;await v.onended();assert.equal(run('PLAYER.entries[0].id'),entries[index].id);assert.equal(v.playCount,count);}
+  context.closeViewer();mode('repeat');context.openViewer(entries[3].id);
+  const closing=get('players').players[0],closedHold=finish(closing),priorPlays=closing.playCount;
+  context.closeViewer();checkHold(closing,false);await closedHold();assert.equal(closing.playCount,priorPlays);
+  context.setTimeout=savedTimeout;
+  run('G.selected=new Set([entries[1].id,entries[2].id]);');context.openViewer();assert(get('viewerNav').hidden);assert(get('players').players.every(v=>v.loop&&v.onended===null));context.closeViewer();mode('repeat');
   }
   let posted;
   context.fetch=async(url,options)=>{calls.push({url,options});if(options.method==='POST'){posted=JSON.parse(options.body);return {ok:true,json:async()=>({ok:true})};}return {ok:true,json:async()=>({items:entries,total:60,counts:{all:60,favorites:1,trash:0},revision:'favorite'})};};

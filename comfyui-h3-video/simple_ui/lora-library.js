@@ -1,0 +1,169 @@
+/* Shared video LoRA browser. Selections stay local until Apply. */
+window.H3Lora = (() => {
+  const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  const key = 'h3.videoLora.v1';
+  const prefs = () => { try {return JSON.parse(localStorage.getItem(key)) || {};} catch {return {};} };
+  const remember = v => {try {localStorage.setItem(key,JSON.stringify(v));} catch {}};
+  const title = c => c.guide?.title || c.civitai?.model_name || c.name.split(/[\\/]/).pop().replace(/\.safetensors$/i,'');
+  const cat = c => c.guide?.category || '기타';
+  const summary = c => c.guide?.summary || '';
+  const tags = c => [...new Set([...(c.guide?.words||[]),...(c.civitai?.trained_words||[]),...(c.user?.trigger||'').split(',')].map(t=>t.trim()).filter(Boolean))];
+  function link(c){
+    const url=c?.guide?.url || c?.civitai?.url;
+    if(!/^https:\/\/(civitai\.(?:com|red)|huggingface\.co)\//i.test(url||''))return '';
+    return '<a class="hl-link" target="_blank" rel="noopener noreferrer" href="'+esc(url)+'">'+(url.includes('huggingface.co/')?'배포처':'원본·예제')+' ↗</a>';
+  }
+  function fits(c,mode,profile){
+    const g=c.guide||{},m=g.modes||c.auto?.modes;
+    return c.auto?.h3===true && (!m?.length || m.includes(mode==='I2VA'?'FL2VA':mode)) && (!g.profile||g.profile===profile);
+  }
+  function meta(c){
+    const g=c.guide||{}, modes=g.modes||c.auto?.modes||[];
+    return [g.profile==='eros_max_v1'?'Eros Max V1':'H3',modes.length===1?(modes[0]==='REF2VA'?'참조 사진':'첫·끝 장면'):'',c.auto?.turbo?'가속':''].filter(Boolean).join(' · ');
+  }
+  function stats(c){
+    const s=c.guide?.stats||{}, n=v=>Number(v).toLocaleString('ko-KR');
+    return [s.rank?'종합 '+s.rank+'위':'',s.batch?s.batch+'차 '+s.position+'위':'',s.likes!=null?'👍 '+n(s.likes):'',s.dislikes!=null?'👎 '+n(s.dislikes):'',s.downloads!=null?'다운로드 '+n(s.downloads):'',s.released?'공개 '+s.released:'',s.updated?'업데이트 '+s.updated:''].filter(Boolean).map(t=>'<span>'+esc(t)+'</span>').join('');
+  }
+  const sortValue = (c,by) => {
+    const s=c.guide?.stats||{};
+    if(by==='rank')return s.rank??Infinity;
+    if(by==='name')return 0;
+    if(by==='released'||by==='updated')return s[by] ? -Number(String(s[by]).replace('.','')) : Infinity;
+    return s[by]==null?Infinity:-Number(s[by]);
+  };
+  function order(a,b,by){
+    return sortValue(a,by)-sortValue(b,by)||title(a).localeCompare(title(b),'ko',{numeric:true})||a.name.localeCompare(b.name);
+  }
+  function open(opts){
+    // The story iframe grows to match its document. Use the actual viewport for the picker.
+    if(window.parent!==window && window.parent===window.top){
+      let host;
+      try { host=window.parent.H3Lora; } catch {}
+      if(host)return host.open(opts);
+    }
+    if(document.querySelector('.hl-dialog'))return;
+    const conf=prefs(),favorites=new Set(conf.favorites||[]), groups=new Map(conf.groups||[]);
+    const chosen=new Map(opts.selected.map(x=>[x.name,x.strength]));
+    const dlg=document.createElement('dialog');
+    dlg.className='hl-dialog';dlg.setAttribute('aria-label','영상 LoRA 라이브러리');
+    dlg.innerHTML=`<div class="hl-shell"><header><div><b>LoRA 라이브러리</b><small>${esc(opts.mode==='REF2VA'?'참조 사진':'첫·끝 장면')} · 호환 파일만 표시</small></div>
+      <button type="button" class="hl-cancel" aria-label="닫기">✕</button></header>
+      <div class="hl-tools">
+       <input type="search" class="hl-q" placeholder="이름, 용도, 트리거, 파일명 검색" aria-label="LoRA 검색">
+       <select class="hl-sort" aria-label="정렬"><option value="rank">종합 순위순</option><option value="likes">좋아요순</option><option value="downloads">다운로드순</option><option value="released">공개일순</option><option value="updated">업데이트순</option><option value="name">이름순</option></select>
+       <select class="hl-group" aria-label="그룹 표시"><option value="none">한 목록</option><option value="category">용도별 그룹</option><option value="batch">목록별 그룹</option></select>
+       <div class="hl-tabs"></div></div>
+      <div class="hl-line"><span class="hl-count"></span><button class="hl-use" hidden>그룹 추가</button><button class="hl-save">그룹 저장</button><button class="hl-delete" hidden>그룹 삭제</button><button class="hl-install">파일 설치</button><input type="file" accept=".safetensors" multiple hidden></div>
+      <div class="hl-msg" role="status" hidden></div><div class="hl-results"></div>
+      <footer><div class="hl-tray"></div><div class="hl-actions"><span class="hl-qty"></span><button class="hl-reset">선택 해제</button><button class="hl-apply">적용</button></div></footer></div>`;
+    document.body.append(dlg);
+    const $=s=>dlg.querySelector(s), results=$('.hl-results'),sort=$('.hl-sort'),group=$('.hl-group'),q=$('.hl-q');
+    const say=t=>{$('.hl-msg').textContent=t;$('.hl-msg').hidden=!t;};
+    let tab='all', cards=[], all=[], closed=new Set();
+    function sync(){
+      all=opts.cards(); cards=all.filter(c=>fits(c,opts.mode,opts.profile));
+    }
+    sync();
+    sort.value=conf.sort||'rank';group.value=conf.group||'none';
+    const save=()=>remember({favorites:[...favorites],groups:[...groups],sort:sort.value,group:group.value});
+    const matchTab=(c,k)=> k==='all'||(k==='fav'&&favorites.has(c.name))||(k==='on'&&chosen.has(c.name))||
+      (k==='top'&&c.guide?.stats?.rank)||(k==='cat:'+cat(c))||(k.startsWith('g:')&&groups.get(k.slice(2))?.includes(c.name));
+    function draw(reset=false){
+      const top=reset?0:results.scrollTop;
+      const filters=[['all','전체'],['on','선택'],['fav','★ 즐겨찾기'],['top','종합 30'],...[...groups.keys()].map(n=>['g:'+n,'▣ '+n]),...[...new Set(cards.map(cat))].sort().map(n=>['cat:'+n,n])];
+      const tabs=$('.hl-tabs'),old=tabs.scrollLeft;
+      tabs.innerHTML=filters.map(([k,t])=>`<button data-tab="${esc(k)}" aria-pressed="${k===tab}">${esc(t)} ${cards.filter(c=>matchTab(c,k)).length}</button>`).join('');
+      tabs.scrollLeft=old;
+      $('.hl-use').hidden=$('.hl-delete').hidden=!tab.startsWith('g:');
+      $('.hl-install').hidden=tab.startsWith('g:');
+      const query=q.value.toLowerCase().trim().split(/\s+/);
+      const filtered=cards.filter(c=>matchTab(c,tab)&&query.every(s=>[title(c),c.name,cat(c),summary(c),meta(c),...tags(c)].join(' ').toLowerCase().includes(s))).sort((a,b)=>order(a,b,sort.value));
+      $('.hl-count').textContent=filtered.length+'개';
+      $('.hl-qty').textContent='선택 '+chosen.size+' / 10';
+      const invalid=[...chosen.keys()].filter(n=>!cards.some(c=>c.name===n));
+      $('.hl-tray').innerHTML=[...chosen].map(([n,v])=>{const c=all.find(x=>x.name===n);return `<button class="${invalid.includes(n)?'hl-bad':''}" data-remove="${esc(n)}">${invalid.includes(n)?'호환 안 됨 · ':''}${esc(c?title(c):n)} · ${esc(v)} ×</button>`;}).join('');
+      $('.hl-apply').disabled=invalid.length>0 || chosen.size>10;
+      const sets=new Map();
+      for(const c of filtered){
+        const s=c.guide?.stats||{};
+        const k=group.value==='category'?cat(c):group.value==='batch'?(s.batch?s.batch+'차 목록':s.rank?'종합 목록':'기존 및 기타'):'';
+        if(!sets.has(k))sets.set(k,[]);sets.get(k).push(c);
+      }
+      const row=c=>{
+        const g=c.guide||{},n=esc(c.name),on=chosen.has(c.name),favorite=favorites.has(c.name),words=tags(c);
+        const desc=c.civitai?.description;
+        return `<article class="hl-card ${on?'hl-picked':''}"><div class="hl-heading">
+          <button data-fav="${n}" aria-pressed="${favorite}" aria-label="${esc(title(c))} 즐겨찾기">${favorite?'★':'☆'}</button>
+          <strong>${esc(title(c))}</strong><button data-pick="${n}" aria-pressed="${on}">${on?'✓ 선택됨':'+ 선택'}</button></div>
+          <div class="hl-tags">${esc(cat(c))} · ${esc(meta(c))}</div>
+          <p>${esc(summary(c))}</p><div class="hl-stats">${stats(c)}</div>
+          <div class="hl-bottom"><details><summary>상세 정보</summary><small>${n}</small>
+          <p>기본 강도 ${esc(c.effective?.strength??1)}</p>
+          ${words.length?'<p>트리거 · '+esc(words.join(', '))+'</p>':''}
+          ${g.example?'<p>공개 예제</p><pre>'+esc(g.example)+'</pre>':''}
+          ${desc?'<pre>'+esc(desc)+'</pre>':''}</details>${link(c)}</div></article>`;
+      };
+      results.innerHTML=[...sets].map(([k,items])=>`<section>${k?`<button class="hl-collapse" data-collapse="${esc(k)}" aria-expanded="${!closed.has(k)}">${closed.has(k)?'▸':'▾'} ${esc(k)} · ${items.length}</button>`:''}${closed.has(k)?'':'<div class="hl-grid">'+items.map(row).join('')+'</div>'}</section>`).join('')||'<p class="hl-empty">조건에 맞는 LoRA가 없습니다.</p>';
+      results.insertAdjacentHTML('beforeend','<small class="hl-footnote">순위와 통계는 등록 시점 기준입니다. 날짜나 수치가 없는 항목은 뒤에 표시됩니다.</small>');
+      results.scrollTop=top;
+    }
+    q.oninput=()=>draw(true);
+    sort.onchange=group.onchange=()=>{save();closed.clear();draw(true);};
+    dlg.addEventListener('click',e=>{
+      const btn=e.target.closest('button');if(!btn)return;
+      const d=btn.dataset;
+      if(d.tab){tab=d.tab;closed.clear();say('');draw(true);return;}
+      if(d.collapse){closed.has(d.collapse)?closed.delete(d.collapse):closed.add(d.collapse);}
+      else if(d.fav){favorites.has(d.fav)?favorites.delete(d.fav):favorites.add(d.fav);save();}
+      else if(d.remove){chosen.delete(d.remove);}
+      else if(d.pick){
+        if(chosen.has(d.pick))chosen.delete(d.pick);
+        else if(chosen.size>=10)return say('한 영상에 최대 10개까지 선택할 수 있어요.');
+        else chosen.set(d.pick,cards.find(c=>c.name===d.pick)?.effective?.strength??1);
+      }else return;
+      say('');draw();
+    });
+    $('.hl-reset').onclick=()=>{chosen.clear();say('');draw();};
+    $('.hl-use').onclick=()=>{
+      const names=groups.get(tab.slice(2))||[];
+      const available=names.map(n=>cards.find(c=>c.name===n)).filter(Boolean);
+      const add=available.filter(c=>!chosen.has(c.name));
+      if(chosen.size+add.length>10)return say('그룹을 추가하면 10개를 넘습니다. 기존 선택을 일부 해제하세요.');
+      for(const c of add)chosen.set(c.name,c.effective?.strength??1);
+      q.value='';draw(true);
+      say(add.length+'개 추가 · 이미 선택한 강도 유지'+(names.length>available.length?' · 미설치 또는 호환되지 않는 '+(names.length-available.length)+'개 제외':''));
+    };
+    $('.hl-save').onclick=()=>{
+      if(!chosen.size)return say('그룹으로 묶을 LoRA를 먼저 선택하세요.');
+      const name=prompt('이 브라우저에 저장할 그룹 이름',tab.startsWith('g:')?tab.slice(2):'')?.trim().slice(0,40);
+      if(!name||groups.has(name)&&!confirm('기존 그룹을 현재 선택으로 바꿀까요?'))return;
+      groups.set(name,[...chosen.keys()]);save();tab='g:'+name;q.value='';draw(true);say('그룹을 저장했습니다. 개별 강도는 설정 묶음에 저장하세요.');
+    };
+    $('.hl-delete').onclick=()=>{if(tab.startsWith('g:')&&confirm('그룹만 삭제할까요? 파일과 선택은 유지됩니다.')){groups.delete(tab.slice(2));tab='all';save();draw(true);}};
+    $('.hl-cancel').onclick=()=>dlg.close();
+    $('.hl-apply').onclick=()=>{opts.apply([...chosen].map(([name,strength])=>({name,strength})));dlg.close();};
+    const install=$('.hl-install'),files=$('input[type=file]');
+    install.onclick=()=>{if(!['localhost','127.0.0.1','[::1]'].includes(location.hostname))return say('설치는 PC의 http://127.0.0.1:8190 에서 가능합니다.');files.click();};
+    files.onchange=async()=>{
+      const selected=Array.from(files.files);files.value='';if(!selected.length)return;
+      install.disabled=true;let ok=0;const errors=[];
+      try{
+        for(const [i,file] of selected.entries()){
+          say('설치 중 '+(i+1)+' / '+selected.length+' · '+file.name);
+          try{
+            const resp=await fetch('/api/loras/install',{method:'POST',headers:{'Content-Type':'application/octet-stream','X-H3-Lora':encodeURIComponent(file.name)},body:file});
+            const info=await resp.json();if(!resp.ok)throw Error(info.error||'설치 실패');ok++;
+          }catch(err){errors.push(file.name+' · '+err.message);}
+        }
+        if(ok){await opts.reload();sync();tab='all';q.value='';draw(true);}
+        say(['설치 '+ok+'개',...errors].join(' / '));
+      }catch{say('설치 후 목록을 갱신하지 못했습니다. 폴더를 다시 읽어 주세요.');}
+      finally{install.disabled=false;}
+    };
+    dlg.onclose=()=>dlg.remove();
+    draw();dlg.showModal();
+    if(innerWidth<680) $('.hl-cancel').focus();
+  }
+  return {open,fits,link,title,summary,stats,order};
+})();

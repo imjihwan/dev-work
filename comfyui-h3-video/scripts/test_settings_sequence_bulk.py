@@ -110,6 +110,17 @@ class FeatureTests(unittest.TestCase):
 
     def sequence(self, anchor=True, face_boost=True, **changes): return self.env["build_and_queue"](self.request(photo_sequence=True,count=20,anchor=anchor,face_boost=face_boost,**changes))
 
+    def test_ordinary_long_prompt_does_not_enter_continuation_input(self):
+        prompt = ("A synthetic block slides across the table. " * 1300).rstrip()
+        prepared = self.env['build_and_queue'](self.request(count=1, prompt=prompt), prepare_only=True)
+        director = prepared['prompt'][self.env['DIRECTOR']]['inputs']
+        timeline = json.loads(director['timeline_data'])
+        self.assertEqual(director['prompt'], prompt)
+        self.assertEqual(json.loads(director['builder_state'])['simple_prompt'], prompt)
+        self.assertEqual(timeline['resolved_prompt'], prompt)
+        self.assertEqual(timeline['continuity']['continuation_prompt'], '')
+        self.assertEqual(timeline['continuity']['idea'], '')
+
     def test_person_guard_keeps_phone_crop_only_when_all_visible_people_fit(self):
         def detect(raw,path):return [0.4,0.1,0.6,0.9]
         from person_framing import crop_contains
@@ -589,6 +600,40 @@ class FeatureTests(unittest.TestCase):
             self.assertEqual(graph[self.env['SEED']]['inputs']['seed_value'],100+primary)
         self.assertEqual(outcome['face_crops'],{'cropped':9,'original':0})
 
+    def test_seven_rotating_sources_keep_own_guide_and_next_two_crops(self):
+        def crop(raw, model):
+            self.crop_calls.append(raw)
+            return b"crop-" + raw, (8,8)
+        self.crop_module.crop_reference=crop
+        photos=(self.photos*2)[:7]
+        result=self.sequence(images=photos,sequence_aux_limit=2)
+        self.assertEqual(len(result["jobs"]),7)
+        self.assertEqual(len(self.crop_calls),7)
+        for i,((_,payload),entry) in enumerate(zip(self.sent,self.env["HIST_DB"])):
+            graph=payload["prompt"]
+            timeline=json.loads(graph[self.env["DIRECTOR"]]["inputs"]["timeline_data"])
+            expected=[(i+j)%7 for j in range(3)]
+            originals=[f"reference-{2*n+1}.png" for n in expected]
+            names=[originals[0]]+[f"reference-{2*n+2}.png" for n in expected[1:]]
+            self.assertEqual([row["value"] for row in timeline["items"]],names)
+            self.assertEqual([row["slot"] for row in timeline["items"]],[0,1,2])
+            self.assertEqual(entry["images"],names)
+            self.assertEqual(entry["source_images"],originals)
+            self.assertEqual(entry["seed"],100+i)
+            self.assertEqual(graph[self.env["ANCHOR_IMG"]]["inputs"]["image"],originals[0])
+            self.assertEqual(graph[self.env["ANCHOR"]]["inputs"]["frame_idx"],0)
+            self.assertEqual(graph[self.env["GUIDER"]]["inputs"]["conditioning"],[self.env["ANCHOR"],0])
+        before=[e["source_images"] for e in self.env["HIST_DB"]]
+        outcome=self.env["bulk_edit_queue"]({"all_pending":True,"bulk_fields":["anchor"],"anchor":False})
+        self.assertEqual(len(outcome["jobs"]),7)
+        self.assertEqual([e["source_images"] for e in self.env["HIST_DB"]],before)
+
+    def test_unavailable_explicit_reference_rejected_before_any_upload(self):
+        with self.assertRaisesRegex(ValueError,"보조 범위"):
+            self.sequence(sequence_aux_limit=2,prompt="Use <Picture 7>.")
+        self.assertEqual(self.uploaded,[])
+        self.assertEqual(self.sent,[])
+
     def test_sequence_detector_failure_uses_originals_and_single_photo_needs_no_detector(self):
         self.sequence()
         self.assertEqual(len(self.crop_calls),5)
@@ -895,7 +940,7 @@ class FeatureTests(unittest.TestCase):
             self.assertEqual(director['prompt'],'New synthetic final action.')
             self.assertEqual(timeline['resolved_prompt'],director['prompt'])
             self.assertEqual(timeline['builder_state']['simple_prompt'],director['prompt'])
-            self.assertEqual(timeline['continuity']['continuation_prompt'],director['prompt'])
+            self.assertEqual(timeline['continuity']['continuation_prompt'],'')
             self.assertEqual(json.loads(director['builder_state'])['simple_prompt'],director['prompt'])
             self.assertEqual(saved['prompt'],director['prompt']);self.assertEqual(saved['ui']['shots'],request['ui']['shots'])
 

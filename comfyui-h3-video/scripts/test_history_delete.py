@@ -123,10 +123,12 @@ class HistoryDeleteTests(unittest.TestCase):
         self.assertEqual(len(self.saved),1)
 
     def test_completed_source_link_is_preserved_before_history_clear(self):
-        self.entries[2].update(video={'filename':'synthetic.mp4','subfolder':'video'},images=['simpleui_0123456789.jpg'],prompt='PRIVATE')
+        loras = [{'name': 'synthetic.safetensors', 'strength': 0.3}]
+        self.entries[2].update(video={'filename':'synthetic.mp4','subfolder':'video'},images=['simpleui_0123456789.jpg'],prompt='PRIVATE',loras=loras)
         self.delete({'ids':['done']})
         link=self.gallery.remember.call_args.args[0][0]
         self.assertEqual(link['images'],['simpleui_0123456789.jpg']);self.assertNotIn('PRIVATE',json.dumps(link))
+        self.assertEqual(link['loras'], loras)
 
     def test_failed_link_persistence_does_not_discard_history(self):
         self.entries[2].update(video={'filename':'synthetic.mp4'},images=['simpleui_0123456789.jpg'])

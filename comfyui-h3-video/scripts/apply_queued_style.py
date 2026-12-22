@@ -129,12 +129,13 @@ def patch_graph(graph, director, previous, replacement):
     timeline = json.loads(inputs["timeline_data"])
     builder = json.loads(inputs["builder_state"])
     slots = [(inputs, "prompt"), (timeline, "resolved_prompt"),
-             (timeline["builder_state"], "simple_prompt"), (timeline["continuity"], "continuation_prompt"),
-             (builder, "simple_prompt")]
-    if any(owner.get(key) != previous for owner, key in slots):
+             (timeline["builder_state"], "simple_prompt"), (builder, "simple_prompt")]
+    continuity = timeline["continuity"]
+    if any(owner.get(key) != previous for owner, key in slots) or continuity.get("continuation_prompt") not in ("", previous):
         raise StyleMismatch("inconsistent_prompt_copies")
     for owner, key in slots:
         owner[key] = replacement
+    continuity.update(continuation_prompt="", idea="")
     inputs["timeline_data"] = json.dumps(timeline, ensure_ascii=False)
     inputs["builder_state"] = json.dumps(builder, ensure_ascii=False)
     return result

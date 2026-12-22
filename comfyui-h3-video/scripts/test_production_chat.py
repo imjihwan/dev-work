@@ -122,6 +122,142 @@ class IntegrationTests(StoreTests):
         manager=ProductionAssistant(helper,MagicMock(),lambda:{'items':[]},MagicMock(),chat=self.chat)
         return manager,helper
 
+    def test_claude_route_and_shared_context_boundary(self):
+        manager,helper=self.manager()
+        helper.claude.ready.return_value=True
+        helper.claude.complete.return_value={"reply":"Claude fixture","intent":"explain","reads":[],"actions":[]}
+        def send(provider,text):
+            body={"provider":provider,"message":text,"controls":[],"chat_revision":self.chat.snapshot()["revision"]}
+            with patch("production_assistant.threading.Thread") as worker:manager.start(body)
+            manager._run(*worker.call_args.kwargs["args"])
+            self.assertEqual(helper.job["state"],"done")
+        send("grok","old fixture")
+        send("claude","new fixture")
+        self.assertEqual(helper.claude.complete.call_args.args[1]["conversation"],[])
+        self.assertNotIn("resume_id",helper.claude.complete.call_args.kwargs)
+        send("claude","follow up")
+        self.assertEqual([r["text"] for r in helper.claude.complete.call_args.args[1]["conversation"]],
+                         ["new fixture","Claude fixture"])
+        self.assertEqual(self.chat.snapshot()["messages"][-1]["provider"],"claude")
+        send("grok","back")
+        self.assertEqual(helper.grok.complete.call_args.args[1]["conversation"],[])
+        self.assertEqual(helper.grok.complete.call_count,2)
+        self.assertEqual(helper.claude.complete.call_count,2)
+
+    def test_codex_does_not_receive_previous_provider_history_or_proposals(self):
+        manager,helper=self.manager()
+        helper.codex.ready.return_value=True
+        helper.codex.complete.return_value={"reply":"Sol reply","intent":"explain","reads":[],"actions":[]}
+        self.chat.begin(0,"prior","Private Claude request","claude")
+        self.chat.complete("prior","Private Claude reply")
+        for i in range(2):
+            body={"provider":"codex","message":"Example","controls":[],
+                  "chat_revision":self.chat.snapshot()["revision"]}
+            with patch("production_assistant.threading.Thread") as worker:manager.start(body)
+            manager._run(*worker.call_args.kwargs["args"])
+            self.assertEqual(helper.job["state"],"done")
+            self.assertEqual(helper.job["engine"],"codex")
+            self.assertEqual(self.chat.snapshot()["messages"][-1]["provider"],"codex")
+            call=helper.codex.complete.call_args
+            self.assertNotIn("resume_id",call.kwargs)
+            self.assertEqual(len(call.args[1]["conversation"]),i*2)
+            self.assertNotIn("Private Claude",json.dumps(call.args[1]))
+        helper.grok.complete.assert_not_called()
+        helper.claude.complete.assert_not_called()
+
+    def test_deepseek_format_retry_is_bounded_and_atomic(self):
+        body={"provider":"deepseek","message":"내용을 파란 공으로 바꿔줘","controls":[
+            dict(ref="main:1",id="summary",page="main",label="내용",type="textarea",
+                 value="Red ball",disabled=False,readonly=False)]}
+        valid={"kind":"replace","target":"main:1","value":"Blue ball"}
+        broken={"kind":"replace","target":"main:1","value":None}
+        def answer(actions):
+            return {"reply":"Example","intent":"execute","reads":[],"actions":actions}
+        for second,expected in ((valid,"done"),(broken,"error")):
+            manager,helper=self.manager()
+            helper.deepseek.complete.side_effect=[answer([valid,broken]),answer([second])]
+            with patch("production_assistant.threading.Thread") as worker:manager.start(body)
+            manager._run(*worker.call_args.kwargs["args"])
+            self.assertEqual(helper.deepseek.complete.call_count,2)
+            self.assertEqual(helper.job["state"],expected)
+            if expected=="done":
+                actions=helper.job["production"]["actions"]
+                self.assertEqual(len(actions),1)
+                self.assertEqual(actions[0]["before"],"Red ball")
+                self.assertEqual(actions[0]["value"],"Blue ball")
+            else:
+                self.assertFalse(manager.plans)
+                self.assertIn("변경할 값",helper.job["error"])
+            helper.grok.complete.assert_not_called()
+
+    def test_deepseek_local_context_and_no_search(self):
+        manager,helper=self.manager()
+        helper.deepseek.ready.return_value=True
+        helper.deepseek.complete.return_value={"reply":"Example","intent":"explain","reads":[],"actions":[]}
+        self.chat.begin(0,"prior","Prior synthetic question","codex")
+        self.chat.complete("prior","Prior synthetic answer")
+        for i in range(2):
+            body={"provider":"deepseek","message":"Example","controls":[],
+                  "chat_revision":self.chat.snapshot()["revision"]}
+            with patch("production_assistant.threading.Thread") as worker:manager.start(body)
+            manager._run(*worker.call_args.kwargs["args"])
+            self.assertEqual(helper.job["state"],"done")
+            self.assertEqual(self.chat.snapshot()["messages"][-1]["provider"],"deepseek")
+            call=helper.deepseek.complete.call_args
+            self.assertEqual(len(call.args[1]["conversation"]),i*2)
+            self.assertNotIn("Prior synthetic",json.dumps(call.args[1]))
+            self.assertNotIn("web_search",call.args[1]["read_catalog"])
+            self.assertNotIn("web_search",json.dumps(call.args[2]))
+        helper.codex.complete.assert_not_called()
+        helper.grok.complete.assert_not_called()
+        helper.claude.complete.assert_not_called()
+
+    def test_shared_session_reuses_only_identical_view_and_never_persists_cli_id(self):
+        from grok_cli import ResumeUnavailable
+        sid="11111111-1111-4111-8111-111111111111"
+        manager,helper=self.manager()
+        calls=[]
+        def respond(system,content,schema,cancel,**kwargs):
+            calls.append((content,kwargs.get("resume_id")))
+            kwargs["on_usage"]({"input_tokens":500,"output_tokens":30,"request_bytes":800,
+                "cached_tokens":150,"resumed":bool(kwargs.get("resume_id"))},sid)
+            return {"reply":"Synthetic answer","intent":"explain","actions":[],"reads":[]}
+        helper.grok.complete.side_effect=respond
+        def turn(text="Synthetic exact value."):
+            body={"message":"지금 동작 좀 봐줘","controls":[{"ref":"main:1","type":"textarea","page":"main","id":"actionText","value":text}],
+                  "contexts":[{"page":"main","active_tab":True,"final_mode":"automatic"}],
+                  "chat_revision":self.chat.snapshot()["revision"]}
+            with patch("production_assistant.threading.Thread") as worker:
+                manager.start(body)
+            manager._run(*worker.call_args.kwargs["args"])
+            self.assertEqual(helper.job["state"],"done")
+        turn();turn()
+        self.assertEqual([k for _,k in calls],[None,sid])
+        self.assertNotIn("conversation",calls[-1][0])
+        self.assertEqual(calls[-1][0]["controls"][0]["value"],"Synthetic exact value.")
+        self.assertEqual(self.chat.snapshot()["messages"][-1]["usage"]["resumed"],1)
+        self.assertNotIn(sid,self.chat.path.read_text(encoding="utf8"))
+        turn();turn("Changed locally.")
+        self.assertEqual([k for _,k in calls[-2:]],[None,None])
+        self.assertEqual(calls[-1][0]["controls"][0]["value"],"Changed locally.")
+        # Fill the 12-message window. When it slides, even identical
+        # editor values must not carry over references to evicted turns.
+        for _ in range(5):turn("Changed locally.")
+        self.assertEqual([k for _,k in calls[-2:]],[None,None])
+        self.assertEqual(len(calls[-1][0]["conversation"]),12)
+        manager.conversation({"operation":"clear","revision":self.chat.snapshot()["revision"]})
+        turn("Changed locally.")
+        self.assertIsNone(calls[-1][1])
+        def missing(system,content,schema,cancel,**kwargs):
+            if kwargs.get("resume_id"):
+                calls.append((content,"missing"))
+                raise ResumeUnavailable("Expired")
+            return respond(system,content,schema,cancel,**kwargs)
+        helper.grok.complete.side_effect=missing
+        turn("Changed locally.")
+        self.assertEqual([k for _,k in calls[-2:]],["missing",None])
+        self.assertTrue(calls[-1][0]["conversation"])
+
     def test_backend_persists_reply_without_a_browser_and_uses_shared_context(self):
         imported=self.chat.import_once(0,[{'role':'user','text':'Shared synthetic history'}])
         manager,helper=self.manager()
@@ -134,6 +270,27 @@ class IntegrationTests(StoreTests):
         manager._run(forwarded,started['id'],helper.cancel_event)
         self.assertEqual(self.chat.snapshot()['messages'][-1]['text'],'Synthetic answer')
         self.assertEqual(helper.job['chat_message_id'],self.chat.snapshot()['messages'][-1]['id'])
+
+    def test_saved_proposal_can_resume_without_reusing_a_claim(self):
+        manager, helper = self.manager()
+        action = {'kind':'set','target':'main:1','before':'Original','value':'Revised',
+                  'label':'합성 문구 변경','path':'','args':'{}'}
+        helper.grok.complete.return_value = {'reply':'합성 변경안','intent':'propose','reads':[],'actions':[action]}
+        body = {'message':'이 항목을 다듬어줘','controls':[
+            {'ref':'main:1','id':'style','value':'Original','type':'textarea'}],'chat_revision':0}
+        with patch('production_assistant.threading.Thread') as worker:
+            started = manager.start(body)
+        manager._run(worker.call_args.kwargs['args'][0],started['id'],helper.cancel_event)
+        message_id = helper.job['chat_message_id']
+        plan_id = helper.job['production']['plan_id']
+        helper.job = None  # Another helper may have taken over the status slot.
+        resumed = manager.resume_proposal(started['id'], message_id)
+        self.assertEqual(resumed['production']['plan_id'], plan_id)
+        with self.assertRaisesRegex(ValueError, '복원'):
+            manager.resume_proposal(started['id'], 'wrong-message')
+        manager.claim({'plan_id': plan_id, 'index': 0})
+        with self.assertRaisesRegex(ValueError, '복원'):
+            manager.resume_proposal(started['id'], message_id)
 
     def test_shared_followup_keeps_proposal_context_and_replans_common_edits(self):
         manager,helper=self.manager()

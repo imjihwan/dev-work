@@ -3,11 +3,13 @@ import json
 import math
 import os
 import queue
+import uuid
 from pathlib import Path
 import subprocess
 import tempfile
 import time
 import threading
+import weakref
 from datetime import datetime, timezone
 
 CLI_VERSION = "1.0.89"
@@ -80,17 +82,63 @@ is an output envelope. No app/file tools, repository context or attachments.
 """
 
 
+class ResumeUnavailable(RuntimeError):
+    """No model output was seen and the requested local session does not exist."""
+
+
+def session_uuid(value):
+    if isinstance(value,str):
+        try:
+            parsed=uuid.UUID(value)
+            if parsed.int and str(parsed)==value:return value
+        except ValueError:pass
+    return None
+
+
+def token_counts(usage):
+    """Normalize only documented numeric fields. Missing cache data is unknown."""
+    if not isinstance(usage,dict):return {}
+    def valid(n):return type(n) is int and 0<=n<=1_000_000_000
+    counts={k:usage[k] for k in ("input_tokens","output_tokens") if valid(usage.get(k))}
+    details=usage.get("input_tokens_details")
+    for n in (usage.get("cache_read_input_tokens"), usage.get("cached_tokens"),
+              details.get("cached_tokens") if isinstance(details,dict) else None):
+        if valid(n):
+            counts["cached_tokens"]=n
+            break
+    if valid(usage.get("cache_creation_input_tokens")):
+        counts["cache_creation_tokens"]=usage["cache_creation_input_tokens"]
+    return counts
+
+
 class GrokCLI:
     def __init__(self, home):
         self.home = Path(home)
         self.exe = self.home / "grok-cli" / "bin" / "grok.exe"
         self.account = self.home / "grok-account"
         self.metrics_lock = threading.Lock()
+        self._cwd_lock = threading.Lock()
+        self._cwd = None
+
+    def _session_cwd(self, resume_id):
+        # Grok reopens the original cwd on --resume, even when a new --cwd
+        # is supplied. Keep only an empty directory, never the request files.
+        with self._cwd_lock:
+            if self._cwd is not None:
+                if self._cwd.is_dir() and not any(self._cwd.iterdir()):
+                    return self._cwd
+                if resume_id:
+                    raise ResumeUnavailable("Grok 세션 작업 폴더가 만료됐습니다.")
+            root = tempfile.TemporaryDirectory(prefix="h3-grok-session-")
+            weakref.finalize(self, root.cleanup)
+            self._cwd = Path(root.name)
+            return self._cwd
 
     def _record_metrics(self, metrics):
         """A small numeric-only history. Never persist prompts or raw provider events."""
         allowed = {"at", "model", "effort", "elapsed_s", "limit_s", "request_bytes", "outcome", "exit_code",
                    "reported_api_ms", "cli_ms", "turns", "input_tokens", "output_tokens", "failure_reason",
+                   "cached_tokens","cache_creation_tokens","resumed","full_request_bytes","system_bytes",
                    "init_events", "init_tools_count", "init_skills_count", "init_mcp_count", "init_empty_fields_omitted", "schema_output_calls", "web_search_calls", "web_search_results"}
         record = {key: value for key, value in metrics.items() if key in allowed}
         if record.get("failure_reason") not in FAILURE_MESSAGES:record.pop("failure_reason",None)
@@ -122,16 +170,18 @@ class GrokCLI:
                    GROK_PROMPT_SUGGESTIONS="0")
         return env
 
-    def command(self, work, system, schema, effort="high", web_search=False):
+    def command(self, work, system, schema, effort="high", web_search=False, *, cwd=None):
         if effort not in EFFORTS:
             raise ValueError("도우미 응답 방식을 확인해 주세요.")
-        return [str(self.exe), "--model", "grok-4.7", "--reasoning-effort", effort, "--cwd", str(work), "--agent", str(work / "agent.md"),
+        return [str(self.exe), "--model", "grok-4.7", "--reasoning-effort", effort, "--cwd", str(cwd or work), "--agent", str(work / "agent.md"),
                 "--system-prompt-override", system+"\n\n"+OUTPUT_TRANSPORT, "--prompt-file", str(work / "prompt.txt"),
                 "--verbatim", "--output-format", "streaming-messages-json", "--include-partial-messages", "--json-schema", json.dumps(schema),
                 "--disallowed-tools", "todo_write", "--permission-mode", "dontAsk", "--deny", "*", "--no-subagents",
                 *([] if web_search else ["--disable-web-search"]), "--no-plan", "--max-turns", "6" if web_search else "1"]
 
-    def complete(self, system, content, schema, cancel_event, effort="high", on_progress=None, timeout_s=None, web_search=False, *, timeout_cap_s=None):
+    def complete(self, system, content, schema, cancel_event, effort="high", on_progress=None, timeout_s=None, web_search=False, *, timeout_cap_s=None, resume_id=None, on_usage=None, full_request_bytes=None):
+        if resume_id is not None and (web_search or not session_uuid(resume_id)):
+            raise ValueError("이 요청에는 이전 세션을 연결할 수 없습니다.")
         if type(web_search) is not bool:raise ValueError("외부 검색 설정을 확인해 주세요.")
         if effort not in TIMEOUT_SECONDS:
             raise ValueError("도우미 응답 방식을 확인해 주세요.")
@@ -141,8 +191,8 @@ class GrokCLI:
             raise ValueError("도우미 대기 시간 한도를 확인해 주세요.")
         if not self.ready():
             raise ValueError("Grok CLI 로그인이 필요합니다. PC에서 Connect-Grok.ps1을 실행해 주세요.")
-        # A new empty working directory and curated profile prevent project/user
-        # instruction discovery. Prompts are not exposed in process command lines.
+        cwd = self._session_cwd(resume_id)
+        # This separate directory is removed after every invocation, including errors.
         with tempfile.TemporaryDirectory(prefix="h3-grok-") as directory:
             work = Path(directory)
             (work / "agent.md").write_text(PROFILE, encoding="utf-8")
@@ -153,7 +203,12 @@ class GrokCLI:
             if timeout_s is not None: limit = min(limit,max(1,math.ceil(timeout_s)))
             metrics = {"at": datetime.now(timezone.utc).isoformat(), "model": "grok-4.7", "effort": effort,
                        "limit_s": limit, "request_bytes": len(payload.encode("utf-8")), "outcome": "invalid_response"}
-            process = subprocess.Popen(self.command(work, system, schema, effort,web_search=web_search), cwd=work,
+            metrics.update(resumed=resume_id is not None,system_bytes=len((system+"\n\n"+OUTPUT_TRANSPORT).encode("utf-8")))
+            if type(full_request_bytes) is int:metrics["full_request_bytes"]=full_request_bytes
+            command=self.command(work, system, schema, effort,web_search=web_search,cwd=cwd)
+            if resume_id:command.extend(["--resume",resume_id])
+            confirmed_id=None
+            process = subprocess.Popen(command, cwd=cwd,
                 env=self.environment(), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                 stderr=subprocess.DEVNULL, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
             deadline = started + limit
@@ -213,6 +268,7 @@ class GrokCLI:
                 return isinstance(blocks,list) and bool(blocks) and all(isinstance(block,dict)
                     and block.get("type")=="tool_result" and block.get("tool_use_id") in (schema_calls|web_calls) for block in blocks)
             size, signals = 0, 0
+            generation_seen = False
             stage, last_signal, eof = "starting", None, False
             def invalid(reason="malformed_event"):
                 reason=metrics.setdefault("failure_reason",reason)
@@ -248,6 +304,17 @@ class GrokCLI:
                         event = json.loads(raw)
                         if not isinstance(event, dict): invalid("event_not_object")
                         event_type = event.get("type")
+                        # Deltas are optional. Even a single assistant block or a
+                        # message_start disqualifies this request from automatic replay.
+                        if event_type in ("assistant","stream_event","user") or event.get("usage"):
+                            generation_seen = True
+                        if resume_id and event_type in ("error","result","system") and not generation_seen and not results:
+                            # Only an explicit pre-generation session miss is safe to retry.
+                            if (event_type=="error" or event.get("is_error") is True) and not event.get("usage"):
+                                hint=str(event.get("error") or event.get("result") or event.get("message") or "")[:300].lower()
+                                if any(part in hint for part in ("session not found","no session found","session_not_found","could not find session")):
+                                    metrics["outcome"]="session_missing"
+                                    raise ResumeUnavailable("이전 대화 세션을 불러올 수 없습니다.")
                         if event_type == "system" and event.get("subtype") == "init":
                             if results:invalid("init_after_result")
                             metrics["init_events"]=metrics.get("init_events",0)+1
@@ -260,6 +327,11 @@ class GrokCLI:
                             if event.get("apiKeySource")!="oauth":invalid("init_auth_source")
                             # Empty/missing collections express the same no-tools
                             # environment. Repeated identical init notices are inert.
+                            current=session_uuid(event.get("session_id"))
+                            if resume_id and current!=resume_id:invalid("init_changed")
+                            if current:
+                                if confirmed_id and confirmed_id!=current:invalid("init_changed")
+                                confirmed_id=current
                             normalized={"tools":[],"skills":[],"mcp_servers":[],"apiKeySource":"oauth","model":event.get("model")}
                             if initial:
                                 old_model=initial[0].get("model");new_model=normalized.get("model")
@@ -268,6 +340,11 @@ class GrokCLI:
                             else:
                                 initial.append(normalized);stage="waiting"
                         elif event_type == "result":
+                            if resume_id and event.get("session_id") not in (None,resume_id):invalid("init_changed")
+                            if event.get("session_id") not in (None,confirmed_id):
+                                # Keep a valid first reply, never reuse an ambiguous ID.
+                                confirmed_id=None
+                            metrics.update(token_counts(event.get("usage")))
                             results.append(event)
                             if len(results) != 1: invalid("duplicate_result")
                             stage = "check"
@@ -321,10 +398,6 @@ class GrokCLI:
                     response = results[0]
                     for source, target in (("duration_api_ms", "reported_api_ms"), ("duration_ms", "cli_ms"), ("num_turns", "turns")):
                         if type(response.get(source)) in (int, float): metrics[target] = response[source]
-                    for key in ("input_tokens", "output_tokens"):
-                        usage = response.get("usage")
-                        value = usage.get(key) if isinstance(usage, dict) else None
-                        if type(value) in (int, float): metrics[key] = value
                     if response.get("stop_reason") != "end_turn" or response.get("is_error"):
                         invalid("nonterminal_stop")
                     if web_search and not web_results:invalid("missing_web_search")
@@ -350,3 +423,5 @@ class GrokCLI:
                     process.stdout.close()
                 metrics.update(elapsed_s=round(time.monotonic()-started,1),exit_code=process.returncode)
                 self._record_metrics(metrics)
+                if on_usage is not None:
+                    on_usage(metrics,confirmed_id if metrics["outcome"]=="ok" else None)
