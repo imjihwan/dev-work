@@ -746,7 +746,14 @@ const storyReady=init().then(()=>true,error=>{say(error.message,true);return fal
 window.H3ProductionBridge={
   page:"story",
   ready:storyReady,
-  context(){return {project_id:project?.id||"",revision:project?.revision??null,mode:"story",active_tab:!window.frameElement?.hidden,clip_count:COUNT,durations:readDefinition().clips.map(clip=>clip.duration),unsaved_files:newImages!==null||newBgm!==undefined};},
+  context(){return {project_id:project?.id||"",revision:project?.revision??null,mode:"story",active_tab:!window.frameElement?.hidden,clip_count:COUNT,durations:readDefinition().clips.map(clip=>clip.duration),unsaved_files:newImages!==null||newBgm!==undefined,
+    loras:advancedLoras.map(({name,strength})=>({name,strength:Number(strength)})),lora_profile:storyLoraProfile()||''};},
+  async applyLoras(edit){
+    if(saving||loading||pendingAction)throw Error('프로젝트 저장이나 불러오기가 끝난 뒤 다시 요청해 주세요.');
+    if((edit.set||[]).some(item=>!catalog.loras.some(card=>card.name===item.name)))catalog=await api('/api/catalog');
+    advancedLoras=H3Lora.change(catalog.loras,advancedLoras.map(({name,strength})=>({name,strength:Number(strength)})),edit,'REF2VA',storyLoraProfile());
+    drawLoras();markDirty();
+  },
   fingerprint(){return JSON.stringify([project?.id,project?.revision,readDefinition()]);},
   imageRefs(){return [newImages,newBgm,filesReading];},
   storyDefinition:readDefinition,

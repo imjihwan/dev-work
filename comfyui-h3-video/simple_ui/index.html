@@ -1469,21 +1469,22 @@ function drawLoras(){
   });
   $("loraAdd").textContent="라이브러리 · "+rows.length+"/10";
 }
+function applyLoraItems(items){
+  const before=turboLora();
+  S.loras=Object.fromEntries(items.map(i=>[i.name,i.strength]));
+  const next=turboLora();
+  if(before&&!next)applyModelDefaults();
+  if(next&&next.name!==before?.name&&!curModel()?.auto?.turbo){
+    S.steps=next.effective.steps;S.level=null;if(S.manual)delete S.manual.steps;
+    note(`터보 LoRA에 맞춰 ${S.steps}스텝으로 바꿨습니다.`);
+  }
+  drawModelCard();render();
+}
 $("loraAdd").onclick=()=>{
   if(!CAT)return;
   H3Lora.open({cards:()=>CAT.loras,mode:needMode(),profile:curModel()?.auto?.profile,
     selected:Object.entries(S.loras).map(([name,strength])=>({name,strength})),
-    reload:()=>loadCatalog(true),apply:items=>{
-      const before=turboLora();
-      S.loras=Object.fromEntries(items.map(i=>[i.name,i.strength]));
-      const next=turboLora();
-      if(before&&!next)applyModelDefaults();
-      if(next&&next.name!==before?.name&&!curModel()?.auto?.turbo){
-        S.steps=next.effective.steps;S.level=null;if(S.manual)delete S.manual.steps;
-        note(`터보 LoRA에 맞춰 ${S.steps}스텝으로 바꿨습니다.`);
-      }
-      drawModelCard();render();
-    }});
+    reload:()=>loadCatalog(true),apply:applyLoraItems});
 };
 
 function drawAdvanced(){
@@ -3929,7 +3930,14 @@ function productionGenerationBinding(){
 window.H3ProductionBridge={
   resumeReady(){return initialEditorState;},
   beforeSnapshot(){refreshSubmissionPrompt();},
-  context(){return {active_tab:!$("singleApp").hidden,photo_count:images.length,mode:sendMode(),final_mode:manualFinal?"manual":"automatic",editing_queue:!!editingJobId||bulkEditingIds.length>0};},
+  context(){return {active_tab:!$("singleApp").hidden,photo_count:images.length,mode:sendMode(),final_mode:manualFinal?"manual":"automatic",editing_queue:!!editingJobId||bulkEditingIds.length>0,
+    loras:Object.entries(S.loras).map(([name,strength])=>({name,strength:Number(strength)})),lora_profile:curModel()?.auto?.profile||""};},
+  async applyLoras(edit){
+    if(queueSubmitting)throw Error("대기열 등록이 끝난 뒤 다시 요청해 주세요.");
+    if(!CAT||(edit.set||[]).some(item=>!CAT.loras.some(card=>card.name===item.name)))await loadCatalog();
+    if(!CAT)throw Error("LoRA 목록을 불러오지 못했습니다.");
+    applyLoraItems(H3Lora.change(CAT.loras,Object.entries(S.loras).map(([name,strength])=>({name,strength:Number(strength)})),edit,needMode(),curModel()?.auto?.profile));
+  },
   fingerprint(){const snapshot=captureSettings();delete snapshot.images;return JSON.stringify(snapshot);},
   imageRefs(){return [...images];},
   bindings(){

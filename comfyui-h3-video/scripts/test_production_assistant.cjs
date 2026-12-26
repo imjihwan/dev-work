@@ -87,6 +87,39 @@ class SharedServer{
   }
 }
 (async()=>{
+  {
+    // LoRA changes are applied by the page itself after review, then reported to the server.
+    const vm=require('node:vm'),read=name=>fs.readFileSync(path.join(__dirname,'../simple_ui',name),'utf8');
+    const box=vm.createContext({window:{},localStorage:{getItem:()=>null,setItem(){}},URL});vm.runInContext(read('lora-library.js'),box);
+    const H3Lora=box.window.H3Lora,cards=[{name:'a',auto:{h3:true}},{name:'b',auto:{h3:true},guide:{modes:['FL2VA']}},{name:'c',auto:{h3:true},guide:{profile:'eros_max_v1'}}];
+    const plain=value=>JSON.parse(JSON.stringify(value));
+    assert.deepEqual(plain(H3Lora.change(cards,[{name:'b',strength:1},{name:'gone',strength:1}],{set:[{name:'a',strength:0.5},{name:'b',strength:0.4}],remove:['gone']},'REF2VA','')),
+      [{name:'b',strength:0.4},{name:'a',strength:0.5}],'Unlisted LoRAs stay and an already selected one can be weakened');
+    for(const [edit,mode] of [[{set:[{name:'b',strength:1}]},'REF2VA'],[{set:[{name:'c',strength:1}]},'REF2VA'],[{set:[{name:'none',strength:1}]},'REF2VA'],[{set:[{name:'a',strength:2.1}]},'REF2VA']])
+      assert.throws(()=>H3Lora.change(cards,[],edit,mode,''));
+    assert.equal(H3Lora.change(cards,[],{set:[{name:'b',strength:1}]},'I2VA','').length,1);
+    assert.throws(()=>H3Lora.change(cards,Array.from({length:10},(_,i)=>({name:'x'+i,strength:1})),{set:[{name:'a',strength:1}]},'REF2VA',''),/10/);
+    const args={page:'main',set:[{name:'a',strength:0.5}],remove:[]},step={kind:'api',target:'',before:'',value:'',path:'/api/ui/loras',args:JSON.stringify(args),label:'LoRA · 추가 a 0.5'};
+    for(const mode of ['ok','changed','fail']){
+      const page=app(),applied=[];await page.mounted.ready;
+      page.win.H3ProductionBridge.applyLoras=async edit=>{if(mode==='fail')throw Error('합성 호환 오류');applied.push(edit);};
+      page.respond([step],{auto_eligible:false,intent:'propose'});page.$('h3ProductionInput').value='LoRA 넣어줘';await page.$('h3ProductionSend').onclick();
+      assert.equal(applied.length,0,'Nothing changes before review');
+      if(mode==='changed')page.duration.value='9';
+      await page.$('h3ProductionExecute').onclick();
+      const calls=page.requests.filter(request=>/\/(execute|finish)$/.test(request.url||request[0]||''));
+      assert(!JSON.stringify(page.requests).includes('/production-assistant/execute'),'The app API is never called for LoRA');
+      if(mode==='ok'){assert.deepEqual(applied,[args]);assert.equal(calls.length,1);}
+      else assert.equal(applied.length,0,mode);
+    }
+    for(const name of ['index.html','story.html']){const html=read(name);assert(html.includes('async applyLoras(edit)')&&html.includes('H3Lora.change(')&&html.includes('lora_profile:'),name);}
+    // The dialog and the assistant share one apply path, including the turbo step adjustment.
+    const script=read('index.html'),start=script.indexOf('function applyLoraItems('),body=script.slice(start,script.indexOf('$("loraAdd").onclick',start));
+    const S={loras:{old:1},steps:25,manual:{steps:true}},notes=[],turbo={name:'t',auto:{turbo:true},effective:{steps:8}};
+    const ui=vm.createContext({S,note:text=>notes.push(text),curModel:()=>({auto:{}}),turboLora:()=>S.loras.t!==undefined?turbo:undefined,applyModelDefaults(){S.steps=25;},drawModelCard(){},render(){},Object});
+    vm.runInContext(body,ui);ui.applyLoraItems([{name:'t',strength:1}]);assert.equal(S.steps,8);assert.equal(notes.length,1);assert.deepEqual(plain(S.loras),{t:1});
+    ui.applyLoraItems([]);assert.equal(S.steps,25);
+  }
   const bulkApp=app({bulk:true,width:390});await bulkApp.mounted.ready;
   const bulkButton=bulkApp.$('h3ProductionApplyAll');assert(!bulkButton.hidden);assert(!bulkButton.disabled);
   let releaseBulk,calls=0;const bulkWait=new Promise(resolve=>releaseBulk=resolve);

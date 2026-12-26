@@ -167,6 +167,8 @@ class GrokCLI:
                    GROK_MEMORY="0", GROK_SUBAGENTS="0", GROK_GOAL="0",
                    GROK_WEB_FETCH="0", GROK_WRITE_FILE="0", GROK_LSP_TOOLS="0",
                    GROK_CLAUDE_SKILLS_ENABLED="0", GROK_CURSOR_SKILLS_ENABLED="0",
+                   # The CLI also imports MCP servers registered for Claude or Cursor on this PC.
+                   GROK_CLAUDE_MCPS_ENABLED="0", GROK_CURSOR_MCPS_ENABLED="0",
                    GROK_PROMPT_SUGGESTIONS="0")
         return env
 

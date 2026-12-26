@@ -29,6 +29,7 @@
     if(at<0||original.indexOf(before,at+before.length)>=0)throw Error('원문이 바뀌었거나 수정 위치가 여러 곳입니다. 다시 요청해 주세요.');
     return original.slice(0,at)+value+original.slice(at+before.length);
   }
+  const LORA_ACTION='/api/ui/loras';      // 서버로 보내지 않고 화면의 LoRA 선택에 적용한다
   function bindArgs(template,bindings){
     if(typeof template==='string'&&template.startsWith('$current_')){
       const key=template.slice(1);if(!Object.hasOwn(bindings,key))throw Error('현재 탭에서 사용할 수 없는 입력입니다. 필요한 탭을 열어 주세요.');
@@ -173,7 +174,7 @@
   }
   function usesSource(actions,snapshot){
     return actions.some(action=>action.kind==='set'&&!isPromptInput(snapshot.nodes.get(action.target))||
-      action.kind==='api'&&action.args.includes('$current_')||
+      action.kind==='api'&&(action.path===LORA_ACTION||action.args.includes('$current_'))||
       action.kind==='click'&&['go','priorityGo','sequenceGo','settingsSave','saveProject','autoGenerate','bulkEditAll','bulkEdit'].includes(snapshot.nodes.get(action.target)?.entry.id));
   }
   function preflight(actions,snapshot,guard){
@@ -711,7 +712,12 @@
           if(claimed.already_claimed)throw Error('이미 실행 요청한 변경안입니다. 상태를 확인해 주세요.');
           const action=claimed.action;
           try{
-            if(action.kind==='api'){
+            if(action.kind==='api'&&action.path===LORA_ACTION){
+              const args=JSON.parse(action.args),editor=item.snapshot.bridges.find(entry=>entry.page===args.page)?.bridge;
+              if(!editor?.applyLoras)throw Error('LoRA를 바꿀 화면을 찾지 못했습니다. 화면을 새로고침한 뒤 다시 요청해 주세요.');
+              await editor.applyLoras(args);
+              await post('/api/production-assistant/finish',{plan_id:item.plan.plan_id,index,ok:true});
+            }else if(action.kind==='api'){
               const bindings={};for(const entry of item.snapshot.bridges){const values=entry.bridge.bindings?.()||{};Object.defineProperties(bindings,Object.getOwnPropertyDescriptors(values));}
               const args=bindArgs(JSON.parse(action.args),bindings);
               if(index===0&&action.path==='/api/story/save')checkSources(item.guard.filter(entry=>entry.page==='story'));
@@ -726,14 +732,14 @@
               for(const entry of item.snapshot.bridges)if(!keptCurrentStory||entry.page!=='story')entry.bridge.afterApi?.(action.path,result.result);
             }else{
               const record=item.snapshot.nodes.get(action.target);
-              if(!record)throw Error('화면의 대상이 사라졌습니다.');
+              if(!record||record.node.isConnected===false)throw Error('화면의 대상이 사라졌습니다.');
               if(action.kind==='set'){
                 checkActionEditor(record,item.snapshot);
                 appliedValues.set(action.target,setControl(record,action,appliedValues.get(action.target)??record.entry.value));
               }else clickControl(record);
               await post('/api/production-assistant/finish',{plan_id:item.plan.plan_id,index,ok:true});
             }
-          }catch(error){win.H3BulkProgress?.uncertain();if(action.kind!=='api')try{await post('/api/production-assistant/finish',{plan_id:item.plan.plan_id,index,ok:false});}catch{}throw error;}
+          }catch(error){win.H3BulkProgress?.uncertain();if(action.kind!=='api'||action.path===LORA_ACTION)try{await post('/api/production-assistant/finish',{plan_id:item.plan.plan_id,index,ok:false});}catch{}throw error;}
           completed++;say(`${completed}/${item.plan.actions.length} 요청 전달`);
         }
         for(const entry of item.snapshot.bridges)entry.bridge.refresh?.();

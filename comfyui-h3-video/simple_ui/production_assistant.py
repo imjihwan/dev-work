@@ -16,6 +16,8 @@ from story_workflow import clip_seconds, compose_prompt, visible_seconds
 REQUEST_TIMEOUT_SECONDS=900
 STORY_REQUEST_TIMEOUT_SECONDS=600
 MAX_EDITOR_ACTIONS=16
+LORA_ACTION="/api/ui/loras"      # 서버 주소가 아니다. 확인한 변경을 브라우저가 화면의 LoRA 선택에 적용한다
+MAX_LORAS=10
 
 READS = {
     "web_search": "외부 공개 기술 레퍼런스 검색(query: 일반 기술 검색어, 현재 입력/대기 작업/사진/결과물 미전달)",
@@ -23,6 +25,7 @@ READS = {
     "queue": "현재 실행·대기 순서와 진행률(문구 없음)",
     "queue_item": "지정 대기 항목의 실제 최종 프롬프트와 입력·설정",
     "/api/health": "서버 상태", "/api/catalog": "모델·LoRA·조합 목록",
+    "loras": "설치된 영상 LoRA 요약(이름·용도·트리거·기본 강도)과 현재 선택(page:main|story, q:검색어, all:true면 지금 모델·방식과 안 맞는 것도 포함)",
     "/api/status": "id 작업 상태", "/api/history": "작업 이력(id로 특정 작업 직접 조회 또는 offset, limit 최대 20)",
     "/api/queue/bulk-progress": "일괄 수정 진행률·처리·성공·실패 건수(내용 없음)",
     "/api/queue/pause": "공유 일시정지 상태·실행/대기 건수(내용 없음)",
@@ -35,6 +38,7 @@ READS = {
     "/api/prompt-helper/status": "id 도우미 요청 상태",
 }
 WRITES = {
+    LORA_ACTION: "화면의 LoRA 추가·강도 변경·빼기 {page:main|story,set:[{name,strength?}],remove:[name]}. 적지 않은 LoRA는 유지",
     "/api/photo-references": "폴더별 참조 사진 준비(사진 선택은 사용자)",
     "/api/photo-references/release": "사용한 임시 참조 연결 해제(등록된 작업 유지)",
     "/api/production-assistant/patch-queue": "단일 또는 여러/전체 대기 작업의 공통 문구 교체(id 또는 ids 또는 all_pending, edits)",
@@ -284,6 +288,20 @@ photo/file inputs. Existing UI may ask its own confirmation.
 For api actions path must be in writes; args is JSON. Allowed local bindings are
 \"$current_settings\", \"$current_generation\", \"$current_prompt\", \"$current_story\".
 They are resolved by the browser only at execution time; never invent image bytes.
+LoRA selection: contexts list the selected loras of each editor. To add, remove or
+change strength use ONE api action /api/ui/loras with args {page,set:[{name,strength}],
+remove:[name]}. page is main (individual video) or story (long video), matching the
+editor the user means. List only what changes; every other selected LoRA is kept.
+Do not operate the LoRA library dialog or LoRA row controls for this. Unless the
+file is already in the selected list, use an exact name from the loras entry in
+read_results; if it is absent, return reads [{path:"loras",args:"{\\"page\\":\\"main\\"}"}]
+as JSON, never as a tool call. Never invent a name. Choose by title, summary and category against the
+requested scene, prefer the fewest that help (normally one or two), and say in the
+reply why each fits. If none fits, say so and leave actions empty. Omit strength to
+use the default. In REF2VA a non-turbo LoRA competes with the reference photo, so
+suggest about 0.5 unless the user gives a value. Range is 0-2, at most 10 LoRAs.
+Triggers are inserted by the app. A turbo LoRA can change steps; add one only when
+the user wants speed. Applying a selection does not generate or save anything.
 Long-video workflow (긴 영상 이어붙이기): the story tab supports 2-24 sequential
 clips, each with its own duration of 1-15 seconds (decimals allowed). Defaults of
 4 clips x 5 seconds are only defaults, NEVER a required format. Help freely with
@@ -861,7 +879,12 @@ def validate_input(body):
     clean["contexts"]=[]
     for context in contexts:
         if not isinstance(context,dict):raise ValueError("현재 화면 정보를 확인해 주세요.")
-        clean["contexts"].append({key:value for key,value in context.items() if key in ("page","mode","action_mode","photo_count","final_mode","editing_queue","project_id","revision","clip_count","unsaved_files","active_tab","requested_story","compose_story") and type(value) in (str,bool,int)})
+        clean["contexts"].append({key:value for key,value in context.items() if key in ("page","mode","action_mode","photo_count","final_mode","editing_queue","project_id","revision","clip_count","unsaved_files","active_tab","requested_story","compose_story","lora_profile") and type(value) in (str,bool,int)})
+        loras=context.get("loras")
+        if isinstance(loras,list):
+            clean["contexts"][-1]["loras"]=[{"name":item["name"],"strength":item["strength"]} for item in loras[:40]
+                if isinstance(item,dict) and isinstance(item.get("name"),str) and len(item["name"])<=400
+                and type(item.get("strength")) in (int,float) and math.isfinite(item["strength"])]
         durations=context.get("durations")
         if isinstance(durations,list) and 2<=len(durations)<=24 and all(type(value) in (int,float) and math.isfinite(value) and 1<=value<=15 for value in durations):
             clean["contexts"][-1]["durations"]=durations[:]
@@ -908,6 +931,118 @@ class InvalidEdit(ValueError):
     def __init__(self,action,reason):
         super().__init__("입력 수정 계획이 현재 값과 맞지 않습니다. 변경 방법을 다시 선택해야 합니다.")
         self.feedback={"type":"invalid_edit","reason":reason,"target":action["target"][:120],"kind":action["kind"],"executed":False}
+
+
+class InvalidLora(InvalidEdit):
+    def __init__(self,action,reason,message):
+        super().__init__(action,reason)
+        self.args=(message,)
+        self.feedback["detail"]=message
+
+
+def lora_editor(request,page):
+    """The editor snapshot whose LoRA selection is being read or changed."""
+    contexts=[c for c in request.get("contexts",[]) if "loras" in c]
+    if page is None:
+        page=next((c.get("page") for c in contexts if c.get("active_tab")),"main")
+    found=next((c for c in contexts if c.get("page")==page),None)
+    if page not in ("main","story") or found is None:
+        raise ValueError("LoRA를 바꿀 화면을 찾지 못했습니다. 개별 영상이나 이어 만들기 화면을 새로고침한 뒤 다시 요청해 주세요.")
+    return page,found
+
+
+def lora_key(name):
+    return name.replace("\\","/").lower()
+
+
+def lora_fits(card,context):
+    """Same rule as H3Lora.fits in the browser, which checks again when applying."""
+    guide=card.get("guide") or {};auto=card.get("auto") or {}
+    modes=guide.get("modes") or auto.get("modes") or []
+    mode={"I2VA":"FL2VA","story":"REF2VA"}.get(context.get("mode"),context.get("mode"))
+    return auto.get("h3") is True and (not modes or mode in modes) and (
+        not guide.get("profile") or guide["profile"]==context.get("lora_profile"))
+
+
+def lora_page(catalog,request,args):
+    """A short list for choosing. The full catalog carries long examples and statistics."""
+    page,context=lora_editor(request,args.get("page"))
+    query=str(args.get("q") or "").strip().lower()
+    chosen={lora_key(item["name"]):item["strength"] for item in context["loras"]}
+    rows=[]
+    for card in catalog.get("loras",[]):
+        guide=card.get("guide") or {};fits=lora_fits(card,context)
+        row={"name":card["name"].replace("\\","/"),"title":guide.get("title") or card["name"],
+             "category":guide.get("category") or "기타","summary":str(guide.get("summary") or "")[:200],
+             "default_strength":(card.get("effective") or {}).get("strength",1)}
+        words=[str(word)[:60] for word in (guide.get("words") or [])[:6]]
+        if words:row["triggers"]=words
+        if (card.get("auto") or {}).get("turbo"):row["turbo"]=True
+        if lora_key(card["name"]) in chosen:row["selected_strength"]=chosen[lora_key(card["name"])]
+        if not fits:row["compatible"]=False
+        if not fits and args.get("all") is not True and "selected_strength" not in row:continue
+        if query and not all(word in json.dumps(row,ensure_ascii=False).lower() for word in query.split()):continue
+        rows.append(row)
+    return {"page":page,"mode":context.get("mode"),"loras":rows[:200],"total":len(rows),
+            "selected":[{**item,"name":item["name"].replace("\\","/")} for item in context["loras"]]}
+
+
+def resolve_loras(plan,request,catalog):
+    """Check names, compatibility and strengths before review, and describe the real change in the label."""
+    selections={};actions=[];controls={c["ref"]:c for c in request["controls"]};model_changes=False
+    for action in plan["actions"]:
+        if action["kind"]!="api" or action["path"]!=LORA_ACTION:
+            model_changes|=action["kind"]=="click" or controls.get(action["target"],{}).get("id") in ("modelPick","model")
+            actions.append(action);continue
+        args=json_args(action["args"])
+        if not isinstance(args,dict) or not set(args)<={"page","set","remove"}:
+            raise InvalidLora(action,"lora_arguments","LoRA 변경 형식을 확인해 주세요.")
+        changes=args.get("set") or [];removes=args.get("remove") or []
+        if (not isinstance(changes,list) or not isinstance(removes,list) or any(not isinstance(name,str) for name in removes)
+                or any(not isinstance(item,dict) or not isinstance(item.get("name"),str) or not set(item)<={"name","strength"} for item in changes)):
+            raise InvalidLora(action,"lora_arguments","LoRA 변경 형식을 확인해 주세요.")
+        page,context=lora_editor(request,args.get("page"))
+        selected=selections.setdefault(page,{item["name"]:item["strength"] for item in context["loras"]})
+        cards={card["name"]:card for card in catalog.get("loras",[])}
+        def find(name,pool):
+            exact=[item for item in pool if lora_key(item)==lora_key(name)]
+            return (exact or [item for item in pool if lora_key(item).split("/")[-1]==lora_key(name).split("/")[-1]])
+        def title(name):
+            return str(((cards.get(name) or {}).get("guide") or {}).get("title") or re.split(r"[\\/]",name)[-1])[:80]
+        notes=[];result={"page":page,"set":[],"remove":[]}
+        for name in removes:
+            matches=find(name,selected)
+            if len(matches)!=1:
+                raise InvalidLora(action,"lora_not_selected",f"선택 목록에 없는 LoRA입니다. {name[:120]}")
+            del selected[matches[0]]
+            result["remove"].append(matches[0]);notes.append(f"빼기 {title(matches[0])}")
+        for item in changes:
+            matches=find(item["name"],selected) or find(item["name"],cards)
+            if len(matches)!=1:
+                raise InvalidLora(action,"lora_not_installed",f"설치된 LoRA에서 찾지 못했습니다. {item['name'][:120]}")
+            name=matches[0]
+            if name in result["remove"] or any(name==entry["name"] for entry in result["set"]):
+                raise InvalidLora(action,"lora_arguments","같은 LoRA를 한 번만 지정해 주세요.")
+            before=selected.get(name)
+            if before is None and not model_changes and not lora_fits(cards[name],context):
+                raise InvalidLora(action,"lora_incompatible",f"지금 모델이나 생성 방식과 맞지 않는 LoRA입니다. {title(name)}")
+            value=item.get("strength")
+            if value is None:
+                value=before if before is not None else (cards[name].get("effective") or {}).get("strength",1)
+            if type(value) not in (int,float) or not math.isfinite(value) or not 0<=value<=2:
+                raise InvalidLora(action,"lora_strength","LoRA 강도는 0에서 2 사이로 지정해 주세요.")
+            if value==before:continue
+            selected[name]=value;result["set"].append({"name":name,"strength":value})
+            if before is None:
+                turbo=page=="main" and (cards[name].get("auto") or {}).get("turbo")
+                notes.append(f"추가 {title(name)} {value:g}"+(" (스텝도 바뀔 수 있음)" if turbo else ""))
+            else:notes.append(f"강도 {title(name)} {before:g} → {value:g}")
+        if len(selected)>MAX_LORAS:
+            raise InvalidLora(action,"lora_limit",f"LoRA는 최대 {MAX_LORAS}개까지 쓸 수 있습니다.")
+        if not notes:continue
+        label=("이어 만들기 LoRA · " if page=="story" else "LoRA · ")+" / ".join(notes)
+        actions.append({**action,"args":json.dumps(result,ensure_ascii=False),"label":label if len(label)<=300 else label[:299]+"…"})
+    return {**plan,"actions":actions}
 
 
 PROMPT_FIELDS = {"subject", "summary", "style", "keep", "sound", "music", "actionText", "final"}
@@ -1194,14 +1329,14 @@ def queue_page(snapshot,args=None):
 APP_SCOPE = re.compile(
     r"대기|큐|작업|이력|갤러리|목록|등록|일괄|전체\s*(?:적용|반영)|우선|삭제|저장|불러|모델|로라|시드|스텝|"
     r"샘플러|스케줄러|해상도|화질|설정|이어\s*(?:붙|만들)|긴\s*영상|프로젝트|스토리|버튼|검색|조사|레퍼런스|"
-    r"생성해|재생성|재생해|사진\s*(?:추가|교체|순서)|\b(?:queue|gallery|history|generate|save|load|model|lora|story|search|settings)\b", re.I)
+    r"생성해|재생성|재생해|사진\s*(?:추가|교체|순서)|\b(?:queue|gallery|history|generate|save|load|model|story|search|settings)\b|lora", re.I)
 EDITOR_IDS = {"duration","actionMode","oneTake","anchor","faceBoost","aspect","resolution","steps",
               "modelPick","sampler","scheduler","trig","protectPerson","seed","count","shift_video","shift_audio","speedMode"}
 
 # Only mask explicit "leave these settings alone" clauses for view selection.
 # The original instruction is always sent verbatim and app operations take priority.
 PRESERVED_SETTING = re.compile(
-    r"(?:(?:모델|로라|시드|스텝|해상도|샘플러|스케줄러)\s*(?:설정)?|설정)"
+    r"(?:(?:모델|로라|LoRA|lora|시드|스텝|해상도|샘플러|스케줄러)\s*(?:설정)?|설정)"
     r"(?:은|는|을|를)?\s*(?:그대로\s*(?:두고|놔두고|유지하고)?|유지하고|건드리지\s*말고|바꾸지\s*말고)"
     r"(?=$|[\s,.;!?])")
 
@@ -1475,10 +1610,11 @@ class ProductionAssistant:
 
     @staticmethod
     def _story_plan_target(plan):
-        if any(action["kind"]=="api" and action["path"].startswith("/api/story/") for action in plan["actions"]):
+        if any(action["kind"]=="api" and (action["path"].startswith("/api/story/")
+                or action["path"]==LORA_ACTION and '"story"' in action["args"]) for action in plan["actions"]):
             return True
         return any(item["path"].startswith("/api/story/")
-                   or item["path"]=="ui_controls" and json_args(item["args"]).get("page")=="story"
+                   or item["path"] in ("ui_controls","loras") and json_args(item["args"]).get("page")=="story"
                    for item in plan["reads"])
 
     def conversation(self,body=None,revision=None,session=None):
@@ -1643,6 +1779,13 @@ class ProductionAssistant:
                 content.update(conversation=view.get("conversation",[]),message=request["message"])
                 if compact and provider=="grok" and not in_story and started>=self.resume_disabled_until:
                     scope=editor_scope(content,request.get("effort","high"),request)
+                if not compact and not in_story and not analysis_only and re.search(r"로라|lora",request["message"],re.I):
+                    # Supply the choices up front: one model call instead of a read followed by a proposal.
+                    try:
+                        page,_=lora_editor(request,None)
+                        content["read_results"]=[{"path":"loras","args":json.dumps({"page":page}),
+                                                  "result":scrub(lora_page(self.read_api("/api/catalog",{}),request,{"page":page}))}]
+                    except (OSError,ValueError,KeyError,AttributeError):pass      # The model can still request the list itself.
             readable_refs={c["ref"] for c in content.get("controls",[]) if "value" in c}
             repeated_reads=False
             with self.helper.lock:self.helper.job["state"]="generating"
@@ -1749,6 +1892,8 @@ class ProductionAssistant:
                                 content.update(model_request(request),story_connected=True)
                                 readable_refs={c["ref"] for c in content["controls"] if "value" in c}
                             continue
+                        if any(action["path"]==LORA_ACTION for action in plan["actions"]):
+                            plan=resolve_loras(plan,request,self.read_api("/api/catalog",{}))
                         if story_action:
                             context=next((item for item in request.get("contexts",[]) if item.get("page")=="story"),None)
                             if context is None:raise ValueError("이 페이지의 연결 정보를 새로고침한 뒤 다시 요청해 주세요.")
@@ -1844,6 +1989,7 @@ class ProductionAssistant:
                             remaining=budget-(time.monotonic()-started)
                             if remaining<=0:raise RuntimeError("외부 검색 요청의 남은 시간이 없습니다.")
                             value=self.research(args,request,cancel,remaining,cli_progress,usage.record)
+                        elif item["path"]=="loras":value=lora_page(self.read_api("/api/catalog",{}),request,args)
                         else:value=ui_controls_page(request,args) if item["path"]=="ui_controls" else queue_page(queue,args) if item["path"]=="queue" else self.queue_item(args,queue) if item["path"]=="queue_item" else self.read_api(item["path"],args)
                         if item["path"]=="queue_item" and value.get("id") and value.get("prompt_hash"):queue.setdefault("prompt_hashes",{})[value["id"]]=value["prompt_hash"]
                         value=scrub(value)
@@ -2000,7 +2146,7 @@ class ProductionAssistant:
             if not record or type(index) is not int or record["claims"].get(index,{}).get("state")!="claimed":
                 return {"already_claimed":True,"receipt":record["claims"].get(index) if record else None}
             action=record["plan"]["actions"][index]
-            if action["kind"]!="api" or not self.write_api:raise ValueError("지원하지 않는 실행입니다.")
+            if action["kind"]!="api" or action["path"]==LORA_ACTION or not self.write_api:raise ValueError("지원하지 않는 실행입니다.")
             args=body.get("args")
             if not isinstance(args,dict):raise ValueError("앱 실행 인수를 확인해 주세요.")
             expected=json_args(action["args"])

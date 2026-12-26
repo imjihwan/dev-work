@@ -65,6 +65,22 @@ window.H3Lora = (() => {
     const g=c.guide||{},m=g.modes||c.auto?.modes;
     return c.auto?.h3===true && (!m?.length || m.includes(mode==='I2VA'?'FL2VA':mode)) && (!g.profile||g.profile===profile);
   }
+  // 제작 도우미가 제안한 변경을 현재 선택에 합친다. 적지 않은 LoRA는 그대로 둔다
+  function change(cards,selected,edit,mode,profile){
+    const next=new Map(selected.map(x=>[x.name,x.strength]));
+    for(const name of edit.remove||[])next.delete(name);
+    for(const {name,strength} of edit.set||[]){
+      const card=cards.find(c=>c.name===name);
+      if(!next.has(name)){
+        if(!card)throw Error('설치된 LoRA에서 찾지 못했습니다. '+name);
+        if(!fits(card,mode,profile))throw Error('지금 모델이나 생성 방식과 맞지 않는 LoRA입니다. '+title(card));
+      }
+      if(!Number.isFinite(strength)||strength<0||strength>2)throw Error('LoRA 강도는 0에서 2 사이로 지정해 주세요.');
+      next.set(name,strength);
+    }
+    if(next.size>10)throw Error('LoRA는 최대 10개까지 쓸 수 있습니다.');
+    return [...next].map(([name,strength])=>({name,strength}));
+  }
   function meta(c){
     const g=c.guide||{}, modes=g.modes||c.auto?.modes||[];
     return [g.profile==='eros_max_v1'?'Eros Max V1':'H3',modes.length===1?(modes[0]==='REF2VA'?'참조 사진':'첫·끝 장면'):'',c.auto?.turbo?'가속':''].filter(Boolean).join(' · ');
@@ -237,5 +253,5 @@ window.H3Lora = (() => {
     loadShared(strengthOf).then(()=>{if(dlg.isConnected)draw();}).catch(error=>{if(dlg.isConnected)say(error.message);});
     if(innerWidth<680) $('.hl-cancel').focus();
   }
-  return {open,fits,link,title,summary,stats,order};
+  return {open,fits,change,link,title,summary,stats,order};
 })();

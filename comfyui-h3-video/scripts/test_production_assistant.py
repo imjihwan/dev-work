@@ -1054,6 +1054,85 @@ class PlannerTests(unittest.TestCase):
             self.assertNotIn(path,P.READS)
 
 
+class LoraActionTests(PlannerTests):
+    """Only the LoRA action; the inherited planner tests run in their own class."""
+    CATALOG={'loras':[
+        {'name':'h3\\walk.safetensors','auto':{'h3':True},'effective':{'strength':0.8},'guide':{'title':'걷기','category':'동작','summary':'걷는 동작','words':['w4lk'],'example':'LONG_EXAMPLE_NOT_SENT'}},
+        {'name':'h3\\style.safetensors','auto':{'h3':True},'effective':{'strength':1},'guide':{'title':'필름','category':'스타일','modes':['REF2VA']}},
+        {'name':'frames.safetensors','auto':{'h3':True},'effective':{'strength':1},'guide':{'title':'첫끝 전용','modes':['FL2VA']}},
+        {'name':'eros.safetensors','auto':{'h3':True},'effective':{'strength':1},'guide':{'title':'전용 모델','profile':'eros_max_v1'}},
+        {'name':'turbo.safetensors','auto':{'h3':True,'turbo':True},'effective':{'strength':1,'steps':8},'guide':{'title':'가속'}}]}
+
+    def setUp(self):
+        super().setUp()
+        self.read.return_value=self.CATALOG
+        self.ask=lambda selected=(),**extra:P.validate_input({'message':'이 장면에 맞는 LoRA 넣어줘','controls':[control()],'contexts':[
+            {'page':'main','active_tab':True,'mode':'REF2VA','lora_profile':'','loras':[{'name':n,'strength':v} for n,v in selected],**extra}]})
+
+    def lora(self,**args):
+        return action('api',target='',before='',value='',path=P.LORA_ACTION,args=json.dumps(args),label='모델이 쓴 설명')
+
+    def test_reads_a_short_list_then_proposes_the_real_change(self):
+        result=self.run_fake([plan(reads=[{'path':'loras','args':'{"q":"걷기"}'}]),
+            plan([self.lora(set=[{'name':'h3/walk.safetensors'},{'name':'style.safetensors','strength':0.5}])],intent='propose')],
+            self.ask([('h3\\style.safetensors',1)]))
+        self.assertEqual(result['state'],'done',result.get('error'))
+        reads=self.helper.grok.complete.call_args_list[-1].args[1]['read_results'];listed=reads[0]['result']
+        self.assertEqual([row['title'] for row in reads[1]['result']['loras']],['걷기'])
+        self.assertEqual([row['title'] for row in listed['loras']],['걷기','필름','가속'])
+        self.assertNotIn('LONG_EXAMPLE',json.dumps(listed))
+        step=result['production']['actions'][0]
+        self.assertEqual(step['label'],'LoRA · 추가 걷기 0.8 / 강도 필름 1 → 0.5')
+        self.assertEqual(json.loads(step['args']),{'page':'main','set':[{'name':'h3\\walk.safetensors','strength':0.8},{'name':'h3\\style.safetensors','strength':0.5}],'remove':[]})
+        self.assertFalse(result['production']['auto_prompt']);self.writer.assert_not_called()
+
+    def test_invalid_choices_are_corrected_before_review(self):
+        for bad,reason in (({'set':[{'name':'missing.safetensors'}]},'lora_not_installed'),
+                           ({'set':[{'name':'frames.safetensors'}]},'lora_incompatible'),
+                           ({'set':[{'name':'eros.safetensors'}]},'lora_incompatible'),
+                           ({'set':[{'name':'h3/walk.safetensors','strength':3}]},'lora_strength'),
+                           ({'remove':['h3/walk.safetensors']},'lora_not_selected')):
+            with self.subTest(reason=reason,bad=bad):
+                self.setUp()
+                result=self.run_fake([plan([self.lora(**bad)]),plan([self.lora(set=[{'name':'h3/walk.safetensors'}])])],self.ask())
+                self.assertEqual(result['state'],'done',result.get('error'));self.assertEqual(self.helper.grok.complete.call_count,2)
+                self.assertEqual(result['production']['actions'][0]['label'],'LoRA · 추가 걷기 0.8')
+                self.setUp()
+                result=self.run_fake([plan([self.lora(**bad)])]*2,self.ask())
+                self.assertEqual(result['state'],'error');self.assertIn('LoRA',result['error'])
+
+    def test_the_list_is_supplied_only_for_lora_requests(self):
+        self.run_fake([plan(intent='explain')],self.ask())
+        self.assertIn('read_results',self.helper.grok.complete.call_args.args[1])
+        self.setUp();request=self.ask();request['message']='동작을 천천히 바꿔줘'
+        self.run_fake([plan([action()])],request)
+        self.assertNotIn('read_results',self.helper.grok.complete.call_args.args[1]);self.read.assert_not_called()
+        self.setUp();self.read.side_effect=OSError('offline')
+        self.assertEqual(self.run_fake([plan(intent='explain')]*2,self.ask())['state'],'done')
+
+    def test_limit_noop_and_removal(self):
+        many=[(f'old{i}.safetensors',1) for i in range(10)]
+        with self.assertRaises(P.InvalidLora):P.resolve_loras(plan([self.lora(set=[{'name':'h3/walk.safetensors'}])]),self.ask(many),self.CATALOG)
+        kept=P.resolve_loras(plan([self.lora(remove=['old1.safetensors'],set=[{'name':'h3/walk.safetensors'}])]),self.ask(many),self.CATALOG)
+        self.assertEqual(kept['actions'][0]['label'],'LoRA · 빼기 old1.safetensors / 추가 걷기 0.8')
+        same=P.resolve_loras(plan([self.lora(set=[{'name':'h3/walk.safetensors','strength':0.8}])]),self.ask([('h3\\walk.safetensors',0.8)]),self.CATALOG)
+        self.assertEqual(same['actions'],[])
+        with self.assertRaises(ValueError):P.resolve_loras(plan([self.lora(page='story',set=[])]),self.ask(),self.CATALOG)
+
+    def test_applied_in_the_browser_and_never_sent_to_the_app_api(self):
+        result=self.run_fake([plan([self.lora(set=[{'name':'h3/walk.safetensors'}])])],self.ask())
+        identity=result['production']['plan_id'];step=self.manager.claim({'plan_id':identity,'index':0})['action']
+        with self.assertRaises(ValueError):self.manager.execute_api({'plan_id':identity,'index':0,'args':json.loads(step['args'])})
+        self.writer.assert_not_called()
+        self.assertEqual(self.manager.finish({'plan_id':identity,'index':0,'ok':True})['state'],'done')
+        self.assertTrue(self.manager.claim({'plan_id':identity,'index':0})['already_claimed'])
+
+
+# The subclass reuses setUp and run_fake only.
+for _name in [name for name in dir(PlannerTests) if name.startswith('test_')]:
+    if _name not in vars(LoraActionTests):setattr(LoraActionTests,_name,None)
+
+
 class NativeBridgeTests(unittest.TestCase):
     def setUp(self):
         self.graph={'director':{'inputs':{'prompt':'summary: A block slides.\n\ndetailed_description: The block moves slowly.'}},'other':{'inputs':{'value':'UNCHANGED'}}}
