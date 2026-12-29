@@ -57,6 +57,11 @@ PC Chrome/Edge 또는 Android Chrome에서 HTTPS 사이트를 직접 열어 사�
 검증: 캡처 패킷과 바이트 대조, CRC, 분할 알림, 전송/시작 분리, 중복 시작 차단, 중지 우선 처리, 연결 끊김 검증. 브라우저 가상 GATT로 선택·연결·전송·시작·중지·화면 이동·모바일·조회 권한·미지원 브라우저를 검증합니다. 실제 사용자 기기 추출은 미검증이며, UI 검증 이미지는 가상 기기입니다.
 
 참고: APK 2.2.3 `RecipeDetailActivity`, `BrewerActivity`, `BleCodeFactory`, `GetRecipeCodeTransfer`; https://github.com/brAzzi64/xbloom-ble 및 https://github.com/Janczykkkko/xbloom-ble-cloud 의 캡처 자료. Web Bluetooth 공식 문서: https://developer.chrome.com/docs/capabilities/bluetooth
+
+## 토스 프론트용 CoffeeDesk Front
+
+[Android 런처 및 앱](display/front/README.md) · [Claude 검수 가이드와 재현 절차](display/front/CLAUDE.md)
+
 ## NC AX 디스플레이 관리
 
 [갤럭시 Chrome에서 디스플레이 관리 열기](https://xbloom-team-studio-jh.plucky-clock-3869.chatgpt.site/#display)

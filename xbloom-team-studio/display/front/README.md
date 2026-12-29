@@ -6,6 +6,8 @@
 
 [레시피 8개](menu.json) · [대기 화면](screenshots/Home.png) · [자동 재연결](screenshots/Reconnect.png) · [추출 잠김](screenshots/Standby.png) · [원두 부족 안내](screenshots/Beans.png)
 
+[Claude 검수 가이드](CLAUDE.md) · [사용 안내](사용안내.md)
+
 ## 사용
 
 - 대기 화면을 터치해 원두, 핫 또는 아이스, 레시피를 고릅니다. 목록은 위아래로 스크롤하거나 하단 더 보기 버튼으로 이동할 수 있습니다.
@@ -85,6 +87,7 @@ Windows PowerShell 7, Node.js, JDK 17, Android SDK Platform 35와 Build Tools 35
     node test/update.cjs build/assets
     node test/motion.cjs build/assets
     node test/response.cjs build/assets
+    node test/guide.cjs build/assets
     node test/alerts.cjs build/assets
     node test/idle.cjs build/assets
     node test/card-reader.cjs
@@ -96,7 +99,7 @@ Windows PowerShell 7, Node.js, JDK 17, Android SDK Platform 35와 Build Tools 35
     ./test/RunRadio.ps1
     ./test/RunRelease.ps1
 
-위 검사와 나머지 Java 검사를 한 번에 실행하려면 JAVA_HOME과 ANDROID_HOME을 지정하고 `node test/all.cjs`를 실행합니다. main에 푸시하면 GitHub Actions가 같은 검사와 APK 빌드를 실행합니다.
+JAVA_HOME과 ANDROID_HOME을 지정한 뒤 `node test/all.cjs`를 실행하면 브라우저와 Java 검사 17종을 실행합니다. `node test/ui.cjs`의 8개 해상도 검사와 빌드 후 `./test/RunRelease.ps1`은 별도로 실행합니다. main에 푸시하면 GitHub Actions가 전체 검사 스크립트, APK 빌드, RunRelease 검사를 실행합니다. [검수 절차와 합격 기준](CLAUDE.md)을 참고하세요.
 
 RunRelease.ps1은 빌드된 APK와 SHA256.txt를 사용하고 테스트용 JSON 라이브러리를 내려받아 해시를 검사합니다. 공개 배포 후에는 -Mode download로 실제 GitHub 파일과 로컬 빌드가 같은지 확인할 수 있습니다.
 
