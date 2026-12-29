@@ -109,9 +109,9 @@ const actionRow=v=>'<div class="actions">'+v+'</div>'
 const mini=(k,text)=>'<div class="check">'+icon(k)+'<span>'+text+'</span></div>'
 const filtered=()=>menu.map((r,i)=>({r,i})).filter(({r})=>roast===3||(r.m&(1<<roast)))
 function hero(){
- const photo='<img class="winterPhoto" draggable="false" src="'+sceneImg+'" alt="">'
- const scene='<span class="forest">'+photo+'</span><span class="lights">'+photo+'</span><span class="outdoors">'+photo+'</span><span class="tabletop">'+photo+'<canvas class="vapour" width="104" height="72"></canvas></span><canvas class="snow"></canvas>'
- const mark='<span class="lockup"><span class="emblem"><img draggable="false" src="'+brandImg+'" alt="NC AX"><span class="glint"></span></span><span class="group">커피콩 그룹</span></span>'
+ const photo=src=>'<img class="scenePhoto" draggable="false" src="'+src+'" alt="">'
+ const scene='<span class="sky">'+photo(sceneImg)+'</span><canvas class="snow"></canvas><span class="tabletop">'+photo(cupImg)+'<canvas class="vapour" width="104" height="72"></canvas></span>'
+ const mark='<span class="lockup"><span class="emblem"><img draggable="false" src="'+brandImg+'" alt="NC AX"><span class="glint"></span></span><span class="group">커피콩 그룹</span>'+(checkHome?'':'<span class="greeting">새해 복 많이 받으세요</span>')+'</span>'
  if(checkHome)return '<section class="hero checkHome">'+btn('machineStatus',scene+mark+
   '<span class="invitation">머신 상태 보기 ›</span><span class="lockNotice"><b>본체 확인 필요 · 추출 잠김</b><span>작동 중이면 본체에서 직접 정지해 주세요.</span></span>',
   'welcome','aria-label="머신 상태 보기, 로고를 3초간 누르면 관리 설정"')+'</section>'
@@ -293,7 +293,7 @@ function live(){
 }
 let showUpdate=false,settingsScroll=0
 function updatePage(){
- const u=s.update||{current:'2.1.4',state:'idle'},status=u.state
+ const u=s.update||{current:'2.1.5',state:'idle'},status=u.state
  const waiting=['downloading','checking','verifying'].includes(status),busy=waiting||status==='installing'
  const hint=u.blocked?'머신 작업이나 레시피 변경을 마친 뒤 확인하세요.':u.message||'대기 중 새 버전을 자동으로 확인합니다.'
  const blocked=preview||u.blocked?'disabled':''

@@ -485,6 +485,9 @@ final class Radio implements Studio.Port {
   boolean low=machine.lowWater();
   machine.receive(b);
   if(machine.fault!=fault&&machine.fault!=0)trace("BREW alert="+machine.fault+" phase="+phase);
+  // Status codes and phases only, so a shared log shows how a brew ended.
+  if((phase>=Studio.START||machine.phase>=Studio.START)&&(phase!=machine.phase||state!=machine.state))
+   trace("BREW state="+machine.state+" phase="+phase+">"+machine.phase);
   if(phase!=machine.phase||state!=machine.state||fault!=machine.fault||low!=machine.lowWater()||Studio.cmd(b)==40521)statusChanged.run();
  }
  void posted(BluetoothGatt g,Runnable r){

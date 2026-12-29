@@ -18,7 +18,7 @@ final class Studio {
  // A rejected Auto upload may be retried once in Pro, by user request only.
  boolean directAuto,loadingSeen,offerPro,requestedPro;
  int fault,waterFeed=-1,tank=-1;
- boolean lowDuringPour,stopIssued,linkLost;
+ boolean lowDuringPour,stopIssued,linkLost,overdue;
  String reason="";
  boolean lowWater(){return lowDuringPour||waterFeed!=1&&tank==0;}
  boolean canPro(){return phase==ERROR&&offerPro&&fault==0&&state==65&&mode==1&&confirmed&&!borrowed&&!port.transmitting();}
@@ -47,6 +47,16 @@ final class Studio {
     total+=p[0];
    }
    return total>=dose*5&&total<=dose*25;
+  }
+  // Pour time at the programmed flow, plus pauses. The last pause and the
+  // bypass can be absent from the pour itself, so only the full time has them.
+  long brewMs(boolean full){
+   long ms=full?bypass*1000L/3:0;
+   for(int i=0;i<pours.length;i++){
+    ms+=pours[i][0]*10000L/Math.max(30,pours[i][2]);
+    if(full||i<pours.length-1)ms+=pours[i][4]*1000L;
+   }
+   return ms;
   }
   byte[] doseFrame(){return packet(8102,le(12).putFloat(bypass).putFloat(bypass==0?0:temp*10).putInt(dose).array());}
   byte[] cupFrame(){return packet(8104,le(8).putFloat(max).putFloat(min).array());}
@@ -128,8 +138,13 @@ final class Studio {
   linkLost=true;waterFeed=tank=-1;lowDuringPour=offerPro=requestedPro=false;
   if(active())fail(fault!=0?reason:"연결이 끊겼습니다. 본체에서 작동과 정지를 확인하세요.",phase>=LOAD);
  }
+ // Auto can end on plain idle (1 / 65) without ever reporting 36. Accept it
+ // only once the recipe had time to finish; earlier it is a stop at the machine.
+ long brewed(){return now()-(pourAt>=0?pourAt:since);}
+ boolean ranFully(){return recipe!=null&&fault==0&&!lowDuringPour&&brewed()>=recipe.brewMs(false)*85/100;}
+ void complete(){query=overdue=false;enter(DONE);restoreAt=now()+900;}
  void fail(String why,boolean uncertain){
-  stopPending=false;reason=why;enter(uncertain?CHECK:ERROR);
+  stopPending=overdue=false;reason=why;enter(uncertain?CHECK:ERROR);
   if(!uncertain&&borrowed)restoreAt=now()+900;
  }
  void clear(){
@@ -238,6 +253,7 @@ final class Studio {
   if(v==12&&phase==RUN&&pourAt>=0){lowDuringPour=true;return;}
   if(v==12||v==15||v==81){problem(v);return;}
   if(phase==STOP||phase==CHECK){
+   if(idle(v)&&overdue&&fault==0){complete();return;}
    if(idle(v))fail(fault!=0?reason:phase==STOP?"머신이 멈췄습니다. 드리퍼를 확인하세요.":"머신이 대기 상태로 돌아왔습니다.",false);
    return;
   }
@@ -251,7 +267,7 @@ final class Studio {
    if(occupied(v))borrowed=false;
    fail("머신 상태가 바뀌었습니다. 본체를 확인하세요.",phase==LOAD&&!idle(v));return;
   }
-  if(v==36&&phase==RUN){query=false;enter(DONE);restoreAt=now()+900;return;}
+  if(phase==RUN&&(v==36||idle(v)&&ranFully())){complete();return;}
   if(idle(v)){
    if(phase==RUN&&pourAt<0&&recipe!=null&&recipe.grind>0){
     problem(40517);fail(reason,false);return;
@@ -282,6 +298,15 @@ final class Studio {
   if(phase==STOP){flushStop();return;}
   if(phase==START&&age>8000){fail("본체에서 시작 또는 취소를 확인하세요.",true);return;}
   if(phase==READY&&age>=30000){cancel();return;}
+  // The final signal was lost. Never leave the running screen up for good,
+  // and never write: a person checks the machine, or a late idle completes it.
+  if(phase==RUN&&recipe!=null){
+   long over=brewed()-recipe.brewMs(true);
+   if(over>180000||over>60000&&t-contact>35000){
+    fail("추출이 끝날 시간이 지났지만 완료 신호를 받지 못했습니다.",true);
+    state=-1;overdue=true;return;
+   }
+  }
   if(phase==LOAD&&age>10000){fail("전송 결과를 본체에서 확인하세요.",true);return;}
   // Android can finish a GATT write later than the recipe pacing interval.
   // Radio closes a stalled link at 3.5 s. No preparation survives that close.

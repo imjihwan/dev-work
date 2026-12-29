@@ -67,6 +67,36 @@ public class Test implements Studio.Port {
   m.status(12);check(m.fault==12&&m.reason.contains("직수"));m.status(1);
   System.out.println("PASS beans, idling, gear, dose, water supply, refill, transient mid-pour warning, coalescing, recovery and late stop");
  }
+ void brew(boolean auto){
+  if(auto){autoLoad();m.status(31);}else arm();
+  step(400);m.start(m.serial);m.status(34);step(9000);m.status(16);check(m.phase==8&&m.pourAt==time);
+ }
+ // Some completions report plain idle (1 / 65) instead of 36, or nothing at all.
+ void endings(){
+  for(int end:new int[]{1,65,36})for(boolean auto:new boolean[]{false,true}){
+   brew(auto);step(128000);int n=writes.size();m.status(end);
+   check(m.phase==Studio.DONE&&n==writes.size());
+  }
+  // Stopped at the machine well before the recipe could have finished.
+  brew(true);step(40000);m.status(65);check(m.phase==Studio.ERROR&&m.fault==0);
+  // Idle while water is known to be low is not presented as a finished cup.
+  brew(false);step(128000);m.status(12);m.status(1);check(m.phase==Studio.ERROR);
+  // Pour notifications lost: judge from the start of the run instead.
+  m.clear();arm();step(400);m.start(m.serial);m.status(34);step(140000);m.status(65);check(m.phase==Studio.DONE);
+  // No final signal: release the running screen without writing to the machine.
+  brew(true);int n=writes.size();step(180000);check(m.phase==8);step(10000);
+  check(m.phase==Studio.CHECK&&m.canAcknowledge()&&n==writes.size());
+  m.status(65);check(m.phase==Studio.DONE);
+  brew(true);step(190000);check(m.phase==Studio.CHECK);m.status(16);check(!m.canAcknowledge());
+  m.status(36);check(m.phase==Studio.DONE);
+  brew(true);step(190000);check(m.acknowledgeStopped(m.serial)&&m.phase==Studio.IDLE);
+  // A brew that is still reporting gets more time.
+  brew(true);step(170000);m.status(16);step(20000);check(m.phase==8);step(120000);check(m.phase==Studio.CHECK);
+  // Losing the link never turns a later idle into a completed cup.
+  brew(true);step(190000);m.disconnected();m.confirmed=true;m.status(65);check(m.phase==Studio.ERROR);
+  m.clear();
+  System.out.println("PASS completion by 36 or idle, early stop, low water, lost pour signal and missing final signal");
+ }
  void tests()throws Exception{
   check(hex(Studio.hello()).equals("580101a41f1400000001b900000001000000bdd1"));
   check(hex(Studio.auto(false)).equals("580102f72c1000000001000000002a90"));
@@ -128,7 +158,7 @@ public class Test implements Studio.Port {
   m.clear();m.mode=1;m.modeAt=time-12000;m.prepare(coffee(),185);m.status(65);step(2000);check(last()==8100);
   byte[] info=new byte[55];info[33]=1;java.nio.ByteBuffer.wrap(info).order(java.nio.ByteOrder.LITTLE_ENDIAN).putInt(51,0x56783291);
   notify(reply(40521,info));step(2000);check(last()==8102);m.cancel();
-  alerts();
+  alerts();endings();
   System.out.println("PASS recipes, modes, timing, short MTU, busy, silent, no replay, cancel, stop, timeout, completion");
  }
  public static void main(String[] args)throws Exception{

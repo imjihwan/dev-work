@@ -1,4 +1,6 @@
-// Render particles at a limited resolution. The original December panorama stays at display resolution.
+// Render particles at a limited resolution. The New Year sunrise stays at display resolution.
+// Sun centre as a fraction of sunrise.webp. Keep in step with ../tools/newyear.py.
+const SUN=[1400/2000,372/1600]
 function animateWinter(hero){
  hero.style.setProperty('--mark','url("'+brandImg+'")')
  if(matchMedia('(prefers-reduced-motion: reduce)').matches)return
@@ -8,7 +10,7 @@ function animateWinter(hero){
  for(let k=0;k<fog.data.length;k+=4){
   fog.data[k]=255;fog.data[k+1]=241;fog.data[k+2]=221
  }
- let seed=631,w,h,aspect,tree,table
+ let seed=631,w,h,aspect,sun
  const rand=()=>((seed=(1664525*seed+1013904223)>>>0)/4294967296)
  const snow=Array.from({length:270},(_,i)=>({x:rand(),y:rand(),p:rand()*6.28,s:i<190?.46:i<254?.78:1.32,a:.27+rand()*.7}))
  const noise=Float32Array.from({length:4096},rand)
@@ -34,7 +36,6 @@ function animateWinter(hero){
   c.fillStyle=rad;c.fillRect(0,0,32,32);return el
  }
  const flake=sprite('#f2f8ff'),glow=sprite('#ffd28e')
- const bulbs=[[.903,.08],[.881,.24],[.922,.29],[.89,.39],[.862,.51],[.935,.55],[.952,.46],[.91,.58],[.749,.46],[.796,.46]]
  const clamp=n=>Math.max(0,Math.min(1,n))
  let last=-100,steamAt=-100
  function draw(now){
@@ -43,30 +44,28 @@ function animateWinter(hero){
   if(document.hidden||pressedButton||now-last<48)return
   last=now
   const ratio=hero.clientWidth/hero.clientHeight
-  if(!w||aspect!==ratio||!tree.width){
+  if(!w||aspect!==ratio||!sun){
    aspect=ratio
    w=canvas.width=Math.round(500*Math.max(1,ratio));h=canvas.height=Math.round(w/ratio)
-   const rect=selector=>{
-    const r=hero.querySelector(selector).getBoundingClientRect(),scale=w/hero.clientWidth
-    return {x:r.x*scale,y:r.y*scale,width:r.width*scale,height:r.height*scale}
-   }
-   table=rect('.tabletop');tree=aspect>=2.94?table:rect('.outdoors')
+   // Follow object-fit: cover so the glow stays on the photographed sun.
+   const photo=hero.querySelector('.sky img'),[px,py]=getComputedStyle(photo).objectPosition.split(' ').map(n=>parseFloat(n)/100)
+   const scale=Math.max(w/2000,h/1600)
+   sun={x:(w-2000*scale)*px+2000*scale*SUN[0],y:(h-1600*scale)*py+1600*scale*SUN[1],r:310*scale}
   }
   const t=now*.001,portrait=aspect<=1.2
   if(now-steamAt>92){mist(t);steamAt=now}
   g.clearRect(0,0,w,h)
-  for(const [i,[u,v]] of bulbs.entries()){
-   const r=tree.width*(i<8?.021:.028)
-   g.globalAlpha=.17+.16*Math.sin(t*(1+i%3)+2*i)
-   g.drawImage(glow,tree.x+u*tree.width-r,tree.y+v*tree.height-r,r*2,r*2)
-  }
+  // Slow first-light pulse
+  const r=sun.r*(1+.06*Math.sin(t*.7))
+  g.globalAlpha=.26+.12*Math.sin(t*.7)
+  g.drawImage(glow,sun.x-r,sun.y-r,r*2,r*2)
   for(const f of snow){
    const y=(f.y+t*(.035+.045*f.s))%1,x=(f.x+1-y*.07+.012*Math.sin(5*y+f.p+t))%1
-   const depth=portrait?clamp((.72-y)*4):clamp((x-.22)*10)*clamp((.78+.15*x-y)*7)
+   const depth=portrait?clamp((.86-y)*4):clamp((.86-y)*5)
    const alpha=depth*clamp((Math.hypot((x-.5)*1.55,y-.46)-.09)*5)*f.a
    if(alpha<.01)continue
    g.globalAlpha=alpha
-   const r=f.s*4;g.drawImage(flake,x*w-r,y*h-r,2*r,2*r)
+   const size=f.s*4;g.drawImage(flake,x*w-size,y*h-size,2*size,2*size)
   }
  }
  requestAnimationFrame(draw)
