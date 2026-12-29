@@ -19,6 +19,8 @@ final class Studio {
  boolean directAuto,loadingSeen,offerPro,requestedPro;
  int fault,waterFeed=-1,tank=-1;
  boolean lowDuringPour,stopIssued,linkLost,overdue;
+ // Nobody pressed Stop and the link held, but the start was not reported in time.
+ boolean startLate;
  // The person at the panel ended this brew. The notice may close itself.
  boolean cancelled;
  String reason="";
@@ -148,7 +150,7 @@ final class Studio {
  boolean ranFully(){return recipe!=null&&fault==0&&!lowDuringPour&&brewed()>=recipe.brewMs(false)*85/100;}
  void complete(){query=overdue=false;enter(DONE);restoreAt=now()+900;}
  void fail(String why,boolean uncertain){
-  stopPending=overdue=cancelled=false;reason=why;enter(uncertain?CHECK:ERROR);
+  stopPending=overdue=cancelled=startLate=false;reason=why;enter(uncertain?CHECK:ERROR);
   if(!uncertain&&borrowed)restoreAt=now()+900;
  }
  void clear(){
@@ -161,7 +163,7 @@ final class Studio {
  void prepare(Recipe r,int mtu){
   if(locked()||!confirmed||port.transmitting()||occupied(state)||!r.valid())return;
   recipe=r;grams=-1;pourAt=-1;reason="";fault=0;
-  directAuto=loadingSeen=offerPro=requestedPro=lowDuringPour=stopIssued=linkLost=overdue=cancelled=false;
+  directAuto=loadingSeen=offerPro=requestedPro=lowDuringPour=stopIssued=linkLost=overdue=cancelled=startLate=false;
   if(Math.max(24,r.loadFrame().length)+3>mtu){fail("블루투스 전송 크기가 부족합니다. 다시 연결하세요.",false);return;}
   enter(HOME);refresh=0;probe();
  }
@@ -177,7 +179,7 @@ final class Studio {
   if(phase>=HOME&&phase<LOAD){fail("준비를 취소했습니다.",false);cancelled=true;return;}
   if((phase<LOAD||phase>RUN)&&!canAbort())return;
   // An explicit Stop is never reported as a finished cup.
-  overdue=false;stopIssued=true;stopRunning=phase==RUN||running(state);
+  overdue=startLate=false;stopIssued=true;stopRunning=phase==RUN||running(state);
   enter(STOP);stopPending=true;
   flushStop();
  }
@@ -187,6 +189,11 @@ final class Studio {
   if(!stopPending||port.transmitting())return;
   stopPending=false;
   write(packet(stopRunning||running(state)?4507:40519),true);
+ }
+ // The brew that this start asked for began after the wait had run out.
+ boolean lateStart(){
+  if(phase!=CHECK||!startLate||fault!=0)return false;
+  startLate=false;reason="";enter(RUN);contact=now();return true;
  }
  // Stop was pressed before the machine reported work, so only the preparation
  // was cancelled. If it starts anyway, send the brew stop once for that press.
@@ -230,10 +237,12 @@ final class Studio {
    if(active()||phase==ERROR&&recipe!=null)problem(code);
    return;
   }
-  if((phase==CHECK||phase==STOP)&&(code==40502||code==40510)){
+  if((phase==CHECK||phase==STOP)&&(code==40502||code==40510)&&!lateStart()){
    state=code==40502?34:16;stopStarted();return;
   }
   if((phase==START||phase==RUN)&&(code==40502||code==40510)){
+   // An older 'awaiting confirmation' report must not outlive the start.
+   if(phase==START||state==30||state==31)state=code==40502?34:16;
    if(phase==START)enter(RUN);
    if(code==40510&&pourAt<0)pourAt=now();
    contact=now();
@@ -264,6 +273,7 @@ final class Studio {
   // A brief dip while the pump is running is a warning, not a stop.
   if(v==12&&phase==RUN&&pourAt>=0){lowDuringPour=true;return;}
   if(v==12||v==15||v==81){problem(v);return;}
+  if(running(v))lateStart();
   if(phase==STOP||phase==CHECK){
    if(idle(v)&&overdue&&fault==0){complete();return;}
    if(idle(v)){
@@ -312,7 +322,8 @@ final class Studio {
   }
   if(phase==STOP&&age>5000){fail((fault!=0?reason+" ":"")+"중지 응답이 없습니다. 즉시 본체에서 정지하세요.",true);return;}
   if(phase==STOP){flushStop();return;}
-  if(phase==START&&age>8000){fail("본체에서 시작 또는 취소를 확인하세요.",true);return;}
+  // Some units say nothing until the grinder turns. Stop stays available meanwhile.
+  if(phase==START&&age>25000){fail("본체에서 시작 또는 취소를 확인하세요.",true);startLate=true;return;}
   if(phase==READY&&age>=30000){cancel();return;}
   // The final signal was lost. Never leave the running screen up for good,
   // and never write: a person checks the machine, or a late idle completes it.

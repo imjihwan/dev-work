@@ -21,7 +21,7 @@ const path=require('node:path'),fs=require('node:fs'),assert=require('node:asser
   assert.equal(await modal.locator('#cardMessage').textContent(),'1,000원 결제 완료')
   assert.equal(await modal.textContent(),'1,000원 결제 완료')
   await p.waitForTimeout(1000)
-  await p.screenshot({path:'Card-Front.png'})
+  if(process.argv[3])await p.screenshot({path:path.join(process.argv[3],'Card-Front.png')})
   await modal.locator('button').tap()
   assert(await p.locator('.hero').isVisible())
   await p.locator('.welcome').tap()

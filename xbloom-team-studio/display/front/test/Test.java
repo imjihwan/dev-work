@@ -2,6 +2,35 @@ package kr.ncax.front;
 import java.util.*;
 import java.nio.file.*;
 public class Test implements Studio.Port {
+ // The wait between pressing Start and the first sign of grinding.
+ static void quietStart(){
+  Test t=new Test();Studio m=t.m;
+  t.arm();t.step(400);m.start(m.serial);int sent=t.writes.size();
+  m.status(30);t.step(20000);check(m.phase==Studio.START&&t.writes.size()==sent);
+  t.notify(reply(40502));check(m.phase==Studio.RUN&&m.state==34&&m.pourAt<0);
+  t.notify(reply(40510,(byte)0));check(m.phase==Studio.RUN&&m.pourAt==t.time);
+
+  // Reported only after the wait ran out: follow the brew, by either signal.
+  for(boolean event:new boolean[]{true,false}){
+   t=new Test();m=t.m;t.arm();t.step(400);m.start(m.serial);sent=t.writes.size();
+   t.step(25001);check(m.phase==Studio.CHECK&&m.startLate);
+   t.notify(event?reply(40502):statusFrame(34));
+   check(m.phase==Studio.RUN&&m.reason.isEmpty()&&t.writes.size()==sent);
+   m.status(16);check(m.pourAt==t.time);m.status(36);check(m.phase==Studio.DONE);
+  }
+  // Never taken back into a brew after Stop, a fault or a lost link.
+  t=new Test();m=t.m;t.arm();t.step(400);m.start(m.serial);t.step(25001);
+  m.cancel();check(m.phase==Studio.STOP&&t.last()==40519);
+  t.notify(reply(40502));check(m.phase==Studio.STOP&&t.last()==4507);
+  t=new Test();m=t.m;t.arm();t.step(400);m.start(m.serial);t.step(25001);
+  m.problem(8203);t.notify(reply(40502));check(m.phase==Studio.CHECK);
+  t=new Test();m=t.m;t.arm();t.step(400);m.start(m.serial);t.step(25001);
+  m.disconnected();m.confirmed=true;m.status(34);check(m.phase==Studio.CHECK);
+  // Idle after an unanswered start is an ending, not a brew.
+  t=new Test();m=t.m;t.arm();t.step(400);m.start(m.serial);t.step(25001);
+  m.status(1);check(m.phase==Studio.ERROR);
+  System.out.println("PASS silent or confirming start, late start followed, stop, fault and lost link stay manual");
+ }
  boolean transmitting;
  public boolean transmitting(){return transmitting;}
  long time=100; ArrayList<String> writes=new ArrayList<>();
@@ -201,7 +230,7 @@ public class Test implements Studio.Port {
   System.out.println("PASS recipes, modes, timing, short MTU, busy, silent, no replay, cancel, stop, timeout, completion");
  }
  public static void main(String[] args)throws Exception{
-  new Test().tests();
+  new Test().tests();quietStart();
   if(args.length>0){
    List<String> lines=Files.readAllLines(Path.of(args[0]));int total=0;
    Test replay=new Test();byte[] homeReply=null;

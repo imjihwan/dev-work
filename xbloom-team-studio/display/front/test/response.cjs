@@ -56,6 +56,13 @@ const path=require('node:path'),fs=require('node:fs'),{pathToFileURL}=require('n
   await p.touchscreen.tap(...start);await p.touchscreen.tap(...start)
   await put({phase:7,token:7,receipt:await id(),elapsed:-1,stage:31})
   await p.touchscreen.tap(...start)
+  // The wait for the first report must not look like a fault.
+  for(const x of [{stage:30,age:1},{stage:30,age:20},{stage:31,age:12}]){
+   await put({phase:7,token:7,elapsed:-1,...x})
+   assert.equal(await p.locator('.needsHelp,.brewHint.attention,.stageMark[data-icon=alert]').count(),0)
+   assert.match(await p.locator('.dial').textContent(),/시작 확인 중/)
+  }
+  assert.match(await p.locator('.brewHint').textContent(),/기다리고/)
   await put({phase:8,token:8,stage:34})
   assert.deepEqual(await log(),['prep','prep','resync','start'])
   await p.evaluate(()=>{window.dialNode=root.querySelector('.dial');window.stopNode=root.querySelector('[data-do=cancel]')})

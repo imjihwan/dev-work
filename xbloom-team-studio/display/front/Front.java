@@ -23,7 +23,6 @@ public final class Front extends Activity {
  Radio radio;Studio m;
  Updates updates;
  DisplaySchedule schedule;
- AdminLock admin;
  Remote remote;
  CardReader cards;
  SoundPool voice;
@@ -85,7 +84,6 @@ public final class Front extends Activity {
  }
  @Override protected void onNewIntent(Intent i){
   super.onNewIntent(i);
-  admin.leave();
   if(radio.registering())radio.cancelRegistration();
   if(loaded&&m.phase==Studio.CHECK)web.evaluateJavascript("window.checkStandby&&window.checkStandby()",null);
   else if(loaded&&!m.locked())web.evaluateJavascript("if(typeof go==='function')go('home')",null);
@@ -93,7 +91,7 @@ public final class Front extends Activity {
  void immersive(){
   getWindow().getDecorView().setSystemUiVisibility(5894);
  }
- public void onWindowFocusChanged(boolean yes){super.onWindowFocusChanged(yes);if(yes){immersive();if(visible&&admin!=null)admin.resume();}}
+ public void onWindowFocusChanged(boolean yes){super.onWindowFocusChanged(yes);if(yes)immersive();}
  boolean aclListening;
  final BroadcastReceiver aclReceiver=new BroadcastReceiver(){
   @Override public void onReceive(Context context,Intent intent){
@@ -115,7 +113,7 @@ public final class Front extends Activity {
  };
  public void onCreate(Bundle b){
   super.onCreate(b);
-  radio=new Radio(this);m=radio.machine;radio.statusChanged=this::refreshSoon;
+  radio=new Radio(this);Faults.start(this,radio);m=radio.machine;radio.statusChanged=this::refreshSoon;
   if(Build.VERSION.SDK_INT>=33){
    IntentFilter acl=new IntentFilter(android.bluetooth.BluetoothDevice.ACTION_ACL_CONNECTED);
    acl.addAction(android.bluetooth.BluetoothDevice.ACTION_ACL_DISCONNECTED);
@@ -123,7 +121,6 @@ public final class Front extends Activity {
    try{registerReceiver(aclReceiver,acl,Context.RECEIVER_EXPORTED);aclListening=true;}
    catch(RuntimeException e){radio.trace("ACL listener unavailable");}
   }
-  admin=new AdminLock(this);
   schedule=new DisplaySchedule(this);
   updates=new Updates(this);
   remote=new Remote(this);
@@ -152,7 +149,7 @@ public final class Front extends Activity {
     public void onPageFinished(WebView v,String u){
      if(v!=web||loaded)return;
      ui.removeCallbacks(overdue);loaded=true;screenReadyAt=SystemClock.elapsedRealtime();
-     admin.resume();push(true);
+     push(true);
      // Uncover only after the page has drawn the current brew and its own Stop.
      v.evaluateJavascript("1",done->{if(v==web&&loaded)hideRescue();});
     }
@@ -165,11 +162,18 @@ public final class Front extends Activity {
     }
     public void onRenderProcessResponsive(WebView v,WebViewRenderProcess p){}
    });
+   web.setWebChromeClient(new WebChromeClient(){
+    // Line number only. Script messages can quote recipe or machine names.
+    public boolean onConsoleMessage(ConsoleMessage c){
+     if(c.messageLevel()==ConsoleMessage.MessageLevel.ERROR)Faults.note(radio,"SCRIPT line="+c.lineNumber(),null);
+     return false;
+    }
+   });
    web.addJavascriptInterface(new Local(),"Desk");
    web.loadUrl("file:///android_asset/index.html");
    web.requestFocus();
    ui.postDelayed(overdue,15000);
-  }catch(Exception e){screenLost();}
+  }catch(Exception e){Faults.note(radio,"SCREEN",e);screenLost();}
  }
  // The WebView is only the picture. Radio and the brew keep running without it,
  // so replace it in place and keep a native Stop on screen in the meantime.
@@ -189,7 +193,7 @@ public final class Front extends Activity {
   if(screenReadyAt>0&&now-screenReadyAt>60000)screenFailures=0;
   screenReadyAt=0;screenFailures++;
   radio.trace("SCREEN lost count="+screenFailures);
-  admin.leave();showRescue();
+  showRescue();
   // Back off, but never give up: this is an unattended panel.
   if(visible)ui.postDelayed(reopen,screenFailures<=2?250:Math.min(60000,5000L<<Math.min(4,screenFailures-3)));
  }
@@ -209,7 +213,7 @@ public final class Front extends Activity {
    rescueStop=rescueButton("추출 중지",0xff9b2f2f);
    rescueStop.setOnClickListener(v->{if(visible&&canStop()){m.cancel();updateRescue();refreshSoon();}});
    rescueHome=rescueButton("홈 앱 설정",0xff29323d);
-   rescueHome.setOnClickListener(v->admin.authorize(()->open(Settings.ACTION_HOME_SETTINGS)));
+   rescueHome.setOnClickListener(v->open(Settings.ACTION_HOME_SETTINGS));
    stage.addView(rescue,new FrameLayout.LayoutParams(-1,-1));
   }
   updateRescue();
@@ -230,7 +234,7 @@ public final class Front extends Activity {
   rescueStop.setVisibility(canStop()?View.VISIBLE:View.GONE);
   rescueHome.setVisibility(screenFailures>2&&!m.locked()?View.VISIBLE:View.GONE);
  }
- void open(String action){if(!admin.canOpenSystem())return;try{startActivity(new Intent(action));}catch(Exception e){toast("Android 설정을 열 수 없습니다");}}
+ void open(String action){if(!visible)return;try{startActivity(new Intent(action));}catch(Exception e){toast("Android 설정을 열 수 없습니다");}}
  void toast(String text){Toast.makeText(this,text,Toast.LENGTH_SHORT).show();}
  static boolean defaultHome(Context c){
   if(Build.VERSION.SDK_INT>=29)return c.getSystemService(RoleManager.class).isRoleHeld(RoleManager.ROLE_HOME);
@@ -306,15 +310,12 @@ public final class Front extends Activity {
   new AlertDialog.Builder(this).setTitle("머신 연결 기록")
    .setMessage("최근 "+recentEvents.size()+"건 · 최신 기록부터 표시\n공유할 파일에 기기 주소와 일련번호는 포함되지 않습니다.\n\n"+
     String.join("\n\n",recentEvents.subList(0,Math.min(24,recentEvents.size()))))
-   .setPositiveButton("공유",(d,w)->exportReport(report,true))
-   .setNeutralButton("파일 저장",(d,w)->exportReport(report,false))
+   .setPositiveButton("공유",(d,w)->shareReport(report,true))
+   .setNeutralButton("파일 저장",(d,w)->shareReport(report,false))
    .setNegativeButton("닫기",null).show();
  }
- void exportReport(String report,boolean share){
-  admin.authorize(()->shareReport(report,share));
- }
  void shareReport(String report,boolean share){
-  if(!admin.canOpenSystem()||!canReport()){toast("연결 상태가 바뀌었습니다. 잠시 후 다시 시도하세요.");return;}
+  if(!canReport()){toast("연결 상태가 바뀌었습니다. 잠시 후 다시 시도하세요.");return;}
   try{
    if(share){
     android.net.Uri uri=UpdateFile.snapshot(this,report);
@@ -331,7 +332,7 @@ public final class Front extends Activity {
  }
  final class Local {
   @JavascriptInterface public void refreshPolicy(){ui.post(()->{
-   if(visible&&loaded){admin.resume();push(true);}
+   if(visible&&loaded)push(true);
   });}
   @JavascriptInterface public void preparing(boolean active){ui.post(()->{preparing=active;if(visible)updatePanel();});}
   @JavascriptInterface public void act(String op,String value){ui.post(()->{if(visible&&loaded)action(op,value);});}
@@ -358,12 +359,12 @@ public final class Front extends Activity {
       Studio.Recipe recipe=parse(menu.getJSONObject(idx));
       updates.cancel();selected=idx;m.prepare(recipe,radio.mtu);
       if(m.phase==Studio.IDLE)commandNotice="레시피 설정을 확인해 주세요.";
-     }catch(Exception e){commandNotice="레시피를 불러오지 못했습니다.";}
+     }catch(Exception e){Faults.note(radio,"RECIPE",e);commandNotice="레시피를 불러오지 못했습니다.";}
     }else if("retryPro".equals(op)){
      if(m.canPro())m.retryPro(token,radio.mtu);
      else commandNotice="머신 상태가 바뀌었습니다. 본체를 확인하세요.";
     }else if("start".equals(op)&&m.phase==Studio.READY){
-     m.start(token);
+     m.start(token);if(m.phase==Studio.START)radio.trace("BREW start requested");
      if(m.phase==Studio.READY)commandNotice="시작할 수 없습니다. 머신 상태를 확인해 주세요.";
     }
     // Publish only after any intermediate update cancellation has finished.
@@ -389,16 +390,8 @@ public final class Front extends Activity {
   stopCheck.setOnDismissListener(d->stopCheck=null);
   stopCheck.show();
  }
- void action(String op,String val){action(op,val,false);}
- void action(String op,String val,boolean authorized){
+ void action(String op,String val){
   try{
-   // Only system escapes are gated. Menu navigation, recipes and BLE stay available.
-   boolean system=op.equals("dateSettings")||op.equals("settings")||op.equals("bluetooth")||op.equals("home")||
-    op.equals("appInfo")||op.equals("permissions")||op.equals("import")||op.equals("export")||
-    op.equals("updateWifi")||op.equals("updateInstall")||op.equals("scan")&&!radio.allowed();
-   if(system&&!authorized){
-    admin.authorize(()->action(op,val,true));return;
-   }
    if(op.equals("resync"))push(true);
    else if(op.startsWith("update"))updates.act(op);
    else if(op.equals("stopped"))confirmStopped(val);
@@ -417,8 +410,6 @@ public final class Front extends Activity {
        for(String p:permissions())if(checkSelfPermission(p)!=PackageManager.PERMISSION_GRANTED){requestPermissions(permissions(),41);return;}
        open(Settings.ACTION_BLUETOOTH_SETTINGS);
       }else radio.search();break;
-     case "changePin":admin.configure();break;
-     case "kiosk":admin.toggle();break;
      case "holidays":schedule.choose();break;
      case "diagnostics":diagnostics();break;
      case "remote":remote.show();break;
@@ -439,7 +430,7 @@ public final class Front extends Activity {
       }break;
     }
    }
-  }catch(Exception e){toast("요청을 처리할 수 없습니다");}
+  }catch(Exception e){Faults.note(radio,"ACTION",e);toast("요청을 처리할 수 없습니다");}
   push(false);
  }
  public void onRequestPermissionsResult(int id,String[] p,int[] r){
@@ -468,7 +459,7 @@ public final class Front extends Activity {
   }catch(Exception e){pending=null;toast(code==71?"불러올 수 없는 레시피입니다. 기존 목록을 유지합니다.":"백업을 저장하지 못했습니다");}
   push(true);
  }
- boolean homeRole,lockActive;
+ boolean homeRole;
  void push(boolean full){
   if(!loaded||web==null){updateRescue();return;}
   if(stopCheck!=null&&!m.canAcknowledge())stopCheck.dismiss();
@@ -476,10 +467,9 @@ public final class Front extends Activity {
    if(m.phase==Studio.DONE&&selected>=0&&recorded!=m.serial){
     recorded=m.serial;recent=menu.getJSONObject(selected).getString("n");radio.prefs.edit().putString("recent",recent).apply();
    }
-   if(full){homeRole=isHome();lockActive=admin.locked();}
+   if(full)homeRole=isHome();
    long now=m.now();
    JSONObject o=new JSONObject().put("phase",m.phase).put("token",m.serial).put("selected",selected)
-    .put("owner",admin.owner()).put("kiosk",admin.enabled()).put("hasPin",admin.hasPin()).put("locked",lockActive)
     .put("displayStatus",schedule.status()).put("nextDisplay",schedule.next())
     .put("companyCount",schedule.count()).put("calendarSync",schedule.synced())
     .put("sendBusy",(m.phase==Studio.IDLE||m.phase==Studio.READY)&&radio.transmitting())
@@ -498,7 +488,7 @@ public final class Front extends Activity {
    String next=o.toString();if(!full&&next.equals(last))return;last=next;
    if(full)o.put("menu",menu);
    web.evaluateJavascript("window.applyState&&window.applyState("+JSONObject.quote(o.toString())+")",null);
-  }catch(Exception ignored){}
+  }catch(Exception e){Faults.note(radio,"PUSH",e);}
  }
  // BLE callbacks already run on the main looper. Post once outside the
  // decoder so a complete batch of frames is processed before we publish.
@@ -532,7 +522,7 @@ public final class Front extends Activity {
   }catch(RuntimeException ignored){voiceReady=false;}
  }
  boolean canShowCard(){
-  return visible&&loaded&&!admin.allowed()&&admin.pad==null&&hasWindowFocus()&&m.phase==Studio.IDLE&&!m.locked();
+  return visible&&loaded&&hasWindowFocus()&&m.phase==Studio.IDLE&&!m.locked();
  }
  void cardSeen(){
   if(!canShowCard())return;
@@ -544,18 +534,17 @@ public final class Front extends Activity {
  }
  @Override public void dump(String prefix,FileDescriptor fd,PrintWriter writer,String[] args){
   super.dump(prefix,fd,writer,args);
-  writer.println(prefix+"CoffeeDesk kiosk="+admin.enabled()+" owner="+admin.owner()+" locked="+admin.locked());
   writer.println(prefix+"CoffeeDesk schedule="+schedule.status()+" next="+schedule.next()+" synced="+schedule.synced());
   writer.println(prefix+"CoffeeDesk reader="+cards.status());
   writer.println(prefix+"CoffeeDesk BLE="+radio.line+" mtu="+radio.mtu+" confirmed="+m.confirmed);
   writer.println(prefix+"CoffeeDesk voiceReady="+voiceReady+" voiceStarted="+(voiceStream!=0));
  }
- public void onResume(){super.onResume();visible=true;admin.resume();immersive();updatePanel();arm(this,schedule.hours);ui.removeCallbacks(loop);ui.post(loop);
+ public void onResume(){super.onResume();visible=true;immersive();updatePanel();arm(this,schedule.hours);ui.removeCallbacks(loop);ui.post(loop);
   if(web==null){ui.removeCallbacks(reopen);ui.post(reopen);}
   push(true);cards.resume();remote.resume();updates.resume();}
  public void onPause(){
   if(stopCheck!=null)stopCheck.dismiss();
-  visible=false;admin.leave();refreshQueued=false;foregroundEpoch++;cards.pause();ui.removeCallbacks(loop);
+  visible=false;refreshQueued=false;foregroundEpoch++;cards.pause();ui.removeCallbacks(loop);
   if(voice!=null&&voiceStream!=0){voice.stop(voiceStream);voiceStream=0;}
   if(loaded)web.evaluateJavascript("window.hideCardTap&&window.hideCardTap()",null);
   super.onPause();
@@ -570,14 +559,14 @@ public final class Front extends Activity {
  }
  protected void onDestroy(){
   if(aclListening){unregisterReceiver(aclReceiver);aclListening=false;}
-  loaded=false;admin.close();remote.close();updates.close();cards.close();ui.removeCallbacksAndMessages(null);radio.close("");
+  loaded=false;remote.close();updates.close();cards.close();ui.removeCallbacksAndMessages(null);radio.close("");
   voiceReady=false;
   if(voice!=null){voice.release();voice=null;}
   if(web!=null)web.destroy();super.onDestroy();
  }
  @Override public void onBackPressed(){
   // Leaving during a brew would drop the machine link, so Back waits for the screen.
-  if(!loaded){if(screenFailures>2&&!m.locked())admin.authorize(()->open(Settings.ACTION_HOME_SETTINGS));return;}
+  if(!loaded){if(screenFailures>2&&!m.locked())open(Settings.ACTION_HOME_SETTINGS);return;}
   web.evaluateJavascript("window.back&&window.back()",null);
  }
 }

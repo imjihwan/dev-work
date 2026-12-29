@@ -194,7 +194,7 @@ function running(r,p,patch=false){
  let text=p===7?'시작 확인 중':elapsed<0?(r.g?'분쇄 중':'주입 준비 중'):'추출 중'
  let acc=0,idx=valid?r.p.findIndex(a=>(acc+=a[0])>=g):-1
  if(valid&&g>0)text=g>=w?'마무리 중':idx===0&&r.p[0][4]?'뜸 들이기':'주입 '+(idx+1)+' / '+r.p.length
- if(s.stage===30)text='본체 확인 필요'
+ if(s.stage===30&&p===8)text='본체 확인 필요'
  const pct=valid?Math.min(100,g*100/w):0
  let passed=0
  const bars=patch?root.querySelectorAll('.tracks i'):null
@@ -208,8 +208,9 @@ function running(r,p,patch=false){
   return '<i style="flex-grow:'+ml+';--fill:'+fill+'%"></i>'
  }).join('')
  const low=s.lowWater||s.stage===12
- const attention=!!s.quiet||s.stage===30||!!low
- const guide=s.stage===30?'머신의 안내를 확인해 주세요.':s.quiet?'응답이 늦어요. 머신을 확인해 주세요.':low?'수위가 낮아요. 본체를 확인해 주세요.':p===7?'시작 요청을 보냈어요.':waiting?'첫 물 주입부터 시간을 재요.':'추출이 끝날 때까지 컵을 두세요.'
+ // Waiting for the first report is part of a normal start, not a fault.
+ const attention=p===8&&(!!s.quiet||s.stage===30)||!!low
+ const guide=p===7&&!low?(s.stage===30?'본체에 시작 안내가 보이면 확인해 주세요.':s.age>=8?'머신이 시작하기를 기다리고 있어요.':'시작 요청을 보냈어요.'):s.stage===30?'머신의 안내를 확인해 주세요.':s.quiet?'응답이 늦어요. 머신을 확인해 주세요.':low?'수위가 낮아요. 본체를 확인해 주세요.':waiting?'첫 물 주입부터 시간을 재요.':'추출이 끝날 때까지 컵을 두세요.'
  const symbol=attention?'alert':p===7?'play':r.g?'bean':'drop'
  const value=waiting?r.d+' g':valid?g+' g':'–'
  if(patch){
@@ -230,7 +231,7 @@ function running(r,p,patch=false){
  }
  return page('<div class="pair"><div class="dial'+(waiting?' waiting':'')+(attention?' needsHelp':'')+'" style="--pct:'+pct+'%"><div><i class="stageMark" data-icon="'+symbol+'">'+icon(symbol)+'</i><small>추출 시간</small><b>'+(waiting?'':clock(elapsed))+'</b><span role="status">'+text+'</span></div></div>'+
  '<div class="readout">'+tag(r)+'<h2>'+nameOf(r)+'</h2><div class="tracks">'+tracks+'</div><div class="split"><span><em>'+(waiting?'원두량':'현재 무게')+'</em><b>'+value+'</b></span><span>주입 설정 <b>'+w+' ml</b></span></div></div></div>'+
- actionRow(btn('cancel',icon('stop')+' 추출 중지','danger')+'<p class="brewHint '+(s.quiet||s.stage===30?'attention':'')+'">'+guide+'</p>'),'',link(),'running '+flavor(r))
+ actionRow(btn('cancel',icon('stop')+' 추출 중지','danger')+'<p class="brewHint '+(attention?'attention':'')+'">'+guide+'</p>'),'',link(),'running '+flavor(r))
 }
 // Keep the selected drink and the bottom controls in place until the machine is ready.
 function prepStatus(ready=false){
@@ -297,7 +298,7 @@ function live(){
 }
 let showUpdate=false,settingsScroll=0
 function updatePage(){
- const u=s.update||{current:'2.1.6',state:'idle'},status=u.state
+ const u=s.update||{current:'2.1.7',state:'idle'},status=u.state
  const waiting=['downloading','checking','verifying'].includes(status),busy=waiting||status==='installing'
  const hint=u.blocked?'머신 작업이나 레시피 변경을 마친 뒤 확인하세요.':u.message||'대기 중 새 버전을 자동으로 확인합니다.'
  const blocked=preview||u.blocked?'disabled':''
@@ -328,15 +329,6 @@ function displayHours(){
   btn('holidays','회사 휴무일 관리'+(Number(s.companyCount)>0?' · '+esc(s.companyCount)+'일':''),'secondary',preview?'disabled':'')+
   '<div class="small">'+(s.calendarSync?'공휴일 달력 확인 · '+esc(s.calendarSync):'내장 공휴일 달력 사용 중')+'</div></div>'
 }
-function protection(){
- if(!s.owner)return ''
- const state=s.kiosk?(s.locked?'잠금 중':'잠금 확인 필요'):'꺼짐'
- const message=s.kiosk?(s.locked?'홈·최근 앱·알림창이 차단돼요. Android로 나가려면 키오스크 PIN을 입력하세요.':'기본 홈 앱과 기기 소유자 권한을 확인하세요.'):
-  s.home?'키오스크를 켜면 홈·최근 앱·알림창이 차단돼요.':'먼저 아래에서 기본 런처로 설정하세요.'
- return '<div class="pane systemLock"><div class="split"><h2>키오스크 모드</h2><span class="small">'+state+'</span></div><p>'+message+'</p>'+
-  btn('kiosk',s.kiosk?'키오스크 끄기':'키오스크 켜기','secondary',s.kiosk||s.home?'':'disabled')+
-  (s.kiosk&&s.hasPin?btn('changePin','키오스크 PIN 변경','secondary'):'')+'</div>'
-}
 function checkSettings(){
  return page(title('관리 설정')+'<div class="pane"><h2>본체 확인 필요</h2>'+
   '<p>작동 중이면 본체에서 직접 정지해 주세요. 확인이 끝날 때까지 추출과 업데이트가 잠겨 있어요.</p>'+
@@ -348,7 +340,7 @@ function settings(){
  if(showUpdate)return updatePage()
  const controls=preview?'<p>미리보기는 실제 머신에 연결되지 않습니다.</p>':''
  let choices=Object.keys(s.choices||{}).map(addr=>btn('choose:'+addr,esc(s.choices[addr])+' '+icon('next'),'secondary')).join('')
- return page('<div class="split wrap">'+title('관리 설정')+btn('software','<span>'+(['available','ready'].includes(s.update?.state)?'새 버전':'업데이트')+'</span><b>v'+esc(['available','ready'].includes(s.update?.state)?s.update.latest:s.update?.current||'2.1.6')+'</b>'+icon('next'),'secondary softwareEntry')+'</div>'+controls+'<div class="pair"><div class="stack">'+
+ return page('<div class="split wrap">'+title('관리 설정')+btn('software','<span>'+(['available','ready'].includes(s.update?.state)?'새 버전':'업데이트')+'</span><b>v'+esc(['available','ready'].includes(s.update?.state)?s.update.latest:s.update?.current||'2.1.7')+'</b>'+icon('next'),'secondary softwareEntry')+'</div>'+controls+'<div class="pair"><div class="stack">'+
  '<div class="pane"><h2>xBloom Studio</h2><p aria-live="polite">'+(s.label?esc(s.label)+'<br>':'')+esc(s.line)+'</p>'+
  (s.saved?(showForget?'<p>저장된 머신을 해제할까요?</p><div class="row">'+btn('stay','유지')+btn('forget','해제','danger')+'</div>':btn('ask','머신 등록 해제')):
  s.registering?btn('cancelRegistration','등록 취소'):
@@ -356,9 +348,9 @@ function settings(){
  btn('remote','팀 스튜디오 원격 진단','secondary',s.registering||s.scanning?'disabled':'')+
  btn('diagnostics','연결 기록 보기 · 공유','secondary',s.registering||s.scanning?'disabled':'')+
  btn('bluetooth','블루투스 설정')+btn('appInfo','앱 권한 설정')+'</div></div><div class="stack">'+
- protection()+'<div class="pane"><h2>홈 화면</h2>'+btn('homeRole',s.home?'기본 홈 앱 변경':'기본 런처로 설정')+btn('settings','Android 설정')+'</div>'+
+ '<div class="pane"><h2>홈 화면</h2>'+btn('homeRole',s.home?'기본 홈 앱 변경':'기본 런처로 설정')+btn('settings','Android 설정')+'</div>'+
  displayHours()+'<div class="pane"><h2>레시피 '+menu.length+'개</h2>'+
- (s.pending?'<p>'+esc(s.first)+' 등 '+s.pending+'개로 현재 목록을 교체할까요?</p>'+btn('discard','취소')+btn('replace','목록 교체','primary'):btn('import','JSON 불러오기')+btn('export','목록 백업'))+'</div></div></div><p class="small">CoffeeDesk Front '+esc(s.update?.current||'2.1.6')+'</p>','돌아가기',link(),'settings')
+ (s.pending?'<p>'+esc(s.first)+' 등 '+s.pending+'개로 현재 목록을 교체할까요?</p>'+btn('discard','취소')+btn('replace','목록 교체','primary'):btn('import','JSON 불러오기')+btn('export','목록 백업'))+'</div></div></div><p class="small">CoffeeDesk Front '+esc(s.update?.current||'2.1.7')+'</p>','돌아가기',link(),'settings')
 }
 function render(){
  document.getElementById('idleAlert')?.remove()
@@ -480,7 +472,7 @@ window.applyState=json=>{
  if((s.phase===7||s.phase===8)&&(previous.phase===7||previous.phase===8)&&
     s.selected===previous.selected&&!newMenu&&root.querySelector('.dial')){
   if(s.phase!==previous.phase||s.grams!==previous.grams||s.elapsed!==previous.elapsed||
-     s.stage!==previous.stage||s.quiet!==previous.quiet||s.lowWater!==previous.lowWater)running(menu[s.selected]||menu[selected]||menu[0],s.phase,true)
+     s.stage!==previous.stage||s.quiet!==previous.quiet||s.lowWater!==previous.lowWater||s.phase===7&&s.age!==previous.age)running(menu[s.selected]||menu[selected]||menu[0],s.phase,true)
   return
  }
  if(s.phase===11&&previous.phase===11&&sameSession)return

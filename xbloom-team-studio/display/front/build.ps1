@@ -14,12 +14,12 @@ if(!(Test-Path -LiteralPath $PayLib)){
  Invoke-WebRequest 'https://repo.maven.apache.org/maven2/com/sunmi/PayLib-release/2.0.42/PayLib-release-2.0.42.aar' -OutFile $PayLib
 }
 if((Get-FileHash -LiteralPath $PayLib).Hash -ne '9573780F0A59A111614A399AC49D4BC46B88B2F4A2B4DF0DA5EC825316BA492E'){throw 'Unexpected PayLib checksum'}
-Invoke-FrontStep tar @('-xf',$PayLib,'-C',$work,'classes.jar','res')
+Invoke-FrontStep "$env:SystemRoot/System32/tar.exe" @('-xf',$PayLib,'-C',$work,'classes.jar','res')
 Invoke-FrontStep "$Tools/aapt2.exe" @('compile','--dir','res','-o',"$work/res.zip")
 Invoke-FrontStep "$Tools/aapt2.exe" @('compile','--dir',"$work/res",'-o',"$work/sdk.zip")
 Invoke-FrontStep "$Tools/aapt2.exe" @('link','-I',"$Platform/android.jar",'--manifest','AndroidManifest.xml','--java',"$work/gen",'--extra-packages','com.sunmi.paylib','-A',"$work/assets",'-o',"$work/plain.apk","$work/sdk.zip","$work/res.zip")
 $generated=@(Get-ChildItem "$work/gen" -Recurse -Filter *.java | ForEach-Object FullName)
-Invoke-FrontStep "$JavaHome/bin/javac.exe" (@('-encoding','UTF-8','--release','11','-classpath',"$Platform/android.jar;$work/classes.jar",'-d',"$work/bin",'PanelHours.java','HolidayFeed.java','DisplaySchedule.java','Studio.java','Radio.java','NetworkHints.java','Remote.java','CardReader.java','FrontRelease.java','Updates.java','UpdateFile.java','AdminLock.java','PinPad.java','Front.java')+$generated)
+Invoke-FrontStep "$JavaHome/bin/javac.exe" (@('-encoding','UTF-8','--release','11','-classpath',"$Platform/android.jar;$work/classes.jar",'-d',"$work/bin",'PanelHours.java','HolidayFeed.java','DisplaySchedule.java','Studio.java','Radio.java','NetworkHints.java','Remote.java','CardReader.java','FrontRelease.java','Updates.java','UpdateFile.java','Faults.java','Front.java')+$generated)
 Invoke-FrontStep "$JavaHome/bin/jar.exe" @('cf',"$work/app.jar",'-C',"$work/bin",'.')
 Invoke-FrontStep "$JavaHome/bin/java.exe" @('-cp',"$Tools/lib/d8.jar",'com.android.tools.r8.D8','--min-api','26','--lib',"$Platform/android.jar",'--output',"$work/dex","$work/app.jar","$work/classes.jar")
 Push-Location "$work/dex"

@@ -19,6 +19,8 @@ const path=require('node:path'),fs=require('node:fs'),assert=require('node:asser
    return {x,y}
   }
   const tap=key=>p.locator('[data-do="'+key+'"]').first().tap()
+  // Wait for the fade itself. A busy PC can run its timer late.
+  const settled=()=>p.waitForFunction(()=>!document.querySelector('.touchLight,.isDown'))
   await put(0)
   await p.evaluate(()=>document.fonts.ready)
   await press('.lockup')
@@ -26,8 +28,7 @@ const path=require('node:path'),fs=require('node:fs'),assert=require('node:asser
   assert.equal(await p.locator('.touchLight').evaluate(el=>getComputedStyle(el).pointerEvents),'none')
   await p.mouse.up()
   assert(await p.locator('.roasts.enter').isVisible())
-  await p.waitForTimeout(420)
-  assert.equal(await p.locator('.touchLight,.isDown').count(),0)
+  await settled()
   const pos=await press('.choice')
   await p.mouse.move(pos.x+29,pos.y)
   await p.mouse.up()
@@ -41,9 +42,8 @@ const path=require('node:path'),fs=require('node:fs'),assert=require('node:asser
   await tap('back')
   assert(await p.locator('.catalog.returning').isVisible())
   await tap('logo')
-  await p.waitForTimeout(420)
+  await settled()
   assert(await p.locator('.hero').isVisible())
-  assert.equal(await p.locator('.touchLight,.isDown').count(),0)
   await p.emulateMedia({reducedMotion:'reduce'})
   await tap('roast')
   await press('.choice')

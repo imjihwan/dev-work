@@ -356,7 +356,13 @@ final class Radio implements Studio.Port {
    if(t>=deadline)close("머신 상태 알림 설정 시간 초과");
    return;
   }
-  if(machine.confirmed){machine.tick();return;}
+  if(machine.confirmed){
+   int phase=machine.phase;
+   machine.tick();
+   // Endings decided by a time limit leave no machine report behind.
+   if(phase>=Studio.START&&phase!=machine.phase)trace("BREW limit state="+machine.state+" phase="+phase+">"+machine.phase);
+   return;
+  }
   if(greeting==0){
    if(setup==Setup.CONNECT)checkSystemLink(t);
    if(t<deadline)return;
