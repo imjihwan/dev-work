@@ -1,0 +1,48 @@
+name: CoffeeDesk Front
+
+on:
+  push:
+    paths: ['xbloom-team-studio/display/front/**', '.github/workflows/coffeedesk-front.yml']
+  pull_request:
+    paths: ['xbloom-team-studio/display/front/**', '.github/workflows/coffeedesk-front.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: front-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: pwsh
+    working-directory: xbloom-team-studio/display/front
+
+jobs:
+  checks:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: {distribution: microsoft, java-version: '17'}
+      - uses: actions/setup-node@v4
+        with: {node-version: '22'}
+      - name: Browser driver
+        run: |
+          npm install --prefix "$env:RUNNER_TEMP/pw" --no-audit --no-fund --ignore-scripts playwright@1.62.1
+          "NODE_PATH=$env:RUNNER_TEMP/pw/node_modules" >> $env:GITHUB_ENV
+      - run: node test/all.cjs
+
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: {distribution: microsoft, java-version: '17'}
+      - uses: actions/setup-node@v4
+        with: {node-version: '22'}
+      # Signed with a throwaway key. It proves the build, and cannot update a real Front.
+      - run: ./build.ps1
