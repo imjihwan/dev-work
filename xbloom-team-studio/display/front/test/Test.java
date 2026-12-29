@@ -93,7 +93,8 @@ public class Test implements Studio.Port {
   notify(reply(40522,(byte)1),statusFrame(16));check(!m.lowWater()&&m.phase==8);
   m.status(36);check(m.phase==11);
   arm();byte[] info=new byte[55];info[36]=1;notify(reply(40521,info),reply(40522,(byte)0));check(!m.lowWater());
-  m.status(12);check(m.fault==12&&m.reason.contains("직수"));m.status(1);
+  m.status(12);check(m.fault==12&&m.reason.contains("직수")&&m.directFeed());m.status(1);
+  m.disconnected();check(m.directFeed());m.clear();check(!m.directFeed());m.confirmed=true;
   System.out.println("PASS beans, idling, gear, dose, water supply, refill, transient mid-pour warning, coalescing, recovery and late stop");
  }
  void brew(boolean auto){

@@ -837,3 +837,13 @@ button[data-do=prepare] svg,button[data-do=start] svg,button[data-do=cancel] svg
 .roasts .roastCopy{margin:0;gap:.25rem;padding-right:2.2rem;word-break:keep-all}
 .roasts .goArrow{top:50%;bottom:auto;right:1.1rem;margin-top:-.92em}
 @media(max-height:560px){.roasts .choice{padding-block:0}.roasts .grid{gap:.4rem;margin:.1rem 0}.roasts .choice .photo{width:14vh}.roasts .roastCopy .eyebrow{display:none}.roasts .roastCopy{gap:.05rem}.roasts .title{margin:.3rem 0}}
+
+/* Short transition lock applies only to the newly painted guide controls. */
+.review .actions button.stepWait{opacity:.5;box-shadow:none;transition:none}
+.stepBody .stepSymbol{display:grid;place-items:center;background:radial-gradient(ellipse at center,#333030,#171c23)}
+.stepSymbol svg{width:min(24vw,20vh);height:min(24vw,20vh);color:var(--accent)}
+@media (orientation:portrait) and (max-height:740px){
+ .machineFault.recovery .clip{width:min(92%,calc(32vh*8/7))}
+ .machineFault.recovery .center{gap:.5rem}
+}
+.recovery .actions{position:sticky;bottom:.5rem;z-index:2}

@@ -1,13 +1,31 @@
 // Preparation as part of ordering: one moving picture and one action per page,
 // in the order people do it at the machine. The clips are rendered from
 // art/scene.py, a model of the machine, tank, filter case and scale cup in our room.
-let prepStep=0,stepUntil=0
+let prepStep=0,stepUntil=0,stepTimer,retryFault=0,retryDirect=false
+// Start the guard when the replacement controls are shown, not on the
+// previous screen. A slow Android acknowledgement must not consume it.
+function guardSteps(ms){
+ stepUntil=performance.now()+ms
+}
+function armSteps(){
+ clearTimeout(stepTimer)
+ if(view!=='review'||s.phase||performance.now()>=stepUntil)return
+ const buttons=root.querySelectorAll('.actions [data-do="prepare"],.actions [data-do^="step:"]')
+ for(const b of buttons){b.disabled=true;b.classList.add('stepWait')}
+ const enable=()=>{
+  const left=stepUntil-performance.now()
+  if(left>0){stepTimer=setTimeout(enable,Math.ceil(left));return}
+  for(const b of buttons)if(b.isConnected){b.disabled=false;b.classList.remove('stepWait')}
+ }
+ enable()
+}
 // The still picture stays when a clip cannot play or motion is turned off.
 const clip=name=>'<div class="clip">'+(reduceMotion.matches?'<img draggable="false" alt="" src="'+guideBase+name+'.webp">':
  '<video data-clip="'+name+'" src="'+guideBase+name+'.mp4" poster="'+guideBase+name+'.webp" muted autoplay loop playsinline preload="auto" disablepictureinpicture tabindex="-1" aria-hidden="true"></video>')+'</div>'
 function stepsOf(r){
  const d=esc(r.d)
  return [
+  s.directFeed||retryDirect?{symbol:'drop',name:'직수 연결 확인하기',text:'<b>직수 연결</b>과 본체의 급수 안내를 확인해 주세요.'}:
   {clip:'water',name:'물통 확인하기',text:'물이 부족하면 물통을 <b>위로 들어</b> 빼고, <b>정수기 정수물</b>로 채워 주세요.'},
   {clip:'filter',name:'필터 끼우기',text:'드리퍼를 <b>내 쪽으로</b> 당겨 빼고, 필터 <b>한 장</b>을 넣어 다시 끼워 주세요.'},
   ...(r.g?[
@@ -19,12 +37,23 @@ function stepsOf(r){
 function prepPage(r){
  const steps=stepsOf(r),n=steps.length
  prepStep=Math.max(0,Math.min(prepStep,n-1))
- const q=steps[prepStep]
- return '<div class="stepBody">'+clip(q.clip)+'<div class="stepCopy"><div class="stepDots" aria-hidden="true">'+steps.map((_,i)=>'<i class="'+(i===prepStep?'on':i<prepStep?'past':'')+'"></i>').join('')+'</div>'+
+ let q=steps[prepStep]
+ if(prepStep===2&&r.g&&retryFault===15)
+  q={symbol:'bean',name:'원두 부족 확인하기',text:'레시피 총량은 <b>'+esc(r.d)+' g</b>입니다. 남은 원두와 투입구를 확인해 주세요.'}
+ if(prepStep===2&&r.g&&retryFault===40517)
+  q={symbol:'bean',name:'원두와 투입구 확인하기',text:'투입구와 남은 원두를 확인하고 총 <b>'+esc(r.d)+' g</b>에 맞춰 주세요.'}
+ if(prepStep===2&&r.g&&retryFault===8203)
+  q={symbol:'alert',name:'분쇄기 점검하기',text:'<b>분쇄도 조절 장치</b>와 본체 안내를 확인한 뒤 진행해 주세요.'}
+ const art=q.symbol?'<div class="clip stepSymbol">'+icon(q.symbol)+'</div>':clip(q.clip)
+ return '<div class="stepBody">'+art+'<div class="stepCopy"><div class="stepDots" aria-hidden="true">'+steps.map((_,i)=>'<i class="'+(i===prepStep?'on':i<prepStep?'past':'')+'"></i>').join('')+'</div>'+
   '<div role="status"><h2>'+q.name+'</h2><p>'+q.text+'</p></div></div></div>'
 }
 const lastStep=r=>showChart||prepStep>=stepsOf(r).length-1
-function turnStep(by){prepStep+=by;stepUntil=performance.now()+450;go('review')}
+function turnStep(by){
+ prepStep+=by
+ guardSteps(lastStep(menu[selected])?350:260)
+ go('review')
+}
 // Small devices own few video decoders, so hand each one back at once.
 function release(v){if(v){v.removeAttribute('src');v.load()}}
 // A redraw for radio news must not restart the picture being watched.

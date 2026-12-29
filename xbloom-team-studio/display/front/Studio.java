@@ -24,6 +24,9 @@ final class Studio {
  // The person at the panel ended this brew. The notice may close itself.
  boolean cancelled;
  String reason="";
+ // Keep the supply type of the alert if the radio drops before acknowledgement.
+ boolean directFault;
+ boolean directFeed(){return waterFeed==1||fault==12&&directFault;}
  boolean lowWater(){return lowDuringPour||waterFeed!=1&&tank==0;}
  boolean canPro(){return phase==ERROR&&offerPro&&fault==0&&state==65&&mode==1&&confirmed&&!borrowed&&!port.transmitting();}
  // Every Stop is one explicit press on the verified Studio while it reports work.
@@ -207,6 +210,7 @@ final class Studio {
  void problem(int code){
   if(!active()&&phase!=ERROR)return;
   if(fault==code||fault!=0&&(code==81||code==40517||fault==15))return;
+  directFault=code==12&&waterFeed==1;
   fault=code;offerPro=false;
   switch(code){
    case 15:reason="원두량과 투입구를 확인해 주세요.";break;

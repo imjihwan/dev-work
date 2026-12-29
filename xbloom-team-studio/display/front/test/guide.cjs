@@ -36,7 +36,11 @@ const {chromium}=require('playwright'),path=require('path'),{pathToFileURL}=requ
   for(let i=0;i<4;i++){await tap('step:1');names.push(await name())}
   assert.deepEqual(names,['물통 확인하기','필터 끼우기','원두 '+r.d+' g 담기','원두 붓기','얼음 '+r.ice+' g 담은 컵 놓기'])
   // The last page turns the same button into machine preparation. A double tap must not reach it.
-  await p.evaluate(()=>turnStep(-1));await tap('step:1');await tap('prepare');assert.deepEqual(await sent(),[])
+  await tap('step:-1');await tap('step:1')
+  const prep=p.locator('[data-do=prepare]'),rect=await prep.boundingBox()
+  assert(await prep.isDisabled())
+  await p.touchscreen.tap(rect.x+rect.width/2,rect.y+rect.height/2)
+  assert.deepEqual(await sent(),[])
   await p.waitForTimeout(500);await tap('prepare');assert.deepEqual(await sent(),['prep'])
   await p.close()
  })(),(async()=>{
@@ -62,7 +66,8 @@ const {chromium}=require('playwright'),path=require('path'),{pathToFileURL}=requ
   // Grinding shows the dripper; the first water report brings the dial back.
   const brew=x=>put({phase:8,token:3,selected:hot,stage:34,elapsed:-1,grams:-1,...x})
   await brew({});assert.equal(await p.locator('.dial.grinding video').getAttribute('data-clip'),'grind')
-  await brew({quiet:true});assert.equal(await p.locator('.dial video').count(),0);assert(await p.locator('.dial.needsHelp').isVisible())
+  await p.evaluate(()=>window.grindClip=root.querySelector('.dial video'))
+  await brew({quiet:true});assert(await p.evaluate(()=>!window.grindClip.hasAttribute('src')));assert.equal(await p.locator('.dial video').count(),0);assert(await p.locator('.dial.needsHelp').isVisible())
   await brew({});assert.equal(await p.locator('.dial video').count(),1)
   await brew({stage:16,elapsed:3,grams:10});assert.equal(await p.locator('.dial video').count(),0);assert(await p.locator('.dial b').isVisible())
   await put({phase:11,token:4,selected:hot});assert.equal(await p.locator('.done video').getAttribute('data-clip'),'clean')
@@ -86,6 +91,34 @@ const {chromium}=require('playwright'),path=require('path'),{pathToFileURL}=requ
   // The time-out notice must lie above every button.
   await p.evaluate(()=>{lastInput=Date.now()-296500});await p.locator('#idleAlert').waitFor()
   assert(await p.evaluate(()=>{const q=document.querySelector('#idleAlert strong').getBoundingClientRect();return !!document.elementFromPoint(q.x+q.width/2,q.y+q.height/2).closest('#idleAlert')}))
+  await p.close()
+ })(),(async()=>{
+  const {p,put,tap,sent}=await open(492,788)
+  const last={recent:menu[ice].n},box=async k=>p.locator('[data-do="'+k+'"]').first().boundingBox()
+  await put(last);await tap('roast');await tap('recent:'+ice)
+  const next=await box('step:1')
+  const hit=r=>p.touchscreen.tap(r.x+r.width/2,r.y+r.height/2)
+  await hit(next);await p.waitForTimeout(105);await hit(next)
+  assert.equal(await p.evaluate(()=>prepStep),1)
+  let token=100
+  for(const [fault,txt] of [[40517,'원두와 투입구'],[8203,'분쇄기 점검'],[8204,'물 주입'],[81,'물통 확인'],[0,'물통 확인'],[15,'원두 부족 확인하기'],[12,'직수 연결']]){
+   const directFeed=fault===12
+   await put({...last,token:++token,phase:12,selected:ice,reason:'확인',cancelled:!fault,fault,directFeed})
+   if(directFeed)assert.equal(await p.locator('video').count(),0)
+   const pos=await box('again')
+   await hit(pos);await p.waitForTimeout(45);await put({...last,token:++token})
+   await p.waitForTimeout(115);await hit(pos)
+   assert((await p.locator('main').innerText()).includes(txt),'resume '+fault)
+   assert.equal(await p.evaluate(()=>prepStep),[15,40517,8203].includes(fault)?2:0)
+   if(directFeed)assert.equal(await p.locator('video').count(),0)
+   assert.deepEqual(await sent(),Array((token-100)/2).fill('dismiss'))
+  }
+  await tap('back');assert(await p.locator('.roasts').isVisible())
+  await tap('roast:0');await tap('drink:1');await tap('recipe:7')
+  await put({phase:12,selected:7,token:++token,fault:12,reason:'물통'})
+  await tap('again');await put({token:++token});await tap('back')
+  assert(await p.locator('[data-do="drink:1"][aria-pressed=true]').isVisible())
+  assert(await p.locator('[data-do="recipe:7"]').isVisible())
   await p.close()
  })(),(async()=>{
   const {p,start}=await open(492,788,{reducedMotion:'reduce'});await start(hot)
