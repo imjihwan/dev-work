@@ -4,7 +4,7 @@ const path=require('node:path'),fs=require('node:fs'),assert=require('node:asser
 ;(async()=>{
  const browser=await chromium.launch({channel:'chrome'})
  try{
-  const dir=process.argv[2],menu=JSON.parse(fs.readFileSync(path.join(dir,'menu.json')))
+  const dir=process.argv[2],menu=JSON.parse(fs.readFileSync(path.join(dir,'menu.json'))).map(r=>({...r,m:r.m|4}))
   const p=await browser.newPage({viewport:{width:492,height:788},hasTouch:true,deviceScaleFactor:1.625})
   const errors=[]
   p.on('pageerror',e=>errors.push(e.message))
@@ -25,7 +25,7 @@ const path=require('node:path'),fs=require('node:fs'),assert=require('node:asser
   await modal.locator('button').tap()
   assert(await p.locator('.hero').isVisible())
   await p.locator('.welcome').tap()
-  await p.locator('[data-do="roast:3"]').tap()
+  await p.locator('[data-do="roast:2"]').tap()
   await p.evaluate(()=>root.scrollTop=110)
   const top=await p.evaluate(()=>root.scrollTop)
   await card()

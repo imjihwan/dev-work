@@ -131,9 +131,6 @@ p{line-height:1.45;letter-spacing:-.022em}
 .profile{color:var(--muted);font-weight:500;font-size:.83rem;text-align:center}
 .profile>div{display:flex;height:1.6rem;gap:.15rem;margin:0 auto .4rem;align-items:flex-end;justify-content:center;width:4.2rem}
 .profile i{display:block;flex:1;max-width:.64rem;background:rgba(var(--tint),.78);border-radius:.14rem}
-.recipeHead{display:flex;align-items:center;gap:1rem}
-.recipeHead h1{margin-top:.3rem;font-size:clamp(1.7rem,5vmin,2.3rem)}
-.recipeHead .photo{width:clamp(4rem,14vmin,6.2rem)}
 .pair{align-items:center;gap:1.6rem;margin:auto 0}
 .pair>*{flex:1;min-width:0}
 .steps h2{margin-bottom:.55rem}
@@ -182,7 +179,7 @@ p{line-height:1.45;letter-spacing:-.022em}
 .updateInfo .row{margin-top:.8rem}.updateInfo progress{min-width:0;flex:1;accent-color:var(--gold)}
 .software .small{text-align:center}
 .preview{display:inline-block;color:#ffcd94;border:1px solid #967350;padding:.29rem .6rem;font-size:.78rem;border-radius:2rem}
-#idleAlert{position:fixed;inset:0;width:100%;height:100%;background:#050a116e;border-radius:0;display:grid;place-items:end center;padding:0 0 5vh;transform:none}
+#idleAlert{z-index:9;position:fixed;inset:0;width:100%;height:100%;background:#050a116e;border-radius:0;display:grid;place-items:start center;padding:1vh 0 0;transform:none}
 #idleAlert>span{display:flex;gap:.42rem;align-items:center;background:#25313d;color:#f8f6ed;border:1px solid #ffffff38;box-shadow:0 .5rem 2rem #0007;padding:.55rem .65rem .55rem 1.2rem;border-radius:4rem}
 #idleAlert b{font-size:1.36rem;color:var(--gold)}#idleAlert strong{margin-left:.7rem;border-radius:2rem;background:var(--gold);color:#302110;padding:.8rem 1.2rem}
 @media(max-aspect-ratio:6/5){
@@ -196,7 +193,6 @@ p{line-height:1.45;letter-spacing:-.022em}
  .running .pair{gap:3vh}
  .served .photo{width:min(47vw,29vh)}
  .roasts .title{padding:1.2vh 0}
- .review .check{padding:.78rem 0}
  .ready .center .photo{width:min(57vw,35vh)}
 }
 @media(min-aspect-ratio:6/5) and (max-aspect-ratio:8/5){
@@ -224,11 +220,9 @@ p{line-height:1.45;letter-spacing:-.022em}
  .bars>div,.bars span{font-size:.76rem}
  .chart:has(.bars>div:nth-child(8)) .bars span{font-size:.69rem}
  .steps h2{margin-bottom:.18rem}
- .check,.review .check{font-size:1.04rem;padding:.62rem 0}
+ .check{font-size:1.04rem;padding:.62rem 0}
  .actions{gap:.6rem;padding-top:.3rem}.actions button{font-size:1.08rem;padding:.7rem .9rem}
- .recipeHead{gap:.75rem}.recipeHead h1{font-size:1.52rem}
- .recipeHead .photo{width:3.7rem}.review .pair{gap:.6rem}
- .readout h2{font-size:1.5rem}.readout p{margin-top:.75rem}
+  .readout h2{font-size:1.5rem}.readout p{margin-top:.75rem}
  .tracks{margin:1rem 0}
  .roasts .title{padding:.4vh 0}.roasts .title p{font-size:.95rem}
  .preview{font-size:.7rem;padding:.23rem .38rem}
@@ -242,7 +236,7 @@ p{line-height:1.45;letter-spacing:-.022em}
  .grid,.list,.tabs{gap:.7rem}.title{padding:.1rem 0}
  .entry{padding:.8rem .6rem;gap:.55rem}
  .ready .center{gap:.45rem}.ready .center h2{margin-top:.15rem}
- .ready .center .photo{width:25vh}.recipeHead .photo{width:4rem}
+ .ready .center .photo{width:25vh}
  .review .bars{margin:.5rem 0}
 }
 @media(max-width:380px){
@@ -332,12 +326,10 @@ p{line-height:1.45;letter-spacing:-.022em}
 }
 @media(min-height:900px) and (max-aspect-ratio:4/5){
  .catalog .entry{min-height:8.1rem}
- .review .steps{margin-bottom:1rem}
- .review .check,.done .check{padding:1.12rem 0;font-size:1.23rem}
- .review .pair,.done .pair{gap:2rem}
+ .done .check{padding:1.12rem 0;font-size:1.23rem}
+ .done .pair{gap:2rem}
  .review .bars{margin:1.4rem 0}
  .review .column{height:7rem}
- .review .recipeHead{padding-top:.7rem}
  .done .steps{margin-top:.4rem}
  .done .served .photo{width:30vh}
 }
@@ -372,10 +364,7 @@ p{line-height:1.45;letter-spacing:-.022em}
  .catalog .weight{width:4.3rem;padding-right:.85rem}
  .catalog .weight b{font-size:1.55rem}
  .catalog .profile>div{width:4.3rem;height:1.85rem}
- .recipeHead h1{font-size:1.75rem}
- .recipeHead .photo{width:4.8rem}
- .review .pair{gap:1.4rem}
- .review .check,.done .check{padding:.91rem 0;font-size:1.18rem}
+ .done .check{padding:.91rem 0;font-size:1.18rem}
  .chart{padding:1.2rem}
  .bars{margin:1rem 0}
  .bars>div,.bars span,.chart:has(.bars>div:nth-child(8)) .bars span{font-size:.91rem}
@@ -429,7 +418,6 @@ header button:active{background:#ffffff23}
  .review .column{height:5.75rem}
  .review .bars{margin:.74rem 0}
  .review .chart{padding:1.07rem 1.2rem}
- .review .pair{gap:1rem}
  .roasts header .row{gap:.66rem}
  .roasts header .status{font-size:.86rem}
  .ready #timer,.done #doneTimer{font-size:1rem}
@@ -468,7 +456,7 @@ header button:active{background:#ffffff23}
  .catalog .weight b{font-size:max(27px,1.55rem)}
  .catalog .profile{font-size:var(--micro);white-space:nowrap;color:#d5dce4}
  .catalog .facts{gap:.18em .6em;color:#d5dce4}
- .recipeHead h1,.ready .center h1,.readout h2,.served h1{font-size:var(--heading)}
+ .ready .center h1,.readout h2,.served h1{font-size:var(--heading)}
  .steps h2,.ready .center h2,.settings .pane h2{font-size:var(--subhead)}
  .page .check,.center p,.served p,.readout p,.settings .pane p{font-size:var(--body)}
  .check b{font-size:1.34em}
@@ -497,10 +485,6 @@ header button:active{background:#ffffff23}
  .catalog .entry:has(.facts em) .facts em{font-size:16px}
  .catalog .weight{width:68px}
  .review{gap:.55rem}
- .review .recipeHead .photo{width:4.2rem}
- .review .steps h2{margin:0}
- .review .pair{gap:.6rem}
- .review .check{padding:.65rem 0;line-height:1.26}
  .review .chart{padding:.9rem 1.1rem}
  .review .bars{margin:.62rem 0;gap:.22rem}
  .review .column{height:5.3rem}
@@ -533,7 +517,6 @@ header button:active{background:#ffffff23}
  .catalog .entry h3{font-size:20px}
  .review{gap:.54rem}
  .review .chart{padding:.85rem 1rem}
- .review .check{padding:.65rem 0}
  .review .spec,.review .bypass{padding-top:.5rem}
  .review .bypass{margin-top:.5rem}
  .review .bars{gap:.18rem;margin:.45rem 0}
@@ -590,8 +573,7 @@ header button:active{background:#ffffff23}
 .catalog .drinkTab[aria-pressed=true] svg{background:var(--accent);color:#101820;border-radius:50%;padding:.12em;stroke-width:2.8}
 .catalog .drinkTab[aria-pressed=true] .photo{filter:drop-shadow(0 .18rem .6rem #0003)}
 .ready .tag,.review .tag,.running .tag{display:inline-flex;align-items:center;padding:.23em .62em;border-radius:.52em;background:rgba(var(--tint),.12);color:var(--accent);line-height:1.2}
-.review .check span{display:flex;flex:1;align-items:baseline;justify-content:space-between;gap:.45em;word-break:keep-all}
-.review .check svg,.done .check svg{width:1.23em;height:1.23em}
+.done .check svg{width:1.23em;height:1.23em}
 .chart .bars i{max-width:2.9rem;background:linear-gradient(180deg,var(--accent),rgba(var(--tint),.53));border-radius:.36rem .36rem .13rem .13rem}
 .chart .bars span:last-child{color:#bbc6d1}
 .review .chart{background:linear-gradient(120deg,rgba(var(--tint),.055),transparent 80%),#171e26}
@@ -618,12 +600,12 @@ header button:active{background:#ffffff23}
  .navLogo.isDown .brand,.welcome.isDown .emblem{transform:scale(.945);transition-duration:90ms}
  .drinkTab.isDown .photo{transform:scale(1.065);transition-duration:95ms}
  .hero.enter .lockup,.hero.returning .lockup{animation:brandIn .32s cubic-bezier(.16,.82,.25,1)}
- .roasts.enter .title,.review.enter .recipeHead,.catalog.enter .menuTop{animation:arrive .21s ease-out}
+ .roasts.enter .title,.review.enter .prepHead,.catalog.enter .menuTop{animation:arrive .21s ease-out}
  .roasts.enter .choice .roastCopy{animation:liftIn .16s ease-out backwards}
  .roasts.enter .choice:nth-child(2)>:is(.photo,.roastCopy){animation-delay:24ms}
  .roasts.enter .choice:nth-child(3)>:is(.photo,.roastCopy){animation-delay:48ms}
  .roasts.enter .choice:nth-child(4)>:is(.photo,.roastCopy){animation-delay:72ms}
- .review.enter .steps,.review.enter .chart{animation:liftIn .24s cubic-bezier(.19,.82,.25,1) backwards}
+ .review.enter .stepBody,.review.enter .chart{animation:liftIn .24s cubic-bezier(.19,.82,.25,1) backwards}
  .review.enter .chart{animation-delay:42ms}
  .page.returning>:is(.title,.grid,.menuBody,.pair){animation:showRecipes .16s ease-out}
  .catalog:is(.enter,.switching) .drinkTab[aria-pressed=true] svg{animation:selectDrink .24s cubic-bezier(.28,1.5,.48,1)}
@@ -656,10 +638,7 @@ header button:active{background:#ffffff23}
  .catalog .menuBody{gap:1.1rem}
  .catalog .entry{min-height:clamp(7.5rem,15vh,9.5rem)}
  .ready .center .photo{width:min(49vw,29vh)}
- .review .pair{gap:1.25rem}
- .review .check{padding-block:.75rem}
- .review .recipeHead .photo{width:5rem}
- .done .steps .check,.review .check{gap:.78em}
+ .done .steps .check{gap:.78em}
 }
 @media(max-height:699px){
  .ready .center{gap:.48rem}
@@ -706,29 +685,17 @@ button[data-do=prepare] svg,button[data-do=start] svg,button[data-do=cancel] svg
 #commandNotice{position:fixed;z-index:12;left:50%;top:13vh;transform:translateX(-50%);pointer-events:none;
  width:max-content;max-width:90vw;padding:.9em 1.2em;border-radius:1em;background:#303942;color:#fff7e9;
  font-size:max(16px,1.05rem);line-height:1.45;text-align:center;word-break:keep-all;box-shadow:0 .5rem 1rem #0004}
-.review .recipeHead p{font-size:var(--detail,1rem);line-height:1.35;margin-top:.42em;color:#c6d1dc}
 .review .reviewBody{margin:auto 0}
 .review .nextHint{text-align:center;color:#d1dbe5;font-size:var(--detail,1rem);margin-top:auto}
 .review .nextHint+.actions{margin-top:0;padding-top:.3rem}
 @media(max-aspect-ratio:6/5){
- .review .recipeHead{margin-top:auto}
- .review .recipeHead .photo{width:min(27vw,16vh)}
- .review .reviewBody .steps{padding:1.35rem 1.25rem .6rem;border:1px solid #ffffff1c;background:linear-gradient(120deg,rgba(var(--tint),.045),transparent),#161d24;border-radius:1.25rem}
- .review .reviewBody .check{font-size:var(--body,1.14rem)}
 }
 @media(min-aspect-ratio:121/100){
- .review{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);grid-template-rows:auto 1fr auto auto}
- .review header,.review .actions,.review .nextHint{grid-column:1/-1}
- .review .recipeHead{flex-direction:column;text-align:center;align-self:center;gap:.35rem;padding-right:.6rem}
- .review .recipeHead .photo{width:min(20vw,23vh)}
- .review .recipeHead h1{font-size:var(--subhead,1.4rem)}
  .review .reviewBody{min-width:0}
  .review .nextHint{font-size:1rem}
 }
 
-.review .reviewBody .steps{margin:0}
-.review .reviewBody .check{padding-block:clamp(.75rem,2.2vh,1.8rem)}
-.review .reviewBody .chart{max-width:39rem;margin:auto}
+.review .reviewBody .chart{width:100%;max-width:39rem;margin:auto}
 .review .actions,.ready .actions{display:grid;grid-template-columns:1fr 2fr}
 .review .actions .offline{margin:0}
 .review .actions,.ready .actions{align-items:stretch}
@@ -758,7 +725,6 @@ button[data-do=prepare] svg,button[data-do=start] svg,button[data-do=cancel] svg
 @media(max-height:699px){
  .ready .center .photo{width:18vh}
  .prepHint{margin-top:.5rem}
- .review .reviewBody .check{padding-block:.68rem}
 }
 @media(min-aspect-ratio:121/100){
  .ready .center{grid-template-columns:1fr 2fr;align-items:center;max-width:56rem;column-gap:1rem}
@@ -806,6 +772,11 @@ button[data-do=prepare] svg,button[data-do=start] svg,button[data-do=cancel] svg
 .machineFault .center .faultHint{font-size:1rem;color:var(--muted);max-width:26em}
 .machineFault .actions button{flex:1;padding-inline:.25em;font-size:min(4.5vw,var(--actionText))}
 .machineFault .actions button[data-do=retryPro]{flex:1.6;touch-action:none}
+/* A shortage clip sits above the words, or beside them on a wide screen. */
+.machineFault .center{width:100%}
+.machineFault .clip{aspect-ratio:8/7;border-radius:1.4rem;border:1px solid #ffffff24;width:min(100%,calc(46vh*8/7));justify-self:center;align-self:center;margin:0 auto}
+@media(orientation:landscape){.machineFault .center:has(.clip){display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.15fr);align-content:center;column-gap:1.6rem;row-gap:.5rem;text-align:left;justify-items:start;width:100%;max-width:none}
+.machineFault .center:has(.clip) .clip{grid-row:1/span 6;width:min(100%,calc(54vh*8/7))}.machineFault .center:has(.clip)>:not(.clip){grid-column:2}}
 @media(max-height:510px){.machineFault .alertIcon{display:none}.machineFault .center{gap:.35rem}}
 
 /* Only suppress browser pan recognition on lists that actually fit. */
@@ -821,3 +792,48 @@ button[data-do=prepare] svg,button[data-do=start] svg,button[data-do=cancel] svg
 .checkHome .lockNotice b{font-size:1.23rem;color:#ffcf96}
 .checkHome .invitation{animation:none;padding:.65em 1.2em;background:#141b23eb;border:1px solid #ffcf9666;border-radius:2em}
 @media(max-height:510px){.checkHome .lockNotice{top:2%;padding:.45rem;gap:.1rem}.checkHome .invitation{font-size:1.15rem;top:82%}}
+
+/* Preparation walk-through: one moving picture and one action per page. */
+.clip{position:relative;overflow:hidden;background:#d9c9ae;isolation:isolate}
+.clip video,.clip img{position:absolute;left:0;top:0;width:100%;height:100%;object-fit:cover;display:block;pointer-events:none}
+.prepHead{display:flex;align-items:center;justify-content:space-between}
+.prepHead>div{min-width:0;margin-right:.8rem}
+.prepHead h1{font-size:var(--subhead,1.3rem);line-height:1.3;margin-top:.25rem;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+.prepHead button{flex:none;min-height:52px;padding:.4em .95em;border-radius:1rem;font-size:var(--detail,1rem);white-space:nowrap}
+.review .reviewBody{flex:1;display:grid;align-items:center}
+.stepBody{flex:1 1 auto;min-height:0;display:flex;flex-direction:column}
+.stepBody .clip{flex:1 1 0;min-height:9.5rem;border-radius:1.4rem;border:1px solid #ffffff24}
+.stepCopy{text-align:center;padding-top:.85rem}
+.stepCopy h2{font-size:var(--heading,1.75rem);line-height:1.3}
+.stepCopy h2 em{font-style:normal;color:var(--accent)}
+.stepCopy p{margin:.35rem auto 0;max-width:27em;font-size:var(--body,1.15rem);line-height:1.46;color:#dfe5ea;word-break:keep-all}
+.stepCopy p b{color:#fff;font-weight:700}
+.stepDots{display:flex;justify-content:center;margin-bottom:.55rem}
+.stepDots i{width:.55rem;height:.55rem;margin:0 .22rem;border-radius:1rem;background:#ffffff30}
+.stepDots .past{background:rgba(var(--tint),.6)}
+.stepDots .on{width:1.7rem;background:var(--accent)}
+.review .nextHint{margin-top:0}
+@media(min-aspect-ratio:1/1){
+ .stepBody{flex-direction:row;align-items:stretch}
+ .stepBody .clip{flex:1 1 50%;min-height:0}
+ .stepCopy{flex:1 1 50%;align-self:center;text-align:left;padding:0 0 0 1.4rem}
+ .stepCopy p{margin-left:0}.stepDots{justify-content:flex-start}
+}
+@media(max-height:560px){.prepHead h1{-webkit-line-clamp:1;margin-top:0}.prepHead>div{display:flex;align-items:center}.prepHead .tag{margin-right:.6rem;flex:none}.prepHead button{min-height:48px}.stepCopy p{line-height:1.38}}
+.done .clip{border-radius:1.4rem;border:1px solid #ffffff24;width:100%;height:min(38vh,72vw)}
+.done .check span{word-break:keep-all}
+.done .steps p{color:var(--muted);margin:.3rem 0 .4rem;font-size:var(--body,1.1rem)}
+@media(min-aspect-ratio:1/1){.done .clip{height:min(58vh,40vw)}}
+/* While grinding, the dial shows what the dripper is doing. */
+.dial.grinding>div{position:relative;overflow:hidden;justify-content:flex-end}
+.dial.grinding .clip{position:absolute;left:0;top:0;width:100%;height:100%;border-radius:50%}
+.dial.grinding .clip:after{content:"";position:absolute;left:0;right:0;bottom:0;height:46%;background:linear-gradient(transparent,#0b0f14e0 62%)}
+.dial.grinding .stageMark{display:none}
+.dial.grinding span{position:relative;margin-bottom:11%}
+/* Three roasts, light to dark from top to bottom, on every screen. */
+.roasts .grid{grid-template-columns:minmax(0,1fr)}
+.roasts .choice{flex-direction:row;align-items:center;justify-content:flex-start;gap:1.5rem;padding:.5rem 1.3rem;background:radial-gradient(ellipse 60% 120% at 20% 50%,var(--haze),transparent),linear-gradient(155deg,#23262c,#13181f 87%)}
+.roasts .choice .photo{width:min(32vw,17vh);margin:0;flex:none}
+.roasts .roastCopy{margin:0;gap:.25rem;padding-right:2.2rem;word-break:keep-all}
+.roasts .goArrow{top:50%;bottom:auto;right:1.1rem;margin-top:-.92em}
+@media(max-height:560px){.roasts .choice{padding-block:0}.roasts .grid{gap:.4rem;margin:.1rem 0}.roasts .choice .photo{width:14vh}.roasts .roastCopy .eyebrow{display:none}.roasts .roastCopy{gap:.05rem}.roasts .title{margin:.3rem 0}}

@@ -1,4 +1,4 @@
-// Every check that needs neither a device nor an APK. Usage: node test/all.cjs
+// Every check that needs neither a device nor an APK. RunRelease.ps1 checks the built APK. Usage: node test/all.cjs
 // Independent groups run together. Nothing here talks to a real machine.
 const {spawn,execFileSync}=require('node:child_process')
 const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),crypto=require('node:crypto')
@@ -40,13 +40,12 @@ const pool=async(jobs,limit)=>{const next=async()=>{while(jobs.length)await run(
   // Compiled apart: TestRadio brings its own stand-ins for Android classes.
   const f=path.join(work,'f')
   compile(f,[a,android].join(path.delimiter),['Faults.java','test/TestFaults.java'])
-  compile(b,json,['PanelHours.java','HolidayFeed.java','test/TestHolidayFeed.java','FrontRelease.java','test/TestRelease.java'])
+  compile(b,json,['PanelHours.java','HolidayFeed.java','test/TestHolidayFeed.java'])
   const java=(cp,...args)=>[bin('java'),['-Dfile.encoding=UTF-8','-cp',cp.join(path.delimiter),...args]]
   const jobs=[...['Test','TestRadio','Hours'].map(n=>[n,...java([a],'kr.ncax.front.'+n)]),
    ['TestFaults',...java([f,a],'kr.ncax.front.TestFaults')],
-   ['TestRelease',...java([b,json],'kr.ncax.front.TestRelease')],
    ['TestHolidayFeed',...java([b,json],'kr.ncax.front.TestHolidayFeed',days)],
-   ...['alerts','idle','update','motion','response','card','flows','list','packed','readouts'].map(n=>[n,process.execPath,['test/'+n+'.cjs',assets]]),
+   ...['alerts','idle','update','motion','response','card','flows','list','packed','readouts','guide'].map(n=>[n,process.execPath,['test/'+n+'.cjs',assets]]),
    ['card-reader',process.execPath,['test/card-reader.cjs']]]
   await pool(jobs,Math.max(2,Math.min(6,os.availableParallelism()>>1)))
  }finally{fs.rmSync(work,{recursive:true,force:true})}

@@ -65,7 +65,7 @@ const path=require('node:path'),fs=require('node:fs'),assert=require('node:asser
   assert.deepEqual(await fills(110),[100,100,100,50,0])
   assert.deepEqual(await fills(190),[100,100,100,100,100])
   await put(idx,11)
-  assert.equal(await p.locator('#doneTimer').textContent(),'10초 후 처음으로')
+  assert.equal(await p.locator('#doneTimer').textContent(),'30초 후 처음으로')
   assert.deepEqual(errors,[])
   console.log('PASS ready summaries, countdowns, per-pour progress and clipping on both orientations')
  }finally{await browser.close()}

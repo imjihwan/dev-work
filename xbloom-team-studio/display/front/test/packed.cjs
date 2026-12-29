@@ -41,7 +41,7 @@ const {chromium}=require('playwright'),path=require('path'),{pathToFileURL}=requ
  await put({})
  await tap('back');await tap('back')
  await put({recent:menu[0].n});await tap('roast');await tap('recent:0')
- assert.equal(await p.locator('[data-do="manage"]').count(),0);assert(await p.locator('.offline').isVisible())
+ assert.equal(await p.locator('[data-do="manage"]').count(),0);assert.match(await p.locator('.nextHint.attention').textContent(),/머신/);await p.evaluate(()=>{prepStep=9;go('review')});assert(await p.locator('.offline').isVisible());await p.evaluate(()=>{prepStep=0;go('review')})
  await tap('back');await tap('back')
 
  await p.setViewportSize({width:1152,height:720});await p.waitForTimeout(150);await snap('Home-wide')

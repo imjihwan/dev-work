@@ -2,7 +2,7 @@ const {chromium}=require('playwright'),path=require('path'),{pathToFileURL}=requ
 ;(async()=>{
  const b=await chromium.launch({channel:'chrome'})
  try{
- const a=process.argv[2],menu=JSON.parse(fs.readFileSync(path.join(a,'menu.json')))
+ const a=process.argv[2],menu=JSON.parse(fs.readFileSync(path.join(a,'menu.json'))).map(r=>({...r,m:r.m|4}))
  const p=await b.newPage({viewport:{width:492,height:788},hasTouch:true,deviceScaleFactor:1.625})
  const errors=[];p.on('pageerror',e=>errors.push(e.message));p.setDefaultTimeout(3200)
  await p.addInitScript(()=>{window.actions=[];window.Desk={act:(...args)=>actions.push(args)}})
@@ -14,7 +14,7 @@ const {chromium}=require('playwright'),path=require('path'),{pathToFileURL}=requ
  await p.emulateMedia({reducedMotion:'reduce'})
  await p.goto(pathToFileURL(path.join(a,'index.html')).href)
  await put({});await tap('roast');await tap('roast:0');await wait()
- assert(!await nav.isVisible());await tap('back');await tap('roast:3');await wait()
+ assert(!await nav.isVisible());await tap('back');await tap('roast:2');await wait()
  assert(await nav.isVisible())
  const check=async()=>{
   const values=await p.evaluate(()=>{

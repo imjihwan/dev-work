@@ -46,3 +46,4 @@ jobs:
         with: {node-version: '22'}
       # Signed with a throwaway key. It proves the build, and cannot update a real Front.
       - run: ./build.ps1
+      - run: ./test/RunRelease.ps1

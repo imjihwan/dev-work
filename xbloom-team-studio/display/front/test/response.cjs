@@ -13,7 +13,7 @@ const path=require('node:path'),fs=require('node:fs'),{pathToFileURL}=require('n
   })
   const dir=process.argv[2],menu=JSON.parse(fs.readFileSync(path.join(dir,'menu.json')))
   await p.goto(pathToFileURL(path.join(dir,'index.html')).href)
-  await p.evaluate(menu=>{applyState({menu,selected:-1,online:true,phase:0,token:1});go('review')},menu)
+  await p.evaluate(menu=>{applyState({menu,selected:-1,online:true,phase:0,token:1});prepStep=9;go('review')},menu)
   await p.evaluate(()=>document.fonts.ready)
   const put=extra=>p.evaluate(x=>applyState({...s,...x}),extra)
   const log=()=>p.evaluate(()=>calls.map(c=>c[0]))

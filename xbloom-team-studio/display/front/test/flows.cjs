@@ -13,16 +13,16 @@ const {chromium}=require('playwright'),path=require('path'),{pathToFileURL}=requ
  await put({menu:items});await tap('roast');await tap('roast:0')
  assert.equal(await p.locator('.entry').count(),100)
  await tap('dose:20');assert.equal(await p.locator('.entry').count(),16)
- await tap('dose:0');await tap('recipe:98');assert.equal(await p.locator('.recipeHead h1').textContent(),items[98].n)
+ await tap('dose:0');await tap('recipe:98');assert.equal(await p.locator('.prepHead h1').textContent(),items[98].n)
  await tap('back');assert(await p.evaluate(()=>root.scrollTop>root.clientHeight))
  await tap('top');assert.equal(await p.evaluate(()=>root.scrollTop),0)
  await tap('recipe:99')
  await p.evaluate(()=>{lastInput=Date.now()-40000})
  await p.waitForTimeout(600);assert.equal(await p.locator('.review').count(),1)
- await p.evaluate(()=>{lastInput=Date.now()-176000})
+ await p.evaluate(()=>{lastInput=Date.now()-296000})
  await p.locator('#idleAlert').waitFor();await p.locator('#idleAlert').tap()
  assert.equal(await p.locator('.review').count(),1)
- await p.evaluate(()=>{lastInput=Date.now()-181000})
+ await p.evaluate(()=>{lastInput=Date.now()-301000})
  await p.locator('.hero').waitFor()
  assert.deepEqual(await p.evaluate(()=>actions),[])
  for(const [width,height] of [[492,788],[788,492],[720,1152],[1152,720],[360,640],[800,480],[412,732],[800,1280],[1280,800],[600,960],[1024,600]]){
@@ -50,10 +50,10 @@ const {chromium}=require('playwright'),path=require('path'),{pathToFileURL}=requ
   const nav=width===492?64:56,primary=width===492?80:68
   await target('back',nav);await target('logo',nav);await target('recent:5',width===492?68:60)
   await fits('roast');await tap('roast:0');await fits('menu');await typeSize('.entry h3',width===492?24:20)
-  await tap('drink:1');await fits('ice');await tap('recipe:7');await fits('review');await typeSize('.check b',width===492?28:24);await tap('details');await fits('details');await typeSize('.bars span',width===492?18:16)
+  await tap('drink:1');await fits('ice');await tap('recipe:7');await fits('review');await typeSize('.stepCopy h2',width===492?28:24);await typeSize('.stepCopy p',width===492?21:18);await target('step:1',primary);await target('prepare',primary);await tap('details');await fits('details');await typeSize('.bars span',width===492?18:16)
   await tap('back');await tap('drink:0');await tap('recipe:6');await fits('multi')
   await tap('details');await typeSize('.bars span',width===492?16:14);await tap('details')
-  await typeSize('.check',width===492?21:18)
+  for(let i=1;i<5;i++){await tap('step:1');await fits('step '+i)}
   await target('prepare',primary)
   await put({phase:6,token:6,selected:6})
   await target('start',primary);await target('cancel',primary)
@@ -63,7 +63,7 @@ const {chromium}=require('playwright'),path=require('path'),{pathToFileURL}=requ
   await put({phase:11,token:11,selected:7})
   await fits('done');await typeSize('.check',width===492?21:18);await target('dismiss',primary)
  }
- await p.evaluate(()=>{lastInput=Date.now()-11000});await p.waitForFunction(()=>actions.some(a=>a[0]==='dismiss'))
+ await p.evaluate(()=>{lastInput=Date.now()-31000});await p.waitForFunction(()=>actions.some(a=>a[0]==='dismiss'))
  assert.deepEqual(errors,[]);console.log('PASS 100 recipes, 80 characters, filters, scroll, timeout, touch targets and stop in 11 sizes')
  }finally{await b.close()}
 })()

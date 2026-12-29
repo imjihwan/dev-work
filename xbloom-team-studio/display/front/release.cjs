@@ -36,6 +36,7 @@ const step=(name,cmd,args)=>new Promise((ok,no)=>{
   step('checks',process.execPath,['test/all.cjs']),
   step('build','powershell.exe',['-NoProfile','-ExecutionPolicy','Bypass','-File','build.ps1','-JavaHome',java,'-Tools',tools,'-Platform',platform,...(process.env.FRONT_PAYLIB?['-PayLib',process.env.FRONT_PAYLIB]:[])])
  ])
+ await step('update check','powershell.exe',['-NoProfile','-ExecutionPolicy','Bypass','-File','test/RunRelease.ps1','-JavaHome',java])
  const apk=fs.readFileSync('CoffeeDesk-Front.apk')
  const cert=out(path.join(java,'bin/java.exe'),['-jar',path.join(tools,'lib/apksigner.jar'),'verify','--print-certs','CoffeeDesk-Front.apk'])
  if(!cert.includes(SIGNER))fail('Signed with a different certificate')

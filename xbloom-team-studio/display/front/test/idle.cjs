@@ -13,7 +13,7 @@ const path=require('node:path'),fs=require('node:fs'),{pathToFileURL}=require('n
   const put=x=>p.evaluate(q=>applyState(q),{menu,selected:0,phase:0,age:0,token:++token,online:true,saved:true,...x})
   // Rewind the last touch instead of waiting for real minutes.
   const idle=async seconds=>{await p.evaluate(n=>{calls.length=0;lastInput=Date.now()-n*1000},seconds);await p.waitForTimeout(650);return p.evaluate(()=>calls.map(c=>c[0]))}
-  for(const [state,stay,leave] of [[{cancelled:true},8,11],[{},28,31],[{canPro:true},58,61]]){
+  for(const [state,stay,leave] of [[{cancelled:true},28,31],[{},28,31],[{canPro:true},58,61]]){
    await put({phase:12,reason:'안내',...state})
    assert.deepEqual(await idle(stay),[]);assert.match(await p.locator('#doneTimer').innerText(),/초 후 처음으로/)
    assert.deepEqual(await idle(leave),['dismiss'])

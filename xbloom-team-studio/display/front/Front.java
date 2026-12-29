@@ -142,7 +142,7 @@ public final class Front extends Activity {
    web=new WebView(this);web.setBackgroundColor(0xff0b0e12);
    stage.addView(web,0,new FrameLayout.LayoutParams(-1,-1));
    WebSettings w=web.getSettings();w.setJavaScriptEnabled(true);w.setAllowFileAccess(false);w.setAllowContentAccess(false);
-   w.setBlockNetworkLoads(true);w.setSupportMultipleWindows(false);
+   w.setBlockNetworkLoads(true);w.setMediaPlaybackRequiresUserGesture(false);w.setSupportMultipleWindows(false);
    web.setWebViewClient(new WebViewClient(){
     public boolean shouldOverrideUrlLoading(WebView v,WebResourceRequest r){return true;}
     public boolean shouldOverrideUrlLoading(WebView v,String url){return true;}
