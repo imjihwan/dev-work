@@ -13,8 +13,10 @@ foreach($dir in 'guide','newyear'){
  }
 }
 if($AssetRoot){
- foreach($file in Get-ChildItem -LiteralPath $AssetRoot -File -Recurse){
-  $required+='assets/'+$file.FullName.Substring($AssetRoot.Length+1).Replace('\','/')
+ # A runner can expand a short TEMP alias in FullName. Ask PowerShell
+ # for paths relative to the enumerated folder instead of slicing it.
+ foreach($relative in Get-ChildItem -LiteralPath $AssetRoot -File -Recurse -Name){
+  $required+='assets/'+$relative.Replace('\','/')
  }
 }
 foreach($name in ($required | Sort-Object -Unique)){
