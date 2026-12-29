@@ -2,6 +2,12 @@
 
 대상은 토스 프론트용 Android 런처 `kr.ncax.front`다. 웹 서버와 LILYGO 펌웨어는 실행할 필요가 없다. 아래 예시는 **2.1.8 → 2.1.9**다. 다른 버전에서는 비교 태그, 버전 코드, 배포 파일명을 대상에 맞춘다.
 
+## 2.1.11 경로와 연속 터치 검수
+
+- 2.1.10과 2.1.11(버전 코드 48)을 비교한다. 압축을 풀기 **전에** `./test/CheckAssets.ps1 -Apk $apk`를 실행한다. 경로에 역슬래시가 하나라도 들어가거나 필수 항목이 빠지면 실패다. Windows에서 압축을 풀면 역슬래시가 정상 경로로 변환되어 오류를 놓칠 수 있다. 기존 2.1.10에는 34개가 있고 2.1.11에는 없어야 한다.
+- `test/response.cjs`는 3개 크기에서 준비 회신 40ms와 탭 간격 100·200·300ms를 모의한다. 준비 1회, 취소 0회가 기준이다. 최근 추출 좌우를 120·250ms 간격으로 다시 누르면 준비 명령 0회, 첫 단계 유지가 기준이다. 시작 후 추출 중지는 즉시 가능해야 한다.
+- [2.1.9 독립 검수 의견](https://github.com/imjihwan/dev-work/blob/a2e2befb0016c585b638d58aebaf638491ce655f/xbloom-team-studio/display/front/검수의견-2.1.9.md) 중 연결이 끊긴 작업의 완료 판정은 기존 정책을 유지한다. 동일한 머신에 재연결됐다는 사실만으로 같은 추출이 계속됐다고 가정하지 않는다.
+
 ## 2.1.10 대기 화면 추가 검수
 
 - 비교 태그는 `coffeedesk-front-v2.1.9`와 `coffeedesk-front-v2.1.10`이다. 버전 코드는 47이다. 아래 2.1.9 예제의 파일명과 태그는 대상에 맞게 교체한다. APK 자체 해시는 해당 릴리스의 값을 사용한다.
@@ -99,9 +105,9 @@ foreach ($suite in 'guide','alerts','response','motion','flows','list','readouts
 
 ```powershell
 $src = Get-Content -Raw -Encoding utf8 test/guide.cjs
-$before = 'await hit(pos);await p.waitForTimeout(45);'
+$before = 'await p.clock.runFor(45);'
 if (-not $src.Contains($before)) { throw 'Recheck guide fixture' }
-$src.Replace($before,'await hit(pos);await p.waitForTimeout(650);') | Set-Content -Encoding utf8 "$qaDir/delayed.cjs"
+$src.Replace($before,'await p.clock.runFor(650);') | Set-Content -Encoding utf8 "$qaDir/delayed.cjs"
 node "$qaDir/delayed.cjs" "$qaDir/assets"
 if ($LASTEXITCODE) { throw 'Delayed retry failed' }
 ```
@@ -128,6 +134,7 @@ if ($LASTEXITCODE) { throw 'APK signature failed' }
 
 ```powershell
 $unpacked = (New-Item -ItemType Directory -Path "$qaDir/apk-$([guid]::NewGuid())").FullName
+./test/CheckAssets.ps1 -Apk ./CoffeeDesk-Front.apk
 tar -xf CoffeeDesk-Front.apk -C $unpacked assets
 if ($LASTEXITCODE) { throw 'APK extract failed' }
 foreach ($suite in 'packed','guide','alerts','response') {
@@ -162,7 +169,7 @@ if ($LASTEXITCODE) { throw 'APK signature failed' }
 ```
 
 - 패키지 `kr.ncax.front`, 버전 `2.1.9`, 코드 `46`, 서명 인증서 SHA-256 `e49af197df53201e148208c61555cdd109f8d9a7b9ccd519bea6263e427ae174`을 출력과 대조한다. 기준은 `AndroidManifest.xml`과 `release.cjs`의 `SIGNER`다. 2.1.9 APK 자체의 SHA-256은 `2b563959dc919332deee8fa5243a6bb6732b86d26d195f708523ea3a2986cd24`이다.
-- 정식 APK 화면 검사는 4절 추출 명령에서 `CoffeeDesk-Front.apk`를 `$apk`로 바꿔 실행한다. `./test/RunRelease.ps1 -Mode download`는 로컬에 **최신 정식 APK와 그 SHA256.txt**가 있을 때만 비교한다. 임시 키로 만든 APK나 이전 버전은 최신 정식 파일과 해시가 다르다.
+- 정식 APK 화면 검사는 4절의 경로 검사와 추출 명령에서 `CoffeeDesk-Front.apk`를 `$apk`로 바꿔 실행한다. `./test/RunRelease.ps1 -Mode download`는 로컬에 **최신 정식 APK와 그 SHA256.txt**가 있을 때만 비교한다. 임시 키로 만든 APK나 이전 버전은 최신 정식 파일과 해시가 다르다.
 
 ## 6. 검수 결과 형식
 

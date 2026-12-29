@@ -1,7 +1,7 @@
 // Preparation as part of ordering: one moving picture and one action per page,
 // in the order people do it at the machine. The clips are rendered from
 // art/scene.py, a model of the machine, tank, filter case and scale cup in our room.
-let prepStep=0,stepUntil=0,stepTimer,retryFault=0,retryDirect=false
+let prepStep=0,stepUntil=0,cancelUntil=0,stepTimer,retryFault=0,retryDirect=false
 // Start the guard when the replacement controls are shown, not on the
 // previous screen. A slow Android acknowledgement must not consume it.
 function guardSteps(ms){
@@ -9,11 +9,14 @@ function guardSteps(ms){
 }
 function armSteps(){
  clearTimeout(stepTimer)
- if(view!=='review'||s.phase||performance.now()>=stepUntil)return
- const buttons=root.querySelectorAll('.actions [data-do="prepare"],.actions [data-do^="step:"]')
+ const preparing=s.phase>=1&&s.phase<=6
+ const until=preparing?cancelUntil:stepUntil
+ if((!preparing&&(view!=='review'||s.phase))||performance.now()>=until)return
+ const buttons=root.querySelectorAll(preparing?'.ready .actions [data-do="cancel"]':
+  '.actions [data-do="prepare"],.actions [data-do^="step:"]')
  for(const b of buttons){b.disabled=true;b.classList.add('stepWait')}
  const enable=()=>{
-  const left=stepUntil-performance.now()
+  const left=until-performance.now()
   if(left>0){stepTimer=setTimeout(enable,Math.ceil(left));return}
   for(const b of buttons)if(b.isConnected){b.disabled=false;b.classList.remove('stepWait')}
  }

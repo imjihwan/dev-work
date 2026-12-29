@@ -12,6 +12,7 @@ const path=require('node:path'),fs=require('node:fs'),{pathToFileURL}=require('n
    window.Desk={command:(...args)=>calls.push(args),act:(...args)=>calls.push(args)}
   })
   const dir=process.argv[2],menu=JSON.parse(fs.readFileSync(path.join(dir,'menu.json')))
+  await repeatTaps(b,dir,menu)
   await p.goto(pathToFileURL(path.join(dir,'index.html')).href)
   await p.evaluate(menu=>{applyState({menu,selected:-1,online:true,phase:0,token:1});prepStep=9;go('review')},menu)
   await p.evaluate(()=>document.fonts.ready)
@@ -79,3 +80,67 @@ const path=require('node:path'),fs=require('node:fs'),{pathToFileURL}=require('n
   console.log('PASS drift, cancelled gesture, live updates, rejection recovery, late receipt, no replay, repeat taps and stop')
  }finally{await b.close()}
 })()
+
+// Tap absolute coordinates, not locators: auto-wait would bypass the
+// moment a new control appears under the previous one.
+async function repeatTaps(browser,dir,menu){
+ const p=await browser.newPage({hasTouch:true})
+ try{
+  p.setDefaultTimeout(3500)
+  // Drive the gap on the browser clock. A busy host can otherwise turn
+  // a requested 300ms interval into a legitimate second tap after 400ms.
+  await p.clock.install({time:new Date('2026-01-01T10:00:00Z')})
+  await p.clock.pauseAt(new Date('2026-01-01T10:00:10Z'))
+  await p.addInitScript(()=>{
+   window.trace=[]
+   window.Desk={act(){},command(op,value,token,receipt){
+    trace.push(op)
+    if(op==='prep')setTimeout(()=>applyState({...s,phase:1,token:token+1,receipt,selected:+value}),40)
+   }}
+  })
+  await p.goto(pathToFileURL(path.join(dir,'index.html')).href)
+  const init=view=>p.evaluate(({menu,view})=>{
+   applyState({menu,phase:0,selected:-1,online:true,saved:true,token:(s.token||0)+1,recent:menu[5].n})
+   selected=5;prepStep=stepUntil=0;go(view);trace.length=0
+  },{menu,view})
+  const hit=async (selector,ratio,delay)=>{
+   const box=await p.locator(selector).boundingBox()
+   const x=box.x+box.width*ratio,y=box.y+box.height/2
+   await p.touchscreen.tap(x,y)
+   await p.clock.runFor(delay)
+   assert(await p.locator(selector==='.recent'?'.review':'.ready').isVisible())
+   await p.touchscreen.tap(x,y)
+   await p.clock.runFor(50)
+   return p.evaluate(()=>[trace.slice(),prepStep])
+  }
+  const failures=[]
+  for(const [width,height] of [[492,788],[788,492],[800,1280]]){
+   await p.setViewportSize({width,height})
+   for(const ms of [100,200,300]){
+    await init('review')
+    const [log]=await hit('[data-do=prepare]',.5,ms)
+    if(log.join()!=='prep')failures.push({width,ms,log})
+   }
+   for(const ms of [120,250])for(const side of [.2,.8]){
+    await init('roast')
+    const [log,step]=await hit('.recent',side,ms)
+    if(log.length||step!==0)failures.push({width,ms,side,log,step})
+   }
+  }
+  await p.clock.resume()
+  assert.deepEqual(failures,[],JSON.stringify(failures))
+  await init('review')
+  await p.locator('[data-do=prepare]').tap()
+  await p.locator('[data-do=cancel]:enabled').waitFor()
+  await p.locator('[data-do=cancel]').tap()
+  assert.deepEqual(await p.evaluate(()=>trace),['prep','cancel'])
+  await init('review')
+  await p.locator('[data-do=prepare]').tap()
+  await p.locator('.ready').waitFor()
+  await p.evaluate(()=>applyState({...s,phase:8,stage:34,token:s.token+1}))
+  assert(await p.locator('[data-do=cancel]').isEnabled())
+  await p.locator('[data-do=cancel]').tap()
+  assert.deepEqual(await p.evaluate(()=>trace),['prep','cancel'])
+  console.log('PASS rapid taps on recent and prepare, manual cancel and immediate stop')
+ }finally{await p.close()}
+}
