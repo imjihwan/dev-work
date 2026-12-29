@@ -111,8 +111,11 @@ const actionRow=v=>'<div class="actions">'+v+'</div>'
 const mini=(k,text)=>'<div class="check">'+icon(k)+'<span>'+text+'</span></div>'
 const filtered=()=>menu.map((r,i)=>({r,i})).filter(({r})=>roast===3||(r.m&(1<<roast)))
 function hero(){
- const photo=src=>'<img class="scenePhoto" draggable="false" src="'+src+'" alt="">'
- const scene='<span class="sky">'+photo(sceneImg)+'</span><canvas class="snow"></canvas><span class="tabletop">'+photo(cupImg)+'<canvas class="vapour" width="104" height="72"></canvas></span>'
+ const scenes=winterScenes.map(([portrait,wide])=>
+  '<span class="winterFrame"><picture><source media="(min-aspect-ratio:1/1)" srcset="'+wide+'">'+
+  '<img class="scenePhoto" draggable="false" src="'+portrait+'" alt=""></picture>'+
+  '<canvas class="vapour" width="104" height="72"></canvas></span>').join('')
+ const scene='<span class="sky" aria-hidden="true">'+scenes+'</span><canvas class="snow" aria-hidden="true"></canvas>'
  const mark='<span class="lockup"><span class="emblem"><img draggable="false" src="'+brandImg+'" alt="NC AX"><span class="glint"></span></span><span class="group">커피콩 그룹</span>'+(checkHome?'':'<span class="greeting">새해 복 많이 받으세요</span>')+'</span>'
  if(checkHome)return '<section class="hero checkHome">'+btn('machineStatus',scene+mark+
   '<span class="invitation">머신 상태 보기 ›</span><span class="lockNotice"><b>본체 확인 필요 · 추출 잠김</b><span>작동 중이면 본체에서 직접 정지해 주세요.</span></span>',
@@ -311,7 +314,7 @@ function live(){
 }
 let showUpdate=false,settingsScroll=0
 function updatePage(){
- const u=s.update||{current:'2.1.9',state:'idle'},status=u.state
+ const u=s.update||{current:'2.1.10',state:'idle'},status=u.state
  const waiting=['downloading','checking','verifying'].includes(status),busy=waiting||status==='installing'
  const hint=u.blocked?'머신 작업이나 레시피 변경을 마친 뒤 확인하세요.':u.message||'대기 중 새 버전을 자동으로 확인합니다.'
  const blocked=preview||u.blocked?'disabled':''
@@ -353,7 +356,7 @@ function settings(){
  if(showUpdate)return updatePage()
  const controls=preview?'<p>미리보기는 실제 머신에 연결되지 않습니다.</p>':''
  let choices=Object.keys(s.choices||{}).map(addr=>btn('choose:'+addr,esc(s.choices[addr])+' '+icon('next'),'secondary')).join('')
- return page('<div class="split wrap">'+title('관리 설정')+btn('software','<span>'+(['available','ready'].includes(s.update?.state)?'새 버전':'업데이트')+'</span><b>v'+esc(['available','ready'].includes(s.update?.state)?s.update.latest:s.update?.current||'2.1.9')+'</b>'+icon('next'),'secondary softwareEntry')+'</div>'+controls+'<div class="pair"><div class="stack">'+
+ return page('<div class="split wrap">'+title('관리 설정')+btn('software','<span>'+(['available','ready'].includes(s.update?.state)?'새 버전':'업데이트')+'</span><b>v'+esc(['available','ready'].includes(s.update?.state)?s.update.latest:s.update?.current||'2.1.10')+'</b>'+icon('next'),'secondary softwareEntry')+'</div>'+controls+'<div class="pair"><div class="stack">'+
  '<div class="pane"><h2>xBloom Studio</h2><p aria-live="polite">'+(s.label?esc(s.label)+'<br>':'')+esc(s.line)+'</p>'+
  (s.saved?(showForget?'<p>저장된 머신을 해제할까요?</p><div class="row">'+btn('stay','유지')+btn('forget','해제','danger')+'</div>':btn('ask','머신 등록 해제')):
  s.registering?btn('cancelRegistration','등록 취소'):
@@ -363,7 +366,7 @@ function settings(){
  btn('bluetooth','블루투스 설정')+btn('appInfo','앱 권한 설정')+'</div></div><div class="stack">'+
  '<div class="pane"><h2>홈 화면</h2>'+btn('homeRole',s.home?'기본 홈 앱 변경':'기본 런처로 설정')+btn('settings','Android 설정')+'</div>'+
  displayHours()+'<div class="pane"><h2>레시피 '+menu.length+'개</h2>'+
- (s.pending?'<p>'+esc(s.first)+' 등 '+s.pending+'개로 현재 목록을 교체할까요?</p>'+btn('discard','취소')+btn('replace','목록 교체','primary'):btn('import','JSON 불러오기')+btn('export','목록 백업'))+'</div></div></div><p class="small">CoffeeDesk Front '+esc(s.update?.current||'2.1.9')+'</p>','돌아가기',link(),'settings')
+ (s.pending?'<p>'+esc(s.first)+' 등 '+s.pending+'개로 현재 목록을 교체할까요?</p>'+btn('discard','취소')+btn('replace','목록 교체','primary'):btn('import','JSON 불러오기')+btn('export','목록 백업'))+'</div></div></div><p class="small">CoffeeDesk Front '+esc(s.update?.current||'2.1.10')+'</p>','돌아가기',link(),'settings')
 }
 function render(){
  document.getElementById('idleAlert')?.remove()

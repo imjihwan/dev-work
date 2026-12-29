@@ -4,16 +4,19 @@ const out=process.argv[2], src=process.argv[3]||'menu.json'
 const menu=JSON.parse(get(src).replace(/^\ufeff/,''))
 if(!Array.isArray(menu)||!menu.length)throw Error('menu')
 const img=(f,type='png')=>'data:image/'+type+';base64,'+fs.readFileSync('assets/'+f+'.'+type).toString('base64')
-const defs='const sceneImg="'+img('sunrise','webp')+'",cupImg="'+img('cup','webp')+'",brandImg="'+img('ncax-white')+'",beansImg="'+img('roasts')+'",drinksImg="'+img('drinks')+'",guideBase="assets/guide/";\n'
+const winter=['snow','hanok','lamb'].map(key=>['newyear/'+key,'newyear/'+key+'-wide'])
+const scenes=source=>'const winterScenes='+JSON.stringify(winter.map(pair=>pair.map(source)))+';\n'
+const defs=scenes(name=>img(name,'webp'))+'const brandImg="'+img('ncax-white')+'",beansImg="'+img('roasts')+'",drinksImg="'+img('drinks')+'",guideBase="assets/guide/";\n'
 const font=fs.readFileSync('assets/Pretendard-Medium.ttf').toString('base64')
 const template=get('view.html').replace('/*CSS*/',()=>get('front.css').replace('LOCAL_FONT','data:font/ttf;base64,'+font))
 const make=(js,prefix=defs)=>template.replace('/*JS*/',()=>prefix+get('winter.js')+'\n'+get('guide.js')+'\n'+js+'\n'+get('app.js'))
 const license=get('assets/Pretendard-LICENSE.txt')
 const sample=get('demo.js').replace('/*RECIPES*/',()=>JSON.stringify(menu).replaceAll('<','\\u003c'))
 fs.mkdirSync(out,{recursive:true})
-for(const a of ['sunrise.webp','cup.webp','ncax-white.png','roasts.png','drinks.png'])fs.copyFileSync('assets/'+a,path.join(out,a))
+fs.mkdirSync(path.join(out,'newyear'),{recursive:true})
+for(const a of [...winter.flat().map(name=>name+'.webp'),'ncax-white.png','roasts.png','drinks.png'])fs.copyFileSync('assets/'+a,path.join(out,a))
 fs.cpSync('assets/guide',path.join(out,'guide'),{recursive:true})
-fs.writeFileSync(path.join(out,'index.html'),make('',"const sceneImg='sunrise.webp',cupImg='cup.webp',brandImg='ncax-white.png',beansImg='roasts.png',drinksImg='drinks.png',guideBase='guide/';"))
+fs.writeFileSync(path.join(out,'index.html'),make('',scenes(name=>name+'.webp')+"const brandImg='ncax-white.png',beansImg='roasts.png',drinksImg='drinks.png',guideBase='guide/';"))
 fs.writeFileSync(path.join(out,'Pretendard-LICENSE.txt'),license)
 fs.writeFileSync(path.join(out,'menu.json'),JSON.stringify(menu))
 fs.writeFileSync('CoffeeDesk-Front-preview.html',make(sample)+'\n<!--\n'+license+'\n-->')

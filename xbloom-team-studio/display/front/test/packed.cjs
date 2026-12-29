@@ -13,7 +13,29 @@ const {chromium}=require('playwright'),path=require('path'),{pathToFileURL}=requ
   assert(await p.evaluate(()=>[...document.images].every(i=>i.naturalWidth>0)),name)
   await p.waitForTimeout(280);await p.screenshot({path:name+'.png'})
  }
- await put({});await snap('Home')
+ // Seek the real CSS animations. All three photos rotate behind one
+ // stable touch target. Frame 1 must stay opaque throughout the loop.
+ const rotation=async wide=>{
+  const snapshot=await p.evaluate(async()=>{
+   const frames=[...document.querySelectorAll('.winterFrame')]
+   const logo=document.querySelector('.lockup'),invite=document.querySelector('.invitation')
+   const box=e=>{const b=e.getBoundingClientRect();return [b.x,b.y,b.width,b.height]}
+   const photos=frames.map(f=>f.querySelector('img'))
+   await document.fonts.ready
+   await Promise.all(photos.map(i=>i.decode()))
+   const animations=frames.flatMap(f=>f.getAnimations())
+   const states=[100,11250,16000,23250,28000,35250,36100].map(t=>{
+    for(const a of animations){a.pause();a.currentTime=t}
+    return {opacity:frames.map(f=>Math.round(2*Number(getComputedStyle(f).opacity))),box:[...box(logo),...box(invite)]}
+   })
+   for(const a of animations){a.currentTime=0;a.play()}
+   return {images:photos.map(i=>i.currentSrc.split('/').pop()),states}
+  })
+  assert.deepEqual(snapshot.images,['snow','hanok','lamb'].map(key=>key+(wide?'-wide':'')+'.webp'))
+  assert.deepEqual(snapshot.states.map(s=>s.opacity),[[2,0,0],[2,1,0],[2,2,0],[2,2,1],[2,0,2],[2,0,1],[2,0,0]])
+  for(const stage of snapshot.states)assert.deepEqual(stage.box,snapshot.states[0].box)
+ }
+ await put({});await snap('Home');await rotation(false)
  assert.equal(await p.locator('.status,#clock,.hero [data-do="manage"]').count(),0)
  assert.equal(await p.locator('.group').textContent(),'커피콩 그룹')
  await p.evaluate(()=>{window.originalNow=Date.now;Date.now=()=>Date.UTC(2026,11,15,12,0);lastInput=Date.now()-32000})
@@ -44,11 +66,12 @@ const {chromium}=require('playwright'),path=require('path'),{pathToFileURL}=requ
  assert.equal(await p.locator('[data-do="manage"]').count(),0);assert.match(await p.locator('.nextHint.attention').textContent(),/머신/);await p.evaluate(()=>{prepStep=9;go('review')});assert(await p.locator('.offline').isVisible());await p.evaluate(()=>{prepStep=0;go('review')})
  await tap('back');await tap('back')
 
- await p.setViewportSize({width:1152,height:720});await p.waitForTimeout(150);await snap('Home-wide')
+ await p.setViewportSize({width:1152,height:720});await p.waitForTimeout(150);await snap('Home-wide');await rotation(true)
  await p.setViewportSize({width:720,height:1152})
  const mark=p.locator('.emblem')
  await mark.tap();await tap('back')
- await p.mouse.move(360,500);await p.mouse.down();await p.waitForTimeout(650)
+ const logoBox=await mark.boundingBox()
+ await p.mouse.move(logoBox.x+logoBox.width/2,logoBox.y+logoBox.height/2);await p.mouse.down();await p.waitForTimeout(650)
  assert(await p.locator('.pressing').count());await p.mouse.up()
  assert(await p.locator('.hero').count())
  await p.mouse.down();await p.waitForTimeout(3100);await p.mouse.up()

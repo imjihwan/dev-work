@@ -23,39 +23,50 @@ header{min-height:4.7rem;border-bottom:1px solid var(--line);flex-shrink:0}
 .hero{background:#0d1822;isolation:isolate}
 .welcome,.welcome:active{transform:none;border-radius:0;padding:0;background:radial-gradient(ellipse at 65% 50%,#213244,transparent 73%);touch-action:none;-webkit-touch-callout:none}
 .hero .preview{position:absolute;right:1rem;top:1rem;background:#111a;pointer-events:none}
-.sky,.tabletop,.scenePhoto,.snow,.vapour{display:block;position:absolute;pointer-events:none}
-.sky{inset:0;overflow:hidden}
-.sky:after{content:"";position:absolute;inset:0;background:radial-gradient(ellipse 46% 24% at 50% 48%,#0b152c80,transparent)}
-.sky .scenePhoto{width:100%;height:100%;object-fit:cover;object-position:76% 0}
-.tabletop{width:112%;bottom:0;left:-3%}
-.tabletop .scenePhoto{width:100%;height:auto;position:relative}
-.vapour{width:20%;height:39%;left:10.5%;top:6%}
+/* Portrait and landscape photos have reciprocal 5:8 frames. Keep the
+   steam in photo coordinates when a viewport crops the edges. */
+.sky,.winterFrame,.scenePhoto,.snow,.vapour{display:block;position:absolute;pointer-events:none}
+.sky{width:max(100vw,62.55vh);height:max(100vh,159.88vw);left:50%;top:0;transform:translateX(-50%)}
+.winterFrame,.scenePhoto{inset:0;width:100%;height:100%}
+.vapour{width:19%;height:16%;left:28%;bottom:43%}
+.winterFrame:nth-child(2) .vapour{left:25%;bottom:40%}
+.winterFrame:nth-child(3) .vapour{left:31%;bottom:29%}
+/* Keep the first photo opaque. Hide the second only once the third
+   fully covers it, so no dark frame can appear between two pictures. */
+.winterFrame:nth-child(2){animation:hanok 36s ease-in-out infinite}
+.winterFrame:nth-child(3){animation:lamb 36s ease-in-out infinite}
+@keyframes hanok{0%,29.1667%{opacity:0}33.3333%,66.6667%{opacity:1}70.8333%,100%{opacity:0}}
+@keyframes lamb{0%,62.5%{opacity:0}66.6667%,95.8333%{opacity:1}100%{opacity:0}}
+@media(prefers-reduced-motion:reduce){.sky .winterFrame{animation-timing-function:steps(1,end)}}
 .snow{inset:0;width:100%;height:100%}
 .lockup,.invitation{position:absolute;display:flex;align-items:center;flex-direction:column;left:50%;transform:translate(-50%,-50%);text-align:center;white-space:nowrap;text-shadow:0 2px 8px #0a111be0,0 2px 18px #0008}
-.lockup{top:44%;padding:3vmin}
-.emblem{position:relative;display:block;width:min(28vw,51vh);filter:drop-shadow(0 .45vmin .8vmin #050c17aa)}
+.emblem{position:relative;display:block;filter:drop-shadow(0 .45vmin .8vmin #050c17aa)}
 .emblem img,.glint{width:100%}
 .glint{position:absolute;inset:0;-webkit-mask:var(--mark) center/contain no-repeat;mask:var(--mark) center/contain no-repeat;background:linear-gradient(113deg,transparent 42%,#ffcc80 48%,#fff8ee 51%,#ffda9d 54%,transparent 59%) 120% 50% / 400% 100%;animation:shine 7s ease-in-out infinite}
 @keyframes shine{0%,50%{background-position:120% 50%}86%,100%{background-position:-20% 50%}}
-.group{margin-top:2.2vmin;color:#ffe6c6;font-size:min(3.4vw,6vh);line-height:1.2;font-weight:700;letter-spacing:.05em}
-.greeting{margin-top:1.5vmin;color:#fff3df;font-size:clamp(14px,min(2.1vw,3.8vh),30px);line-height:1.3;font-weight:500;letter-spacing:.02em}
 .invitation{top:68%;color:#ffdaab;font-size:clamp(16px,min(2.35vw,4.6vh),36px);font-weight:600;letter-spacing:-.025em;animation:invite 4.6s ease-in-out infinite}
 @keyframes invite{50%{opacity:.77}}
 .pressing .invitation{animation:none}
 .pressing .invitation:after{content:"";height:3px;margin-top:.5em;border-radius:2px;background:#ffd396;width:100%;transform-origin:left;animation:hold 2.5s linear both}
 @keyframes hold{from{transform:scaleX(0)}to{transform:scaleX(1)}}
-@media(min-aspect-ratio:294/100){
- .sky .scenePhoto{object-position:50% 20%}.tabletop{width:88%;left:0;bottom:-9%}.greeting{display:none}
- .group{font-size:10.8vh;margin-top:5vh}.emblem{width:min(25vw,87vh)}.invitation{top:74%;font-size:8vh}
+.welcome .lockup{top:22%;padding:1.5vmin;font-family:Desk,sans-serif}
+.welcome .emblem{width:min(43vw,32vh)}
+.welcome .group{line-height:1.2;font-weight:700;letter-spacing:.05em;font-size:min(5.45vw,4.1vh);margin-top:2.4vmin;color:#fff8ee}
+.welcome .greeting{line-height:1.3;font-weight:500;letter-spacing:.02em;font-size:min(4.2vw,3.4vh);margin-top:1.9vmin;color:#ffecd6}
+.welcome .invitation{top:35%;font:500 min(3.95vw,3.2vh)/1.25 Desk,sans-serif;letter-spacing:0;color:#fff2dd;border:1px solid #f5ddc750;border-radius:99px;padding:.62em 1.32em;background:linear-gradient(130deg,#ffffff18,#b9d7ff0a)}
+@media(min-aspect-ratio:3/4) and (max-aspect-ratio:1/1){
+ .welcome .lockup{top:26%}.welcome .invitation{top:42%}
 }
-@media(max-aspect-ratio:6/5){
- .tabletop{width:max(186vw,122vh);left:0}.lockup{top:46%}.emblem{width:min(48vw,37vh)}
- .group{font-size:min(5.4vw,4.6vh);margin-top:2.4vmin}.greeting{font-size:clamp(15px,min(3.7vw,3vh),36px)}
- .invitation{top:60%;font-size:clamp(16px,min(3.95vw,3.3vh),40px)}
-}
-@media(min-aspect-ratio:4/5) and (max-aspect-ratio:6/5){
- .tabletop{width:138vh;left:-1%}
- .invitation{top:65%}
+@media(min-aspect-ratio:1/1){
+ .sky{width:max(100vw,159.88vh);height:max(100vh,62.55vw);top:50%;transform:translate(-50%,-50%)}
+ .winterFrame .vapour{width:12%;height:24%;left:60%;bottom:51%}
+ .winterFrame:nth-child(2) .vapour{left:57%;bottom:50%}
+ .winterFrame:nth-child(3) .vapour{left:55%;bottom:37%}
+ .welcome .lockup,.welcome .invitation{left:29%}
+ .welcome .lockup{top:39%}.welcome .emblem{width:min(25vw,43vh)}
+ .welcome .group{font-size:min(3.1vw,5.6vh);margin-top:2.2vh}
+ .welcome .greeting{font-size:min(2.25vw,4vh);margin-top:1.6vh}
+ .welcome .invitation{top:64%;font-size:min(2.2vw,3.9vh)}
 }
 @media(prefers-reduced-motion:reduce){.glint,.invitation{animation:none}}
 .photo{width:100%;aspect-ratio:1;position:relative;overflow:hidden;mix-blend-mode:screen}
@@ -790,8 +801,10 @@ button[data-do=prepare] svg,button[data-do=start] svg,button[data-do=cancel] svg
 
 .checkHome .lockNotice{position:absolute;top:4%;left:5%;width:90%;display:grid;gap:.4rem;color:#fdf6eb;padding:1rem .4rem;border-radius:1.2rem;background:#101820ef;border:1px solid #ffcf9644;font-size:1rem;line-height:1.4;word-break:keep-all}
 .checkHome .lockNotice b{font-size:1.23rem;color:#ffcf96}
-.checkHome .invitation{animation:none;padding:.65em 1.2em;background:#141b23eb;border:1px solid #ffcf9666;border-radius:2em}
-@media(max-height:510px){.checkHome .lockNotice{top:2%;padding:.45rem;gap:.1rem}.checkHome .invitation{font-size:1.15rem;top:82%}}
+.checkHome .lockup{top:32%}
+.checkHome .welcome .invitation{top:47%;animation:none;padding:.65em 1.2em;background:#141b23eb;border:1px solid #ffcf9666;border-radius:2em}
+@media(min-aspect-ratio:1/1){.checkHome .lockup{top:45%}.checkHome .welcome .invitation{top:70%}}
+@media(max-height:510px){.checkHome .lockNotice{top:2%;padding:.45rem;gap:.1rem}.checkHome .welcome .invitation{font-size:1.05rem;top:75%}}
 
 /* Preparation walk-through: one moving picture and one action per page. */
 .clip{position:relative;overflow:hidden;background:#d9c9ae;isolation:isolate}
