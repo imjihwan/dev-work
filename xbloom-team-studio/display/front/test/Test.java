@@ -46,12 +46,12 @@ public class Test implements Studio.Port {
   check(m.phase==Studio.ERROR&&m.fault==15&&m.reason.contains("원두"));
   int n=writes.size();step(12000);check(n==writes.size());
   arm();notify(reply(8023,(byte)15));check(m.phase==Studio.CHECK&&m.fault==15);
-  m.disconnected();m.confirmed=true;notify(statusFrame(31));check(!m.canAbort()&&m.fault==15);
+  m.disconnected();m.confirmed=true;notify(statusFrame(31));check(m.canAbort()&&m.fault==15);
   m.status(1);check(m.phase==Studio.ERROR&&m.fault==15);
   for(int code:new int[]{40517,8203,8204}){
    arm();step(400);m.start(m.serial);notify(statusFrame(34),reply(code));
-   check(m.fault==code&&m.canAbort());m.cancel();check(last()==4507);step(6000);check(!m.canAbort());
-   m.status(1);check(m.phase==12&&m.fault==code);
+   check(m.fault==code&&m.canAbort());m.cancel();check(last()==4507);step(6000);check(m.canAbort()&&last()==4507);
+   m.status(1);check(!m.canAbort());check(m.phase==12&&m.fault==code);
   }
   arm();step(400);m.start(m.serial);notify(statusFrame(34),statusFrame(65));
   check(m.fault==40517&&m.phase==12);
@@ -96,6 +96,45 @@ public class Test implements Studio.Port {
   brew(true);step(190000);m.disconnected();m.confirmed=true;m.status(65);check(m.phase==Studio.ERROR);
   m.clear();
   System.out.println("PASS completion by 36 or idle, early stop, low water, lost pour signal and missing final signal");
+ }
+ void stopAgain(){
+  arm();step(400);m.start(m.serial);m.status(34);m.status(16);
+  int n=writes.size();m.cancel();check(writes.size()==n+1&&last()==4507);
+  m.cancel();check(writes.size()==n+1); // still waiting for the first answer
+  step(5001);check(m.phase==Studio.CHECK&&m.canAbort()&&!m.canAcknowledge());
+  for(int i=0;i<20;i++){step(1000);m.status(16);}
+  check(writes.size()==n+1); // never resent without a press
+  m.cancel();check(m.phase==Studio.STOP&&writes.size()==n+2&&last()==4507);
+  m.status(65);check(m.phase==Studio.ERROR&&m.cancelled&&!m.canAbort());
+  m.cancel();check(writes.size()==n+2);
+  arm();step(400);m.start(m.serial);m.status(16);m.disconnected();n=writes.size();
+  check(!m.canAbort());m.cancel();m.confirmed=true;step(3000);
+  check(!m.canAbort()&&writes.size()==n); // reconnected but silent
+  m.status(16);step(3000);check(m.canAbort()&&writes.size()==n);
+  transmitting=true;m.cancel();check(writes.size()==n);transmitting=false;step(1);check(writes.size()==n+1&&last()==4507);
+  m.status(1);check(m.phase==Studio.ERROR&&m.cancelled);
+  arm();m.disconnected();m.confirmed=true;m.status(31);m.cancel();check(last()==40519);m.status(1);
+  arm();step(30001);m.status(1);check(m.cancelled);
+  m.clear();m.prepare(coffee(),185);m.cancel();check(m.phase==Studio.ERROR&&m.cancelled);
+  arm();step(400);m.start(m.serial);m.status(34);m.status(15);m.cancel();m.status(1);check(m.fault==15&&!m.cancelled);
+  // The brew stop follows by itself when a cancelled start begins anyway.
+  for(int how=0;how<3;how++){
+   arm();step(400);m.start(m.serial);n=writes.size();m.cancel();check(last()==40519&&writes.size()==n+1);
+   if(how==2)transmitting=true;
+   step(3000);if(how==1)notify(reply(40502));else m.status(34);
+   if(how==2){check(writes.size()==n+1);transmitting=false;step(1);}
+   check(m.phase==Studio.STOP&&last()==4507&&writes.size()==n+2);
+   m.status(16);notify(reply(40510));step(3000);check(m.phase==Studio.STOP&&writes.size()==n+2);
+   m.status(65);check(m.phase==Studio.ERROR&&m.cancelled);
+  }
+  arm();step(400);m.start(m.serial);n=writes.size();m.cancel();m.status(1);step(6000);check(m.cancelled&&writes.size()==n+1);
+  // A stop after a missing final signal is a stop, now and in the next brew.
+  brew(true);step(190000);check(m.phase==Studio.CHECK);m.status(16);m.cancel();check(last()==4507);
+  m.status(65);check(m.phase==Studio.ERROR&&m.cancelled);
+  brew(true);step(190000);check(m.acknowledgeStopped(m.serial));
+  brew(true);step(5000);m.cancel();m.status(65);check(m.phase==Studio.ERROR&&m.cancelled);
+  m.clear();
+  System.out.println("PASS stop again after silence or reconnect, one frame per press, no automatic resend");
  }
  void tests()throws Exception{
   check(hex(Studio.hello()).equals("580101a41f1400000001b900000001000000bdd1"));
@@ -158,7 +197,7 @@ public class Test implements Studio.Port {
   m.clear();m.mode=1;m.modeAt=time-12000;m.prepare(coffee(),185);m.status(65);step(2000);check(last()==8100);
   byte[] info=new byte[55];info[33]=1;java.nio.ByteBuffer.wrap(info).order(java.nio.ByteOrder.LITTLE_ENDIAN).putInt(51,0x56783291);
   notify(reply(40521,info));step(2000);check(last()==8102);m.cancel();
-  alerts();endings();
+  alerts();endings();stopAgain();
   System.out.println("PASS recipes, modes, timing, short MTU, busy, silent, no replay, cancel, stop, timeout, completion");
  }
  public static void main(String[] args)throws Exception{

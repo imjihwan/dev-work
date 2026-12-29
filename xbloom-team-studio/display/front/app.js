@@ -254,18 +254,22 @@ const faults={
 }
 function checkMachine(r){
  const fault=faults[s.fault],lost=!s.online
- const heading=fault?fault[0]:lost?'머신 연결이 끊겼어요':s.stage===31?'본체에서 준비를 취소해 주세요':s.linkLost?'다시 연결됐어요':'본체 확인 필요'
+ const again=s.canAbort&&s.stopTried
+ const heading=fault?fault[0]:again?'중지 응답이 없어요':lost?'머신 연결이 끊겼어요':s.stage===31?'본체에서 준비를 취소해 주세요':s.linkLost?'다시 연결됐어요':'본체 확인 필요'
  const dose=s.fault===15&&r?.d?'레시피 원두량은 <b>'+esc(r.d)+' g</b>입니다.<br>':''
- const why=fault||!s.linkLost?dose+esc(s.reason):''
- const guide=s.canAbort?'본체의 작동 상태를 확인해 주세요.':s.stage===31?'본체가 대기로 돌아오면 알려 드릴게요.':'작동 중이면 본체에서 직접 정지해 주세요.'
+ const why=fault||!s.linkLost&&!again?dose+esc(s.reason):''
+ const guide=again?'한 번 더 중지를 누르거나 본체에서 직접 정지해 주세요.':s.canAbort?'본체의 작동 상태를 확인해 주세요.':s.stage===31?'본체가 대기로 돌아오면 알려 드릴게요.':'작동 중이면 본체에서 직접 정지해 주세요.'
  const status=lost?esc(s.line||'등록된 머신을 다시 찾는 중'):'머신 대기 신호를 기다리고 있어요'
- const actions=s.canAbort?btn('cancel',s.stage===31?'준비 취소':'추출 중지','danger'):
+ const actions=s.canAbort?btn('cancel',(again?'다시 ':'')+(s.stage===31?'준비 취소':again?'중지':'추출 중지'),'danger'):
   (lost?btn('bluetooth','연결 설정'):'')+(s.canAcknowledge?btn('stopped:'+s.token,'멈춤을 확인했어요','secondary'):'')
  return page('<div class="center" role="alert"><div class="alertIcon">'+icon(fault?fault[1]:'alert')+'</div><h1>'+heading+'</h1>'+
   '<p>'+(why?why+'<br>':'')+guide+'</p><p class="faultHint">'+(lost?'같은 머신에 자동으로 다시 연결합니다.':'추출은 자동으로 다시 시작되지 않아요.')+'</p>'+
   '<div class="recoveryStatus" role="status"><i class="waitRing" aria-hidden="true"></i><span>'+status+'</span></div></div>'+
   (actions?actionRow(actions):''),'처음으로',link(),'machineFault recovery')
 }
+// How long a finished screen stays before returning home. 0 keeps it until someone acts.
+const closeAfter=()=>s.phase===11?10000:s.phase!==12||s.fault?0:s.canPro?60000:s.cancelled?10000:30000
+const closingSide=()=>closeAfter()?'<div class="small" id="doneTimer"></div>':link()
 function live(){
  const r=menu[s.selected]||menu[selected]||menu[0],p=s.phase
  let line=esc(s.reason),heading='머신 준비 중',acts='',body='<div class="loader"></div>'
@@ -285,15 +289,15 @@ function live(){
    body='<div class="alertIcon">'+icon(fault?fault[1]:'alert')+'</div>'
    if(s.fault===15&&r?.d)line='레시피 원두량은 <b>'+esc(r.d)+' g</b>입니다.<br>'+line
    const actions=btn('dismiss','처음으로',s.canPro?'secondary':'primary')+(s.canPro?btn('retryPro','Pro로 다시 준비','primary'):'')
-   return page('<div class="center" role="alert">'+body+'<h1>'+heading+'</h1><p>'+line+'</p><p class="faultHint">'+hint+'</p></div>'+actionRow(actions),'',link(),'machineFault')
+   return page('<div class="center" role="alert">'+body+'<h1>'+heading+'</h1><p>'+line+'</p><p class="faultHint">'+hint+'</p></div>'+actionRow(actions),'',closingSide(),'machineFault')
   }
   acts=btn('dismiss','처음으로','primary')
  }
- return page('<div class="center">'+body+'<h1>'+heading+'</h1><p>'+line+'</p></div>'+actionRow(acts),'',link())
+ return page('<div class="center">'+body+'<h1>'+heading+'</h1><p>'+line+'</p></div>'+actionRow(acts),'',closingSide())
 }
 let showUpdate=false,settingsScroll=0
 function updatePage(){
- const u=s.update||{current:'2.1.5',state:'idle'},status=u.state
+ const u=s.update||{current:'2.1.6',state:'idle'},status=u.state
  const waiting=['downloading','checking','verifying'].includes(status),busy=waiting||status==='installing'
  const hint=u.blocked?'머신 작업이나 레시피 변경을 마친 뒤 확인하세요.':u.message||'대기 중 새 버전을 자동으로 확인합니다.'
  const blocked=preview||u.blocked?'disabled':''
@@ -344,7 +348,7 @@ function settings(){
  if(showUpdate)return updatePage()
  const controls=preview?'<p>미리보기는 실제 머신에 연결되지 않습니다.</p>':''
  let choices=Object.keys(s.choices||{}).map(addr=>btn('choose:'+addr,esc(s.choices[addr])+' '+icon('next'),'secondary')).join('')
- return page('<div class="split wrap">'+title('관리 설정')+btn('software','<span>'+(['available','ready'].includes(s.update?.state)?'새 버전':'업데이트')+'</span><b>v'+esc(['available','ready'].includes(s.update?.state)?s.update.latest:s.update?.current||'2.1.4')+'</b>'+icon('next'),'secondary softwareEntry')+'</div>'+controls+'<div class="pair"><div class="stack">'+
+ return page('<div class="split wrap">'+title('관리 설정')+btn('software','<span>'+(['available','ready'].includes(s.update?.state)?'새 버전':'업데이트')+'</span><b>v'+esc(['available','ready'].includes(s.update?.state)?s.update.latest:s.update?.current||'2.1.6')+'</b>'+icon('next'),'secondary softwareEntry')+'</div>'+controls+'<div class="pair"><div class="stack">'+
  '<div class="pane"><h2>xBloom Studio</h2><p aria-live="polite">'+(s.label?esc(s.label)+'<br>':'')+esc(s.line)+'</p>'+
  (s.saved?(showForget?'<p>저장된 머신을 해제할까요?</p><div class="row">'+btn('stay','유지')+btn('forget','해제','danger')+'</div>':btn('ask','머신 등록 해제')):
  s.registering?btn('cancelRegistration','등록 취소'):
@@ -354,7 +358,7 @@ function settings(){
  btn('bluetooth','블루투스 설정')+btn('appInfo','앱 권한 설정')+'</div></div><div class="stack">'+
  protection()+'<div class="pane"><h2>홈 화면</h2>'+btn('homeRole',s.home?'기본 홈 앱 변경':'기본 런처로 설정')+btn('settings','Android 설정')+'</div>'+
  displayHours()+'<div class="pane"><h2>레시피 '+menu.length+'개</h2>'+
- (s.pending?'<p>'+esc(s.first)+' 등 '+s.pending+'개로 현재 목록을 교체할까요?</p>'+btn('discard','취소')+btn('replace','목록 교체','primary'):btn('import','JSON 불러오기')+btn('export','목록 백업'))+'</div></div></div><p class="small">CoffeeDesk Front '+esc(s.update?.current||'2.1.4')+'</p>','돌아가기',link(),'settings')
+ (s.pending?'<p>'+esc(s.first)+' 등 '+s.pending+'개로 현재 목록을 교체할까요?</p>'+btn('discard','취소')+btn('replace','목록 교체','primary'):btn('import','JSON 불러오기')+btn('export','목록 백업'))+'</div></div></div><p class="small">CoffeeDesk Front '+esc(s.update?.current||'2.1.6')+'</p>','돌아가기',link(),'settings')
 }
 function render(){
  document.getElementById('idleAlert')?.remove()
@@ -466,7 +470,7 @@ window.applyState=json=>{
   updateTime();return
  }
  if((s.phase===10||s.phase===12)&&s.phase===previous.phase&&sameSession&&!newMenu&&
-   ['fault','canPro','canAbort','reason','online','stage','busy','saved','canAcknowledge','linkLost'].every(k=>s[k]===previous[k])){
+   ['fault','canPro','canAbort','stopTried','cancelled','reason','online','stage','busy','saved','canAcknowledge','linkLost'].every(k=>s[k]===previous[k])){
   if(s.phase===10&&!s.online&&s.line!==previous.line){
    const label=root.querySelector('.recoveryStatus span')
    if(label)label.textContent=s.line||'등록된 머신을 다시 찾는 중'
@@ -693,7 +697,8 @@ root.addEventListener('scroll',()=>{
 window.addEventListener('resize',scheduleGuide)
 function updateTime(){
  const done=document.getElementById('doneTimer')
- if(done)countdown(done,Math.ceil((10000-Date.now()+lastInput)/1000),10,'처음으로')
+ const total=closeAfter()
+ if(done&&total)countdown(done,Math.ceil((total-Date.now()+lastInput)/1000),total/1000,'처음으로')
  const t=document.getElementById('timer')
  if(t)countdown(t,30-s.age,30,'준비 취소')
 }
@@ -705,12 +710,20 @@ function countdown(node,left,total,label){
  node.textContent=seconds+'초 후 '+label
  node.classList.toggle('ending',seconds<=5)
 }
+// Settings wait for searches, updates and Android dialogs shown over the page.
+const manageBusy=()=>s.registering||s.scanning||!document.hasFocus()||
+ ['checking','downloading','verifying','installing'].includes(s.update?.state)
 setInterval(()=>{
  if(request){updateTime();return}
+ const managing=view==='manage'&&(!s.phase||checkHome)
+ if(managing&&manageBusy())lastInput=Date.now()
  const idle=Date.now()-lastInput
- const limit=view==='review'?180000:30000
- if(!s.phase&&view!=='home'&&view!=='manage'&&idle>=limit)go('home')
- else if(!s.phase&&view!=='home'&&view!=='manage'&&idle>=limit-5000){
+ const limit=managing?120000:view==='review'?180000:30000
+ const browsing=managing||!s.phase&&view!=='home'
+ if(browsing&&idle>=limit){
+  if(managing&&s.pending)send('discard')
+  go('home')
+ }else if(browsing&&idle>=limit-5000){
   let a=document.getElementById('idleAlert')
   if(!a){
    a=document.createElement('button');a.id='idleAlert'
@@ -720,7 +733,7 @@ setInterval(()=>{
   }
   a.querySelector('b').textContent=Math.ceil((limit-idle)/1000)
  }else document.getElementById('idleAlert')?.remove()
- if(s.phase===11&&idle>=10000){lastInput=Date.now();send('dismiss')}
+ if(closeAfter()&&idle>=closeAfter()){lastInput=Date.now();send('dismiss')}
  updateTime()
 },500)
 // Decode the shared image sheets off the first selection path.

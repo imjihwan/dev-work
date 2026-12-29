@@ -134,22 +134,101 @@ public final class Front extends Activity {
    String defaults=read(getAssets().open("menu.json"),262144);
    try{menu=validate(radio.prefs.getString("menu",defaults));}catch(Exception e){menu=validate(defaults);}
    recent=radio.prefs.getString("recent","");
-   web=new WebView(this);web.setBackgroundColor(0xff0b0e12);setContentView(web);
+  }catch(Exception e){menu=null;}
+  stage=new FrameLayout(this);stage.setBackgroundColor(0xff0b0e12);setContentView(stage);
+  openScreen();
+ }
+ void openScreen(){
+  if(web!=null||isFinishing()||isDestroyed())return;
+  try{
+   if(menu==null)throw new IllegalStateException("menu");
+   web=new WebView(this);web.setBackgroundColor(0xff0b0e12);
+   stage.addView(web,0,new FrameLayout.LayoutParams(-1,-1));
    WebSettings w=web.getSettings();w.setJavaScriptEnabled(true);w.setAllowFileAccess(false);w.setAllowContentAccess(false);
    w.setBlockNetworkLoads(true);w.setSupportMultipleWindows(false);
    web.setWebViewClient(new WebViewClient(){
     public boolean shouldOverrideUrlLoading(WebView v,WebResourceRequest r){return true;}
     public boolean shouldOverrideUrlLoading(WebView v,String url){return true;}
-    public void onPageFinished(WebView v,String u){loaded=true;admin.resume();push(true);}
-    public boolean onRenderProcessGone(WebView v,RenderProcessGoneDetail d){loaded=false;fallback();return true;}
+    public void onPageFinished(WebView v,String u){
+     if(v!=web||loaded)return;
+     ui.removeCallbacks(overdue);loaded=true;screenReadyAt=SystemClock.elapsedRealtime();
+     admin.resume();push(true);
+     // Uncover only after the page has drawn the current brew and its own Stop.
+     v.evaluateJavascript("1",done->{if(v==web&&loaded)hideRescue();});
+    }
+    public boolean onRenderProcessGone(WebView v,RenderProcessGoneDetail d){if(v==web)screenLost();return true;}
+   });
+   // A frozen page hides Stop just like a dead one. Ending it leads to the same recovery.
+   if(Build.VERSION.SDK_INT>=29)web.setWebViewRenderProcessClient(new WebViewRenderProcessClient(){
+    public void onRenderProcessUnresponsive(WebView v,WebViewRenderProcess p){
+     if(v==web&&loaded&&p!=null){radio.trace("SCREEN unresponsive");p.terminate();}
+    }
+    public void onRenderProcessResponsive(WebView v,WebViewRenderProcess p){}
    });
    web.addJavascriptInterface(new Local(),"Desk");
    web.loadUrl("file:///android_asset/index.html");
-  }catch(Exception e){fallback();}
+   web.requestFocus();
+   ui.postDelayed(overdue,15000);
+  }catch(Exception e){screenLost();}
  }
- void fallback(){
-  loaded=false;admin.leave();Button b=new Button(this);b.setText("화면을 열 수 없습니다. Android WebView 확인 · 홈 설정으로 이동");
-  b.setOnClickListener(v->admin.authorize(()->open(Settings.ACTION_HOME_SETTINGS)));setContentView(b);
+ // The WebView is only the picture. Radio and the brew keep running without it,
+ // so replace it in place and keep a native Stop on screen in the meantime.
+ FrameLayout stage;
+ LinearLayout rescue;
+ TextView rescueText;
+ Button rescueStop,rescueHome;
+ int screenFailures;
+ long screenReadyAt;
+ final Runnable reopen=this::openScreen;
+ final Runnable overdue=()->{if(!loaded)screenLost();};
+ void screenLost(){
+  WebView old=web;web=null;loaded=false;preparing=false;
+  ui.removeCallbacks(overdue);ui.removeCallbacks(reopen);
+  if(old!=null){stage.removeView(old);old.destroy();}
+  long now=SystemClock.elapsedRealtime();
+  if(screenReadyAt>0&&now-screenReadyAt>60000)screenFailures=0;
+  screenReadyAt=0;screenFailures++;
+  radio.trace("SCREEN lost count="+screenFailures);
+  admin.leave();showRescue();
+  // Back off, but never give up: this is an unattended panel.
+  if(visible)ui.postDelayed(reopen,screenFailures<=2?250:Math.min(60000,5000L<<Math.min(4,screenFailures-3)));
+ }
+ Button rescueButton(String text,int color){
+  Button b=new Button(this);b.setText(text);b.setTextSize(24);b.setAllCaps(false);b.setTextColor(0xffffffff);
+  b.setBackgroundTintList(android.content.res.ColorStateList.valueOf(color));
+  b.setMinHeight((int)(88*getResources().getDisplayMetrics().density));
+  rescue.addView(b,new LinearLayout.LayoutParams(-1,-2));return b;
+ }
+ void showRescue(){
+  if(rescue==null){
+   int pad=(int)(28*getResources().getDisplayMetrics().density);
+   rescue=new LinearLayout(this);rescue.setOrientation(LinearLayout.VERTICAL);rescue.setGravity(Gravity.CENTER);
+   rescue.setPadding(pad,pad,pad,pad);rescue.setBackgroundColor(0xff0b0e12);rescue.setClickable(true);
+   rescueText=new TextView(this);rescueText.setTextSize(22);rescueText.setTextColor(0xfffff8ec);
+   rescueText.setGravity(Gravity.CENTER);rescueText.setPadding(0,0,0,pad);rescue.addView(rescueText);
+   rescueStop=rescueButton("추출 중지",0xff9b2f2f);
+   rescueStop.setOnClickListener(v->{if(visible&&canStop()){m.cancel();updateRescue();refreshSoon();}});
+   rescueHome=rescueButton("홈 앱 설정",0xff29323d);
+   rescueHome.setOnClickListener(v->admin.authorize(()->open(Settings.ACTION_HOME_SETTINGS)));
+   stage.addView(rescue,new FrameLayout.LayoutParams(-1,-1));
+  }
+  updateRescue();
+ }
+ void hideRescue(){
+  if(rescue==null)return;
+  stage.removeView(rescue);rescue=null;rescueText=null;rescueStop=rescueHome=null;
+ }
+ boolean canStop(){return m.phase>=Studio.HOME&&m.phase<=Studio.RUN||m.canAbort();}
+ void updateRescue(){
+  if(rescue==null)return;
+  boolean brewing=m.phase==Studio.START||m.phase==Studio.RUN;
+  String text=m.phase==Studio.CHECK?"본체 확인 필요\n"+m.reason:m.phase==Studio.STOP?"중지 확인 중\n머신이 멈출 때까지 기다려 주세요.":
+   brewing?"화면을 다시 여는 중이에요\n추출은 계속되고 있어요.":screenFailures>2?"화면을 열 수 없습니다. 자동으로 다시 시도합니다.\nAndroid WebView를 확인해 주세요.":"화면을 다시 여는 중이에요";
+  if(!text.contentEquals(rescueText.getText()))rescueText.setText(text);
+  String stop=m.phase==Studio.CHECK?(m.stopIssued?"다시 중지":"추출 중지"):brewing?"추출 중지":"준비 취소";
+  if(!stop.contentEquals(rescueStop.getText()))rescueStop.setText(stop);
+  rescueStop.setVisibility(canStop()?View.VISIBLE:View.GONE);
+  rescueHome.setVisibility(screenFailures>2&&!m.locked()?View.VISIBLE:View.GONE);
  }
  void open(String action){if(!admin.canOpenSystem())return;try{startActivity(new Intent(action));}catch(Exception e){toast("Android 설정을 열 수 없습니다");}}
  void toast(String text){Toast.makeText(this,text,Toast.LENGTH_SHORT).show();}
@@ -391,7 +470,7 @@ public final class Front extends Activity {
  }
  boolean homeRole,lockActive;
  void push(boolean full){
-  if(!loaded||web==null)return;
+  if(!loaded||web==null){updateRescue();return;}
   if(stopCheck!=null&&!m.canAcknowledge())stopCheck.dismiss();
   try{
    if(m.phase==Studio.DONE&&selected>=0&&recorded!=m.serial){
@@ -411,6 +490,7 @@ public final class Front extends Activity {
     .put("choices",new JSONObject(radio.names)).put("busy",Studio.occupied(m.state)&&!m.active())
     .put("linkLost",m.linkLost).put("canAcknowledge",m.canAcknowledge())
     .put("fault",m.fault).put("lowWater",m.lowWater()).put("canPro",m.canPro()).put("canAbort",m.canAbort())
+    .put("stopTried",m.stopIssued).put("cancelled",m.cancelled)
     .put("restore",m.borrowed&&!m.active()).put("reason",m.reason).put("grams",m.grams)
     .put("stage",m.state).put("age",m.active()||m.phase==Studio.DONE?(now-m.since)/1000:0)
     .put("elapsed",m.pourAt<0?-1:(now-m.pourAt)/1000).put("quiet",m.phase==Studio.RUN&&now-m.contact>35000)
@@ -470,7 +550,9 @@ public final class Front extends Activity {
   writer.println(prefix+"CoffeeDesk BLE="+radio.line+" mtu="+radio.mtu+" confirmed="+m.confirmed);
   writer.println(prefix+"CoffeeDesk voiceReady="+voiceReady+" voiceStarted="+(voiceStream!=0));
  }
- public void onResume(){super.onResume();visible=true;admin.resume();immersive();updatePanel();arm(this,schedule.hours);ui.removeCallbacks(loop);ui.post(loop);push(true);cards.resume();remote.resume();updates.resume();}
+ public void onResume(){super.onResume();visible=true;admin.resume();immersive();updatePanel();arm(this,schedule.hours);ui.removeCallbacks(loop);ui.post(loop);
+  if(web==null){ui.removeCallbacks(reopen);ui.post(reopen);}
+  push(true);cards.resume();remote.resume();updates.resume();}
  public void onPause(){
   if(stopCheck!=null)stopCheck.dismiss();
   visible=false;admin.leave();refreshQueued=false;foregroundEpoch++;cards.pause();ui.removeCallbacks(loop);
@@ -494,7 +576,8 @@ public final class Front extends Activity {
   if(web!=null)web.destroy();super.onDestroy();
  }
  @Override public void onBackPressed(){
-  if(!loaded){admin.authorize(()->open(Settings.ACTION_HOME_SETTINGS));return;}
+  // Leaving during a brew would drop the machine link, so Back waits for the screen.
+  if(!loaded){if(screenFailures>2&&!m.locked())admin.authorize(()->open(Settings.ACTION_HOME_SETTINGS));return;}
   web.evaluateJavascript("window.back&&window.back()",null);
  }
 }

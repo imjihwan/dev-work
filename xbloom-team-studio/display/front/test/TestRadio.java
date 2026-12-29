@@ -130,8 +130,9 @@ class BluetoothGatt extends BluetoothGattService {
  }
  boolean writeDescriptor(BluetoothGattDescriptor d){return writeDescriptor(d,d.value)==0;}
  int writeCharacteristic(BluetoothGattCharacteristic c,byte[] frame,int type){
-  TestRadio.check(!closed&&c==tx&&Arrays.equals(frame,Studio.hello()));
-  trace.add(type==1?"8100":"8100+response");return 0;
+  int cmd=Studio.cmd(frame);
+  TestRadio.check(!closed&&c==tx&&(Arrays.equals(frame,Studio.hello())||cmd==4507||cmd==40519));
+  trace.add(cmd+(type==1?"":"+response"));return 0;
  }
  boolean writeCharacteristic(BluetoothGattCharacteristic c){return writeCharacteristic(c,c.value,c.writeType)==0;}
 }
@@ -477,12 +478,14 @@ public class TestRadio {
   check(r.machine.confirmed&&r.machine.phase==Studio.CHECK);
   for(int v:new int[]{31,34,16}){
    frame(r,recovery.rx,stateFrame(v));tick(r,1000);
-   r.machine.start(r.machine.serial);r.machine.cancel();
-   check(r.machine.phase==Studio.CHECK&&!r.machine.canAbort());
+   r.machine.start(r.machine.serial);
+   check(r.machine.phase==Studio.CHECK&&r.machine.canAbort());
   }
+  trace(recovery,"FFE2 8100"); // reconnecting alone sends no control
+  r.machine.cancel();sent(r);trace(recovery,"FFE2 8100 4507");
   frame(r,recovery.rx,stateFrame(65));tick(r,1000);
   check(r.machine.phase==Studio.ERROR&&!r.machine.locked());
-  trace(recovery,"FFE2 8100");
+  trace(recovery,"FFE2 8100 4507");
   for(int phase:new int[]{Studio.LOAD,Studio.READY,Studio.START,Studio.RUN,Studio.STOP}){
    Radio q=client();BluetoothGatt old=first(q);frame(q,old.rx,info);
    Studio m=q.machine;m.enter(phase);m.borrowed=true;m.stopPending=phase==Studio.STOP;

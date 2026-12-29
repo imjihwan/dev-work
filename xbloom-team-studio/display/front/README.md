@@ -1,4 +1,4 @@
-# CoffeeDesk Front 2.1.5
+# CoffeeDesk Front 2.1.6
 
 토스 프론트에서 xBloom Studio를 직접 제어하는 Android 홈 앱입니다. 기기 안에 레시피 8개를 저장하며 BLE로 머신과 통신합니다. 별도 서버나 회사 Wi-Fi가 필요 없습니다.
 
@@ -17,6 +17,15 @@
 - 지원 기기의 IC 또는 NFC 이벤트는 모의 결제 팝업과 음성 효과를 재생합니다. 실제 승인이나 청구는 없으며 카드 내용을 보관하지 않습니다.
 
 [터치 애니메이션 영상](Touch-Front.mp4) · [설치와 머신 등록](사용안내.md) · [추출 과정 미리보기](Extraction.png) · [터치 및 화면 검토](UX검토.md)
+
+## 2.1.6 변경 사항
+
+- 따로 작업한 두 2.1.5를 합쳤습니다.
+- 시작 직후 중지를 눌러 준비 취소만 전송된 상태에서 머신이 작동을 시작하면 추출 중지를 한 번 이어서 보냅니다.
+- 본체가 완료 신호 대신 대기 신호를 보내도 예상 추출 시간이 지났다면 완료로 표시합니다. 완료 신호가 오지 않으면 본체 확인 화면으로 이동합니다. 사용자가 중지한 추출은 완료로 표시하지 않습니다.
+- 중지 응답이 5초 동안 없거나 추출 중 재연결된 경우, 같은 머신이 작동 신호를 보내면 다시 중지할 수 있습니다. 한 번 누를 때 한 번만 전송하고 자동으로 재전송하지 않습니다.
+- WebView가 종료되거나 응답하지 않으면 화면을 자동으로 다시 엽니다. 그동안 머신 연결을 유지하고 네이티브 중지 버튼을 표시합니다.
+- 취소·중지 안내는 10초, 그 밖의 안내는 30초, Pro 재준비 선택은 60초, 관리 설정은 2분 동안 입력이 없으면 처음으로 돌아갑니다. 원두·물·분쇄기 경고와 본체 확인 화면은 유지합니다.
 
 ## Auto 추출과 경고
 
@@ -44,7 +53,7 @@ Auto 대기를 확인한 뒤 모드를 유지한 채 레시피를 전송합니�
 
 1.9.0부터 관리 설정 → 업데이트에서 갤럭시 핫스팟 연결, 새 버전 확인, 다운로드 및 설치 승인을 진행할 수 있습니다. 1.8.1 이하 기기에는 처음 한 번 APK를 직접 설치하세요. [사용 절차](사용안내.md)를 참고하세요.
 
-배포 시 AndroidManifest.xml의 versionName과 versionCode를 함께 올리고 기존 서명 키로 빌드합니다. GitHub 공개 정식 릴리스에 태그 `coffeedesk-front-v2.1.5` 형식과 파일명 `CoffeeDesk-Front.apk`를 사용합니다. 릴리스 본문 앞 280자가 표시됩니다. 개인 공유 링크, 개인 레시피, 키 파일은 게시하지 마세요. 초안 상태에서 APK를 첨부하고 서명과 SHA-256을 검증한 뒤 공개합니다.
+배포 시 AndroidManifest.xml의 versionName과 versionCode를 함께 올리고 기존 서명 키로 빌드합니다. GitHub 공개 정식 릴리스에 태그 `coffeedesk-front-v2.1.6` 형식과 파일명 `CoffeeDesk-Front.apk`를 사용합니다. 릴리스 본문 앞 280자가 표시됩니다. 개인 공유 링크, 개인 레시피, 키 파일은 게시하지 마세요. 초안 상태에서 APK를 첨부하고 서명과 SHA-256을 검증한 뒤 공개합니다.
 
 앱은 imjihwan/dev-work의 최근 릴리스 최대 100개 중 해당 태그의 가장 높은 정식 버전을 선택합니다. 패키지 이름, 버전 이름, 증가한 버전 코드, 설치된 앱과 동일한 서명자, GitHub가 제공하는 크기와 SHA-256을 검사합니다. 별도 토큰은 필요하지 않습니다. 허용된 GitHub HTTPS 주소로만 접속하며 WebView는 네트워크에 접근할 수 없습니다.
 
@@ -66,6 +75,7 @@ Windows PowerShell 7, Node.js, JDK 17, Android SDK Platform 35와 Build Tools 35
     node test/motion.cjs build/assets
     node test/response.cjs build/assets
     node test/alerts.cjs build/assets
+    node test/idle.cjs build/assets
     node test/card-reader.cjs
     node test/card.cjs build/assets
     node test/flows.cjs build/assets
