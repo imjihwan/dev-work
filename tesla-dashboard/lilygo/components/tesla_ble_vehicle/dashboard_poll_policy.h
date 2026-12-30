@@ -8,6 +8,18 @@ constexpr uint32_t DASHBOARD_AUX_TIMEOUT_MS = 800;
 // The corresponding drive timeout is exercised by test_aux_deadline.py.
 constexpr uint32_t DASHBOARD_DRIVE_TIMEOUT_MS = 1000;
 
+// Supplement the normal 100 ms task only for a fresh moving sample and only
+// once a drive request is due. Never issue from within a BLE callback.
+constexpr uint32_t DRIVE_PERIOD_MS = 500;
+// Give the regular scheduler one tick of slack. Probing immediately at
+// 500 ms raised traffic and increased pauses on medium-latency traces.
+constexpr uint32_t DRIVE_PROBE_MS = DRIVE_PERIOD_MS + 100;
+template <class Dashboard>
+bool moving_check_due(const Dashboard& s, uint32_t now) {
+  return now - s.dash_drive_poll_at >= DRIVE_PROBE_MS && s.dash_speed_at && now - s.dash_speed_at < 1000 &&
+         !s.dash_asleep && s.dash_speed_present && s.dash_speed > 0 && (s.dash_gear == "D" || s.dash_gear == "R");
+}
+
 // Run at most one poll. The vehicle's queue remains the sole owner of timeouts.
 // State and transport are injected so host tests run the same decision and dispatch.
 template <class Dashboard, class Vehicle, class WakePolicy>
@@ -84,7 +96,7 @@ void poll_dashboard(Dashboard& s, Vehicle* vehicle, WakePolicy wake, uint32_t no
         break;
     }
     s.dash_last_poll_drive = false;
-  } else if (drive_age >= 500) {
+  } else if (drive_age >= DRIVE_PERIOD_MS) {
     vehicle->drive_state_poll(wake);
     ++s.dash_drive_requests;
     s.dash_drive_poll_at = now;

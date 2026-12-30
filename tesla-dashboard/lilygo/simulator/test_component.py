@@ -90,6 +90,11 @@ int main(){
  partial.shift_state.which_type=CarServer_ShiftState_D_tag;
  tick=3700;c.drive(partial);assert(c.dash_missing_in_drive==1);
  d.optional_speed_float.speed_float=0;tick=3800;c.drive(d);assert(c.dash_speed==0 && c.dash_speed_at==tick);
+ d.has_timestamp=true;d.timestamp.seconds=1800000000;d.timestamp.nanos=100000000;
+ c.drive(d);c.drive(d);d.timestamp.nanos=600000000;c.drive(d);
+ assert(c.dash_vehicle_steps==1 && c.dash_vehicle_repeats==1 && c.dash_vehicle_fractions==3);
+ assert(c.dash_vehicle_min==500 && c.dash_vehicle_max==500);
+ d.timestamp.nanos=-1;c.drive(d);assert(!c.dash_vehicle_ms);
  CarServer_ChargeState q=CarServer_ChargeState_init_zero;c.charge(q);assert(std::isnan(c.dash_battery)&&std::isnan(c.dash_range));
  q.which_optional_battery_level=CarServer_ChargeState_battery_level_tag;q.which_optional_battery_range=CarServer_ChargeState_battery_range_tag;
  for(int level:{0,40,80,100}){q.optional_battery_level.battery_level=level;q.optional_battery_range.battery_range=200;c.charge(q);assert(c.dash_battery==level&&std::fabs(c.dash_range-321.8688)<0.001);}

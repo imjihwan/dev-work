@@ -71,6 +71,11 @@ public:
     // A drive reply can be valid without containing a new speed measurement.
     uint32_t dash_drive_rx_at = 0, dash_missing_speed = 0, dash_invalid_speed = 0;
     uint32_t dash_max_drive_gap = 0, dash_min_request_age = 0xffffffffU, dash_max_request_age = 0;
+    uint32_t dash_probe_at = 0, dash_probe_drives = 0;
+    uint32_t dash_latency[4]{};
+    int64_t dash_vehicle_ms = 0;
+    uint32_t dash_vehicle_steps = 0, dash_vehicle_repeats = 0, dash_vehicle_fractions = 0;
+    uint32_t dash_vehicle_min = 0xffffffffU, dash_vehicle_max = 0;
     uint32_t dash_missing_in_park = 0, dash_missing_in_drive = 0;
     uint32_t dash_speed_at = 0, dash_charge_at = 0, dash_gear_at = 0;
     uint32_t dash_drive_poll_at = 0, dash_charge_poll_at = 0, dash_status_poll_at = 0;

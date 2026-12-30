@@ -134,6 +134,22 @@ void TeslaBLEVehicle::initialize_managers() {
       dash_utc_seconds = s.timestamp.seconds;
       dash_clock_at = millis();
     }
+    // Vehicle time is diagnostic only. Never use it to extend a local sample lifetime.
+    if (s.has_timestamp && s.timestamp.seconds >= 1704067200LL && s.timestamp.seconds < 4102444800LL &&
+        s.timestamp.nanos >= 0 && s.timestamp.nanos < 1000000000) {
+      const int64_t stamp = s.timestamp.seconds * 1000 + s.timestamp.nanos / 1000000;
+      const int64_t step = stamp - dash_vehicle_ms;
+      if (stamp % 1000) ++dash_vehicle_fractions;
+      if (step == 0) ++dash_vehicle_repeats;
+      if (dash_vehicle_ms && step > 0 && step <= 10000) {
+        ++dash_vehicle_steps;
+        if (step < dash_vehicle_min) dash_vehicle_min = step;
+        if (step > dash_vehicle_max) dash_vehicle_max = step;
+      }
+      dash_vehicle_ms = stamp;
+    } else {
+      dash_vehicle_ms = 0;
+    }
     ++dash_drive_responses;
     if (!dash_key_rejected && (dash_pair_result == 1 || dash_pair_result == 3)) dash_pair_result = 2;
     this->cancel_timeout("pair-verify");
@@ -142,6 +158,7 @@ void TeslaBLEVehicle::initialize_managers() {
       dash_max_drive_gap = received - dash_drive_rx_at;
     dash_drive_rx_at = received;
     const uint32_t request_age = received - dash_drive_poll_at;
+    ++dash_latency[request_age < 300 ? 0 : request_age < 500 ? 1 : request_age < 800 ? 2 : 3];
     if (request_age < dash_min_request_age) dash_min_request_age = request_age;
     if (request_age > dash_max_request_age) dash_max_request_age = request_age;
     dash_speed_present = s.which_optional_speed_float || s.which_optional_speed;
@@ -235,6 +252,16 @@ void TeslaBLEVehicle::loop() {
     ESP_LOGW(TAG, "GATT connection up but vehicle is disconnected - forcing reconnect");
     connection_reset_policy_.on_force_reconnect(millis());
     this->parent()->disconnect();
+    return;
+  }
+  constexpr bool check_moving_deadlines = true;
+  const uint32_t now = millis();
+  if (check_moving_deadlines && gatt_established && vehicle_connected && now - dash_probe_at >= 20 &&
+      moving_check_due(*this, now)) {
+    dash_probe_at = now;
+    const auto before = dash_drive_requests;
+    poll_dashboard(*this, vehicle_.get(), TeslaBLE::WakePolicy::NO_WAKE_SKIP, now);
+    if (dash_drive_requests != before) ++dash_probe_drives;
   }
 }
 
@@ -259,6 +286,13 @@ void TeslaBLEVehicle::dashboard_update() {
              unsigned(dash_max_drive_gap), unsigned(dash_min_request_age == 0xffffffffU ? 0 : dash_min_request_age),
              unsigned(dash_max_request_age), unsigned(dash_missing_speed), unsigned(dash_missing_in_park),
              unsigned(dash_missing_in_drive), unsigned(dash_invalid_speed));
+    ESP_LOGI(TAG, "Drive timing: probe_drives=%u latency_bins=%u/%u/%u/%u vehicle_ms=%u-%u steps=%u repeated=%u fractional=%u",
+             unsigned(dash_probe_drives), unsigned(dash_latency[0]), unsigned(dash_latency[1]), unsigned(dash_latency[2]),
+             unsigned(dash_latency[3]), unsigned(dash_vehicle_steps ? dash_vehicle_min : 0), unsigned(dash_vehicle_max),
+             unsigned(dash_vehicle_steps), unsigned(dash_vehicle_repeats), unsigned(dash_vehicle_fractions));
+    dash_probe_drives = dash_vehicle_steps = dash_vehicle_repeats = dash_vehicle_fractions = dash_vehicle_max = 0;
+    dash_vehicle_min = 0xffffffffU;
+    for (auto &count : dash_latency) count = 0;
     dash_max_drive_gap = dash_max_request_age = 0;
     dash_min_request_age = 0xffffffffU;
     dash_update_log_at = tick_now;
@@ -1023,6 +1057,7 @@ void TeslaBLEVehicle::handle_connection_lost() {
   dash_destination.clear();
   dash_speed = dash_battery = dash_range = NAN;
   dash_speed_present = false;
+  dash_vehicle_ms = 0;
   dash_drive_rx_at = 0;
   dash_speed_at = 0;
   dash_gear_at = 0;
