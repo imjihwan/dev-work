@@ -22,5 +22,6 @@ s = analyze([
 assert (s['late'], s['missing'], s['expired'], s['health'], s['rx_long']) == (1, 1, 1, 3, 3)
 assert (s['absent'], s['park'], s['drive'], s['invalid'], s['pairs']) == (4, 2, 1, 1, 1)
 assert (s['fast'], s['long'], s['repeat'], s['fraction'], s['render']) == (6, 1, 3, 5, 23)
+assert (s['steps'], s['step_min'], s['step_max']) == (9, 400, 700)
 assert 'personal' not in '\n'.join(summary(s)) and not analyze(['unrelated'])
 print('Drive log: samples, elapsed counters, restarts, incomplete lines and summary scope passed.')

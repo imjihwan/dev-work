@@ -52,6 +52,10 @@ def analyze(lines):
             elif key == 'timing':
                 for name, value in zip(['probes', 'fast', 'mid', 'slow', 'long'], values):
                     stats[name] += value
+                if values[7]:
+                    stats['step_min'] = min(stats.get('step_min', values[5]), values[5])
+                    stats['step_max'] = max(stats['step_max'], values[6])
+                    stats['steps'] += values[7]
                 stats['repeat'] += values[8]
                 stats['fraction'] += values[9]
             elif key == 'frames':
@@ -76,6 +80,8 @@ def summary(s):
     if s['timing']:
         yield (f"추가 확인으로 시작한 주행 요청 {s['probes']}건, "
                f"응답 구간별 건수(<300/300~499/500~799/≥800ms) {s['fast']}/{s['mid']}/{s['slow']}/{s['long']}")
+        if s['steps']:
+            yield f"차량 시각 증가 {s['steps']}건, 간격 {s['step_min']}~{s['step_max']}ms"
         yield f"차량 시각 반복 {s['repeat']}건, 밀리초 단위 소수부 관측 {s['fraction']}건"
     if s['frames']:
         yield f"전체 그리기 {s['full']}/{100*s['frames']}, 화면 그리기 최대 {s['render']}ms"
