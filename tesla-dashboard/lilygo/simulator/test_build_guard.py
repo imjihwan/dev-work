@@ -71,5 +71,10 @@ with tempfile.TemporaryDirectory() as tmp:
         pass
     assert not receipt.exists() and factory.exists()
     invoke('flash', False)
+    invoke('compile')
+    font.unlink()
+    invoke('compile', False)
+    assert not receipt.exists()
+    invoke('flash', False)
     assert len(writes) == 1
 print('Build guard: matching artifact accepted, stale config/VIN/font/source/image, corrupt receipt and failed compile rejected.')

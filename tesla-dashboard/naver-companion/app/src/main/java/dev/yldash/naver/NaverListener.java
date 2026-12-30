@@ -21,6 +21,7 @@ public class NaverListener extends NotificationListenerService {
       new ArrayBlockingQueue<>(1), new ThreadPoolExecutor.DiscardOldestPolicy());
   final TurnGate turns = new TurnGate();
   boolean deadlineScheduled, clearing;
+  static final int ARTWORK_DEADLINE_MS = 250;
   final Runnable parseTimeout = () -> {
     if (instance == this && clearing)
       clear();
@@ -197,14 +198,20 @@ public class NaverListener extends NotificationListenerService {
     // than drawing. The deadline belongs to the first outstanding request.
     if (!deadlineScheduled) {
       deadlineScheduled = true;
-      main.postDelayed(textDeadline, 250);
+      main.postDelayed(textDeadline, ARTWORK_DEADLINE_MS);
     }
+    long queued = SystemClock.elapsedRealtime();
     icons.execute(() -> {
+      long started = SystemClock.elapsedRealtime();
       byte[] mask;
       try {
         mask = bitmap(icon);
       } catch (RuntimeException unavailable) {
         mask = null;
+      }
+      long finished = SystemClock.elapsedRealtime();
+      if (finished - queued >= ARTWORK_DEADLINE_MS && Log.isLoggable("NaverBridge", Log.DEBUG)) {
+        Log.d("NaverBridge", "Slow icon queue_ms=" + (started - queued) + " draw_ms=" + (finished - started));
       }
       final byte[] result = mask;
       main.post(() -> {

@@ -71,6 +71,8 @@ if args.action == 'flash':
 else:
     if args.action == 'compile':
         receipt.unlink(missing_ok=True)
+        if not digits.is_file():
+            parser.error('Numeric font missing. Set TESLA_DASH_DIGIT_FONT to a local font file.')
         inputs = fingerprint()
     source = (root / 'dashboard.yaml').read_text(encoding='utf-8')
     if source.count('build_path: C:/cyldash') != 1 or source.count('file: C:/Windows/Fonts/bahnschrift.ttf') != 2:
