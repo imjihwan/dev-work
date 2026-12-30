@@ -103,7 +103,7 @@ inline void check_frames(dashboard_ui::Fonts f) {
   };
   for (unsigned i = 0; i < 2400; ++i) {
     t += random(201);
-    switch (random(23)) {
+    switch (random(26)) {
       case 0:
         car.dash_gear = random(2) ? "D" : "R";
         car.dash_gear_at = t;
@@ -180,6 +180,18 @@ inline void check_frames(dashboard_ui::Fonts f) {
         break;
       case 21:
         car.dash_pair_result = random(4);
+        break;
+      case 23:
+        car.dash_gear = random(2) ? "P" : "N";
+        car.dash_gear_at = t;
+        break;
+      case 24:
+        car.dash_destination = random(2) ? "서울" : "서울숲";
+        car.dash_nav_at = t;
+        break;
+      case 25:
+        car.dash_nav_minutes = random(300);
+        car.dash_nav_at = t;
         break;
       case 22:
         car.dash_key_rejected = !car.dash_key_rejected;
