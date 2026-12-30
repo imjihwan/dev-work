@@ -3,6 +3,7 @@
 #include "tesla_ble_vehicle.h"
 #include "dashboard_poll_policy.h"
 #include <client.h>
+#include <vin_utils.h>
 #include <cinttypes>
 #include <cstring>
 #include <defs.h>
@@ -82,6 +83,7 @@ void TeslaBLEVehicle::initialize_managers() {
   ESP_LOGD(TAG, "Wiring up callbacks...");
   vehicle_->set_key_not_paired_callback([this]() { handle_key_not_paired(); });
 
+#if ESPHOME_LOG_LEVEL >= ESPHOME_LOG_LEVEL_VERBOSE
   vehicle_->set_raw_message_callback([this](const std::vector<uint8_t> &data) {
     std::string hex = TeslaBLE::format_hex(data.data(), data.size());
     if (hex != last_rx_hex_) {
@@ -89,9 +91,16 @@ void TeslaBLEVehicle::initialize_managers() {
       last_rx_hex_ = hex;
     }
   });
+#endif
 
   vehicle_->set_vehicle_status_callback([this](const VCSEC_VehicleStatus &s) {
     state_manager_.update_vehicle_status(s);
+    if (dash_sleep_state != int(s.vehicleSleepStatus)) {
+      dash_sleep_state = int(s.vehicleSleepStatus);
+      ESP_LOGI(TAG, "Vehicle sleep state=%d at %u ms", dash_sleep_state, unsigned(millis()));
+    }
+    dash_user_presence = int(s.userPresence);
+    dash_lock_state = int(s.vehicleLockState);
     dash_awake = s.vehicleSleepStatus == VCSEC_VehicleSleepStatus_E_VEHICLE_SLEEP_STATUS_AWAKE;
   });
 
@@ -101,7 +110,7 @@ void TeslaBLEVehicle::initialize_managers() {
     dash_range = s.which_optional_battery_range ? s.optional_battery_range.battery_range * 1.609344f : NAN;
     dash_charge_at = millis();
     ++dash_charge_responses;
-    if (dash_pair_result == 1 || dash_pair_result == 3) dash_pair_result = 2;
+    if (!dash_key_rejected && (dash_pair_result == 1 || dash_pair_result == 3)) dash_pair_result = 2;
     this->cancel_timeout("pair-verify");
     ESP_LOGI(TAG, "Charge response #%u: SOC field=%u range field=%u", unsigned(dash_charge_responses), unsigned(s.which_optional_battery_level), unsigned(s.which_optional_battery_range));
     if (!std::isfinite(dash_battery) || dash_battery < 0 || dash_battery > 100) dash_battery = NAN;
@@ -125,7 +134,7 @@ void TeslaBLEVehicle::initialize_managers() {
       dash_clock_at = millis();
     }
     ++dash_drive_responses;
-    if (dash_pair_result == 1 || dash_pair_result == 3) dash_pair_result = 2;
+    if (!dash_key_rejected && (dash_pair_result == 1 || dash_pair_result == 3)) dash_pair_result = 2;
     this->cancel_timeout("pair-verify");
     dash_speed_present = s.which_optional_speed_float || s.which_optional_speed;
     if (dash_drive_responses <= 3 || dash_drive_responses % 20 == 0)
@@ -251,12 +260,8 @@ void TeslaBLEVehicle::set_vin(const char *vin) {
   }
 
   vin_ = vin;
-
-
-  if (vehicle_) {
-    vehicle_->set_vin(vin_);
-  vehicle_->set_dashboard_aux_timeout_ms(800);
-  }
+  advertisement_name_ = TeslaBLE::get_vin_advertisement_name(vin_);
+  if (vehicle_) vehicle_->set_vin(vin_);
 }
 
 void TeslaBLEVehicle::set_role(const std::string &role) {
@@ -458,6 +463,7 @@ void TeslaBLEVehicle::set_force_update_button(button::Button *button) {
 void TeslaBLEVehicle::handle_key_not_paired() {
   key_rejected_ = true;
   dash_key_rejected = true;
+  dash_pair_result = 3;
   this->cancel_timeout("command-failed-warning");
   this->status_set_warning("Pairing required: press Pair BLE Key, tap a key card, and approve in the car");
   if (pairing_required_sensor_)
@@ -887,46 +893,48 @@ void TeslaBLEVehicle::gattc_event_handler(esp_gattc_cb_event_t event,
     break;
 
   case ESP_GATTC_SEARCH_CMPL_EVT: {
-    auto *readChar = this->parent()->get_characteristic(this->service_uuid_,
-                                                        this->read_uuid_);
-    if (readChar == nullptr) {
-      ESP_LOGE(TAG, "Read characteristic not found");
+    if (node_state != espbt::ClientState::CONNECTED || notify_pending_ ||
+        param->search_cmpl.conn_id != parent()->get_conn_id()) break;
+    read_handle_ = write_handle_ = 0;
+    if (param->search_cmpl.status != ESP_GATT_OK) {
+      ESP_LOGE(TAG, "Service discovery failed");
       break;
     }
-    this->read_handle_ = readChar->handle;
-
-    auto reg_status = esp_ble_gattc_register_for_notify(
-        this->parent()->get_gattc_if(), this->parent()->get_remote_bda(),
-        readChar->handle);
-    if (reg_status) {
-      ESP_LOGE(TAG, "Failed to register for notifications: %d", reg_status);
-    }
-
-    auto *writeChar = this->parent()->get_characteristic(this->service_uuid_,
-                                                         this->write_uuid_);
-    if (writeChar == nullptr) {
-      ESP_LOGE(TAG, "Write characteristic not found");
+    auto *read_char = parent()->get_characteristic(service_uuid_, read_uuid_);
+    auto *write_char = parent()->get_characteristic(service_uuid_, write_uuid_);
+    if (!read_char || !read_char->handle || !write_char || !write_char->handle) {
+      ESP_LOGE(TAG, "Missing BLE read or write characteristic");
       break;
     }
-    this->write_handle_ = writeChar->handle;
+    // Let BLEClient retain its discovery cache until registration completes.
+    const auto status = parent()->register_for_notify(read_char->handle);
+    if (status != ESP_OK) {
+      ESP_LOGE(TAG, "Cannot request notifications: %d", status);
+      break;
+    }
+    read_handle_ = read_char->handle;
+    write_handle_ = write_char->handle;
+    notify_pending_ = true;
     break;
   }
 
   case ESP_GATTC_REG_FOR_NOTIFY_EVT:
-    if (param->reg_for_notify.handle != this->read_handle_)
-      break;
+    // This ESP-IDF event has a handle but no connection ID.
+    if (node_state != espbt::ClientState::CONNECTED || !notify_pending_ ||
+        !read_handle_ || !write_handle_ || param->reg_for_notify.handle != read_handle_) break;
+    notify_pending_ = false;
     if (param->reg_for_notify.status != ESP_GATT_OK) {
+      read_handle_ = write_handle_ = 0;
       ESP_LOGE(TAG, "Failed to register for notifications");
       break;
     }
-
-    this->node_state = espbt::ClientState::ESTABLISHED;
+    node_state = espbt::ClientState::ESTABLISHED;
     ESP_LOGI(TAG, "BLE connection fully established");
     handle_connection_established();
     break;
 
   case ESP_GATTC_NOTIFY_EVT: {
-    if (param->notify.conn_id != this->parent()->get_conn_id() ||
+    if (!is_connected() || param->notify.conn_id != this->parent()->get_conn_id() ||
         param->notify.handle != this->read_handle_)
       break;
 
@@ -973,6 +981,7 @@ void TeslaBLEVehicle::handle_connection_established() {
 }
 
 void TeslaBLEVehicle::handle_connection_lost() {
+  notify_pending_ = false;
   this->read_handle_ = 0;
   this->write_handle_ = 0;
   dash_power = NAN;
@@ -987,6 +996,8 @@ void TeslaBLEVehicle::handle_connection_lost() {
   dash_gear_at = 0;
   dash_charge_at = 0;
   dash_awake = false;
+  dash_sleep_state = dash_user_presence = dash_lock_state = -1;
+  if (dash_pair_result == 2) dash_pair_result = 0;
   if (vehicle_ && vehicle_->is_connected())
     vehicle_->set_connected(false);
   if (ble_adapter_)

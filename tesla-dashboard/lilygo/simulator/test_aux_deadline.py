@@ -1,7 +1,7 @@
 from pathlib import Path
 import subprocess,sys,tempfile
 r=Path(__file__).resolve().parents[1]
-s=(r/'protocol/tesla-ble/src/vehicle.cpp').read_text()
+s=(r/'protocol/tesla-ble/src/vehicle.cpp').read_text(encoding='utf-8')
 body=s.split('case CommandState::WAITING_FOR_RESPONSE: {',1)[1].split('    } break;',1)[0]
 code=r'''#include <cassert>
 #include <chrono>

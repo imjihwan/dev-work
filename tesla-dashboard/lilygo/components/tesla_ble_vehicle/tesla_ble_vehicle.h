@@ -72,6 +72,7 @@ public:
     uint32_t dash_drive_poll_at = 0, dash_charge_poll_at = 0, dash_status_poll_at = 0;
     std::string dash_gear = "--";
     bool dash_awake = false;
+    int dash_sleep_state = -1, dash_user_presence = -1, dash_lock_state = -1;
     uint32_t dash_update_count = 0, dash_update_log_at = 0;
     uint32_t dash_update_prev_ms = 0, dash_update_min_ms = 0xffffffffU, dash_update_max_ms = 0;
     int dash_pair_result = 0;
@@ -96,6 +97,7 @@ public:
     // Configuration setters
     // ==========================================================================
     void set_vin(const char *vin);
+    const std::string &advertisement_name() const { return advertisement_name_; }
     void set_role(const std::string &role);
     void set_charging_amps_max(int amps_max);
     
@@ -199,7 +201,9 @@ public:
     }
 
     // BLE connection state
-    bool is_connected() const { return node_state == espbt::ClientState::ESTABLISHED; }
+    bool is_connected() const {
+      return node_state == espbt::ClientState::ESTABLISHED && read_handle_ && write_handle_ && !notify_pending_;
+    }
     uint16_t get_write_handle() const { return write_handle_; }
 
 private:
@@ -218,6 +222,7 @@ private:
 
     // Configuration
     std::string vin_;
+    std::string advertisement_name_;
     std::string role_;
     
     // Polling intervals
@@ -238,7 +243,10 @@ private:
     uint16_t read_handle_{0};
     uint16_t write_handle_{0};
 
+    bool notify_pending_{false};
+#if ESPHOME_LOG_LEVEL >= ESPHOME_LOG_LEVEL_VERBOSE
     std::string last_rx_hex_;
+#endif
 
     // Fallback until the vehicle reports its maximum.
     int configured_charging_amps_max_{DEFAULT_CHARGING_AMPS_MAX};

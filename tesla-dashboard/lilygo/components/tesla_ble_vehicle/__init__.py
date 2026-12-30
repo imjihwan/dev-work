@@ -1,3 +1,5 @@
+import re
+
 import esphome.codegen as cg
 import esphome.config_validation as cv
 from esphome.components import ble_client, binary_sensor, button, switch, number, sensor, text_sensor, lock, cover, climate, select
@@ -77,6 +79,12 @@ SetChargingAmpsAction = tesla_ble_vehicle_ns.class_("SetChargingAmpsAction", aut
 SetChargingLimitAction = tesla_ble_vehicle_ns.class_("SetChargingLimitAction", automation.Action)
 
 # Configuration constants
+def validate_vin(value):
+    if not isinstance(value, str) or not re.fullmatch(r"[A-HJ-NPR-Z0-9]{17}", value):
+        raise cv.Invalid("VIN must have 17 uppercase letters or digits, excluding I, O and Q.")
+    return value
+
+
 CONF_VIN = "vin"
 CONF_CHARGING_AMPS_MAX = "charging_amps_max"
 DEFAULT_CHARGING_AMPS_MAX = 32
@@ -311,7 +319,7 @@ CONFIG_SCHEMA = (
     cv.Schema(
         {
             cv.GenerateID(CONF_ID): cv.declare_id(TeslaBLEVehicle),
-            cv.Required(CONF_VIN): cv.string,
+            cv.Required(CONF_VIN): validate_vin,
             cv.Optional(CONF_CHARGING_AMPS_MAX, default=DEFAULT_CHARGING_AMPS_MAX): cv.int_range(min=1, max=48),
             # C++ start_pairing() maps these roles to Keys_Role_* enums.
             cv.Optional(CONF_ROLE, default="DRIVER"): cv.one_of("DRIVER", "CHARGING_MANAGER", upper=True),

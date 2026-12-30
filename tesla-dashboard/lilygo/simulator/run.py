@@ -1,11 +1,13 @@
 from pathlib import Path
+import os
 import re
 import subprocess
 import sys
 from PIL import Image,ImageDraw,ImageFont
 
 root=Path(__file__).resolve().parent.parent
-main=Path('C:/cyldash/src/main.cpp').read_text(encoding='utf-8')
+build=Path(os.environ.get("TESLA_DASH_BUILD_PATH", "C:/cyldash"))
+main=(build/'src/main.cpp').read_text(encoding='utf-8')
 arrays=re.findall(r'static constexpr uint8_t uint8_t_id\w*\[\] PROGMEM = \{.*?\};',main,re.S)
 glyphs=re.findall(r'static const font::Glyph font_glyph_id\w*\[\] = \{.*?\};',main,re.S)
 constructors=re.findall(r'new\((font_\w+)\) font::Font\(([^;]+)\);',main)
@@ -21,7 +23,7 @@ if 'MISSING_GLYPH' in result.stderr:
     raise RuntimeError(result.stderr)
 for ppm in out.glob('*.ppm'):
     Image.open(ppm).save(ppm.with_suffix('.png'))
-font=ImageFont.truetype('C:/Windows/Fonts/segoeui.ttf',16)
+font=ImageFont.truetype(str(root/'fonts/Pretendard-Medium.ttf'),16)
 names=['Disconnected','Parked / zero','Normal / 88','Low battery / 120','Maximum digits / 350','Regen -35 kW','Power / navigation','Long destination / -150','Temperature / tires','Missing nav / power','Stale data','Range only','0 kW / battery only','Left settings','Right settings','Appearance','Searching','Pairing','Pairing failed','Moving / pairing blocked','Battery 39%','Battery 40%','Battery 79%','Battery 80%']
 for page,start in enumerate(range(0,24,5)):
     sheet=Image.new('RGB',(1320,5*216+24),'#303238');d=ImageDraw.Draw(sheet)

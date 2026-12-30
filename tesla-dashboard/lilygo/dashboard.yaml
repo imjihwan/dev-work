@@ -70,8 +70,8 @@ esp32_ble_tracker:
   on_ble_advertise:
     then:
       - lambda: |-
-          const auto expected = TeslaBLE::get_vin_advertisement_name("${vehicle_vin}");
-          if (x.get_name() == expected && id(car_link).get_address() != x.address_uint64()) {
+          const auto &expected = id(car).advertisement_name();
+          if (!expected.empty() && x.get_name() == expected && id(car_link).get_address() != x.address_uint64()) {
             id(car_link).set_address(x.address_uint64());
             id(car_link).set_remote_addr_type(x.get_address_type());
             ESP_LOGI("dashboard", "Found configured vehicle");
@@ -86,11 +86,8 @@ tesla_ble_vehicle:
   update_interval: 100ms
   id: car
   ble_client_id: car_link
-  vin: ${vehicle_vin}
+  vin: !secret vehicle_vin
   role: DRIVER
-
-substitutions:
-  vehicle_vin: !secret vehicle_vin
 
 i2c:
   sda: GPIO15

@@ -274,7 +274,7 @@ struct SettingsFrameCache {
 template<class Vehicle>
 inline void render(Display&d,Vehicle*car,Fonts f,int left,int right,int mode,bool settings,int tab,int side,int theme,int brightness,uint32_t notice,SpeedMotion*motion=nullptr,SettingsFrameCache*cache=nullptr,bool demo=false){
   left=left==0?4:std::clamp(left,1,6);right=right==0?1:std::clamp(right,1,6);mode=std::clamp(mode,0,2);tab=std::clamp(tab,0,2);
-  uint32_t now=esphome::millis();Palette p=palette(theme);bool linked=car->is_connected(),live=fresh(linked,car->dash_speed_at,now,2000);
+  uint32_t now=esphome::millis();Palette p=palette(theme);bool linked=car->is_connected(),live=fresh(linked,car->dash_speed_at,now,2000)&&std::isfinite(car->dash_speed);
   bool temp=left==3||right==3,tires=left==5||right==5;if(temp&&!car->dash_want_temperature)car->dash_temp_poll_at=now-30000;if(tires&&!car->dash_want_tpms)car->dash_tpms_poll_at=now-30000;car->dash_want_temperature=temp;car->dash_want_tpms=tires;
   float shown_speed=motion?motion->update(car->dash_speed,live,now,car->dash_speed_at):car->dash_speed;
   if(cache){

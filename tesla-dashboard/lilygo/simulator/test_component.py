@@ -1,5 +1,7 @@
 from pathlib import Path
-import subprocess,sys,tempfile
+import os,subprocess,sys,tempfile
+build=Path(os.environ.get("TESLA_DASH_BUILD_PATH", "C:/cyldash"))
+nanopb=Path(os.environ.get("NANOPB_DIR", build/"build/_deps/nanopb-src"))
 root=Path(__file__).resolve().parents[1]
 src=(root/'components/tesla_ble_vehicle/tesla_ble_vehicle.cpp').read_text(encoding='utf-8')
 hdr=(root/'components/tesla_ble_vehicle/tesla_ble_vehicle.h').read_text(encoding='utf-8')
@@ -42,7 +44,7 @@ void vcsec_poll(TeslaBLE::WakePolicy){calls+='V';}void drive_state_poll(TeslaBLE
 struct Manager{void update_charging_power(int){} void update_charge_state(const CarServer_ChargeState&){} void update_drive_state(const CarServer_DriveState&){} };
 struct TeslaBLEVehicle{
 '''+fields+r'''
-espbt::ClientState node_state=espbt::ClientState::IDLE;bool linked=true,key_rejected_=false;std::string role_="DRIVER";uint16_t read_handle_=11,write_handle_=12;uint32_t last_vcsec_poll_=0;
+espbt::ClientState node_state=espbt::ClientState::IDLE;bool linked=true,key_rejected_=false,notify_pending_=false;std::string role_="DRIVER";uint16_t read_handle_=11,write_handle_=12;uint32_t last_vcsec_poll_=0;
 std::shared_ptr<Vehicle>vehicle_=std::make_shared<Vehicle>();std::shared_ptr<Adapter>ble_adapter_=std::make_shared<Adapter>();
 Sensor *pairing_required_sensor_=nullptr;Parent parent_;Manager state_manager_;
 std::map<std::string,std::function<void()>>timers;
@@ -79,8 +81,10 @@ int main(){
  q.which_optional_battery_level=CarServer_ChargeState_battery_level_tag;q.which_optional_battery_range=CarServer_ChargeState_battery_range_tag;
  for(int level:{0,40,80,100}){q.optional_battery_level.battery_level=level;q.optional_battery_range.battery_range=200;c.charge(q);assert(c.dash_battery==level&&std::fabs(c.dash_range-321.8688)<0.001);}
  for(int bad:{-1,101}){q.optional_battery_level.battery_level=bad;c.charge(q);assert(std::isnan(c.dash_battery));}
+ c.dash_pair_result=2;c.notify_pending_=true;
  c.dash_speed=30;c.dash_battery=80;c.dash_range=300;c.dash_speed_at=c.dash_charge_at=100;c.linked=false;c.handle_connection_lost();
  assert(std::isnan(c.dash_speed)&&std::isnan(c.dash_battery)&&std::isnan(c.dash_range));assert(!c.dash_speed_at&&!c.dash_charge_at&&!c.read_handle_&&!c.write_handle_);
+ assert(!c.notify_pending_ && c.dash_pair_result==0);
  c.close_event();c.disconnect_event();assert(c.node_state==espbt::ClientState::IDLE);assert(c.vehicle_->resets==1);assert(c.start_pairing()==-1);
  c.linked=true;c.key_rejected_=c.dash_key_rejected=true;c.handle_connection_established();assert(!c.key_rejected_&&!c.dash_key_rejected&&c.vehicle_->calls=="VDC");
  assert(c.start_pairing()==0);assert(c.start_pairing()==-1);assert(c.vehicle_->pairs==1);
@@ -93,6 +97,6 @@ int main(){
 '''
 with tempfile.TemporaryDirectory() as tmp:
  p=Path(tmp);(p/'test.cpp').write_text(code,encoding='utf-8')
- subprocess.run([sys.executable,'-m','ziglang','c++','-std=c++17','-I'+str(root/'protocol/tesla-ble/generated/include'),'-I'+str(root/'protocol/tesla-ble/include'),'-IC:/cyldash/build/_deps/nanopb-src',str(p/'test.cpp'),str(root/'protocol/tesla-ble/src/state_text.cpp'),'-o',str(p/'test.exe')],check=True)
+ subprocess.run([sys.executable,'-m','ziglang','c++','-std=c++17','-I'+str(root/'protocol/tesla-ble/generated/include'),'-I'+str(root/'protocol/tesla-ble/include'),'-I'+str(nanopb),str(p/'test.cpp'),str(root/'protocol/tesla-ble/src/state_text.cpp'),'-o',str(p/'test.exe')],check=True)
  subprocess.run([str(p/'test.exe')],check=True)
 print('Production callback/lifecycle checks passed: missing/zero/float/integer/invalid values, units, key retention, duplicate pairing, delayed success, disconnect order, initial polls.')

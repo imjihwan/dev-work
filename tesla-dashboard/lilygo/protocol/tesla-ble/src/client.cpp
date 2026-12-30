@@ -146,7 +146,7 @@ void Client::initialize_peers_() {
 
 void Client::set_vin(const std::string &vin) {
   if (!ParameterValidator::is_valid_vin(vin.c_str())) {
-    LOG_WARNING("Invalid VIN format: %s", vin.c_str());
+    LOG_WARNING("Invalid VIN format");
   }
 
   vin_ = vin;

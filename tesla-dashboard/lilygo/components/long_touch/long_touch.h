@@ -46,7 +46,7 @@ class LongTouch : public touchscreen::Touchscreen, public i2c::I2CDevice {
     const uint8_t ack[] = {0xD0, 0, 2, 0xAB};
     uint8_t data[29]{};
     if (write(cmd, 4) != i2c::ERROR_OK || read(data, 9) != i2c::ERROR_OK) return;
-    ESP_LOGI("long_touch", "Touch frame: %02X %02X %02X %02X %02X %02X %02X %02X %02X",
+    ESP_LOGV("long_touch", "Touch frame: %02X %02X %02X %02X %02X %02X %02X %02X %02X",
              data[0], data[1], data[2], data[3], data[4], data[5], data[6], data[7], data[8]);
     const uint8_t fingers = data[3] & 15;
     const uint8_t keys = data[3] >> 4;
@@ -63,7 +63,7 @@ class LongTouch : public touchscreen::Touchscreen, public i2c::I2CDevice {
       if (!(data[pos + 4] >> 4)) continue;
       const uint16_t x = data[pos] | ((data[pos + 3] & 15) << 8);
       const uint16_t y = data[pos + 1] | ((data[pos + 3] & 0xF0) << 4);
-      ESP_LOGI("long_touch", "Raw touch: %u,%u", x, y);
+      ESP_LOGV("long_touch", "Raw touch: %u,%u", x, y);
       if (x <= 179 && y <= 639) add_raw_touch_position_(data[pos + 4] & 15, x, y);
     }
   }
