@@ -26,13 +26,13 @@ inline void check_frames(dashboard_ui::Fonts f) {
   };
   // 20 s cruise with identical samples arriving every 500 ms.
   for (uint32_t now = 100000; now < 120000; now += 100) {
-    if (now % 500 == 0) car.dash_speed_at = car.dash_gear_at = car.dash_nav_at = now;
+    if (now % 500 == 0) car.dash_speed_at = car.dash_gear_at = car.dash_nav_at = car.dash_power_at = now;
     step(now);
   }
   assert(drawn == 20);
   for (uint32_t now = 120000; now < 140000; now += 100) {
     if (now % 500 == 0) {
-      car.dash_speed_at = car.dash_gear_at = car.dash_nav_at = now;
+      car.dash_speed_at = car.dash_gear_at = car.dash_nav_at = car.dash_power_at = now;
       car.dash_speed = 88 + (now - 120000) / 250;
     }
     step(now);
@@ -203,4 +203,35 @@ inline void check_frames(dashboard_ui::Fonts f) {
   nav.connected = false;
   esphome::simulated_now = 100000;
   std::cout << frames << " frames pixel-identical with full rendering.\n";
+}
+
+inline void check_instruments(dashboard_ui::Fonts f) {
+  using namespace dashboard_ui;
+  Display dial;
+  int clearance = 640;
+  for (int v = 0; v <= 350; ++v) {
+    dial.fill(esphome::Color());
+    speed_number(dial, 320, 42, f.speed, esphome::Color(255, 255, 255), esphome::Color(), v);
+    assert(dial.texts.size() == std::to_string(v).size());
+    for (auto& text : dial.texts) assert(!text.clipped && text.y >= 39 && text.y + text.h <= 143);
+    for (int y = 0; y < 180; ++y) {
+      for (int x = 0; x < 640; ++x) {
+        if (!dial.pixels[640 * y + x].r) continue;
+        const int inner = (arc_x4(y) + 11 + 3) / 4;
+        clearance = std::min(clearance, std::min(x, 639 - x) - inner);
+      }
+    }
+  }
+  assert(clearance >= 6);
+  TeslaBLEVehicle car;
+  for (int kw : {-250, -100, -35, 0, 65, 400, 500}) {
+    car.dash_power = kw;
+    car.dash_power_at = 10000;
+    int level = power_level(car, true, 11999);
+    assert(level >= -144 && level <= 144 && ((level > 0) - (level < 0)) == ((kw > 0) - (kw < 0)));
+    assert(!power_level(car, true, 12000) && !power_level(car, false, 10000));
+  }
+  car.dash_power = NAN;
+  assert(!power_level(car, true, 11000));
+  std::cout << "Dial: 351 speeds, minimum clearance " << clearance << " px. Drive, regen and expiry passed.\n";
 }

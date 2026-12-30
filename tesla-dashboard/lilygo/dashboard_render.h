@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cstdarg>
 #include <array>
+#include <string_view>
 #include "car_top_asset.h"
 #include "dashboard_schedule.h"
 #include "nav_bridge.h"
@@ -16,15 +17,28 @@ using esphome::display::Display;
 using esphome::display::TextAlign;
 using esphome::font::Font;
 using esphome::tesla_ble_vehicle::TeslaBLEVehicle;
-struct Fonts { Font *caption, *body, *value, *speed, *heading, *gear, *detail; };
-struct Palette { Color bg, card, surface, raised, text, secondary, quiet, line, accent, tint, white, red, green, shadow; };
+struct Fonts {
+  Font *caption, *body, *value, *speed, *heading, *compact, *detail;
+};
+struct Palette {
+  Color bg, card, surface, raised, text, secondary, quiet, line, accent, tint, white, red, green, shadow;
+};
 inline Palette palette(int theme) {
-  if(theme==1) return {Color(245,245,247),Color(255,255,255),Color(232,233,237),Color(255,255,255),Color(29,29,31),Color(104,105,112),Color(143,145,153),Color(221,223,228),Color(0,112,235),Color(226,238,255),Color(255,255,255),Color(210,44,48),Color(27,135,76),Color(232,233,237)};
-  return {Color(0,0,0),Color(24,24,27),Color(36,39,46),Color(65,69,79),Color(246,247,250),Color(169,174,185),Color(117,124,139),Color(58,63,73),Color(10,132,255),Color(20,43,68),Color(255,255,255),Color(255,105,106),Color(48,209,128),Color(3,4,6)};
+  if (theme == 1)
+    return {Color(238, 243, 248), Color(222, 231, 240), Color(217, 227, 239), Color(255, 255, 255),
+            Color(8, 24, 42),     Color(57, 79, 99),    Color(88, 110, 130),  Color(177, 194, 213),
+            Color(0, 92, 165),    Color(203, 226, 246), Color(255, 255, 255), Color(179, 43, 23),
+            Color(0, 111, 90),    Color(91, 125, 154)};
+  return {Color(3, 7, 15),      Color(18, 29, 43),    Color(14, 23, 35),    Color(47, 65, 85),
+          Color(240, 248, 255), Color(169, 190, 210), Color(124, 148, 170), Color(42, 61, 81),
+          Color(99, 221, 255),  Color(13, 49, 69),    Color(3, 18, 32),     Color(255, 110, 93),
+          Color(84, 233, 190),  Color(12, 35, 65)};
 }
-inline const char *const choices[]={"기어","배터리","주행거리","외기온","내비","공기압","출력·회생"};
-inline constexpr int CHOICE_COUNT=6, CHOICE_COLUMNS=4, CHOICE_PITCH=125, CHOICE_WIDTH=117;
-inline bool fresh(bool connected,uint32_t at,uint32_t now,uint32_t limit){return connected && at && now-at<limit;}
+inline const char* const choices[] = {"기어", "배터리", "주행거리", "외기온", "내비", "공기압", "출력·회생"};
+inline constexpr int CHOICE_COUNT = 6, CHOICE_COLUMNS = 3, CHOICE_PITCH = 166, CHOICE_WIDTH = 157;
+inline bool fresh(bool connected, uint32_t at, uint32_t now, uint32_t limit) {
+  return connected && at && now - at < limit;
+}
 inline Color blend(Color a,Color b,float t){return Color(uint8_t(a.r+(b.r-a.r)*t),uint8_t(a.g+(b.g-a.g)*t),uint8_t(a.b+(b.b-a.b)*t));}
 
 inline void rounded(Display &d,int x,int y,int w,int h,int r,Color fill,Color under){
@@ -45,14 +59,29 @@ inline void car_top(Display&d,int cx,int y,Color bg){
     if(px[3])d.draw_pixel_at(cx-car_top_w/2+xx,y+yy,blend(bg,Color(px[0],px[1],px[2]),px[3]/255.0f));
   }
 }
-inline int battery_height(float percent){return std::clamp(int(std::round(percent*120/100)),0,120);}
-inline void device_power(Display&d,Fonts f,Palette p,float percent,bool charging){
-  constexpr int x=4,y=28,w=6,h=120;
-  rounded(d,x,y,w,h,2,p.surface,p.bg);
-  if(!std::isfinite(percent))return;
-  int fill=battery_height(percent);
-  Color c=percent<20?p.red:charging?p.green:p.secondary;
-  if(fill>0)rounded(d,x,y+h-fill,w,fill,std::min(2,fill/2),c,p.surface);
+inline int battery_height(float percent) { return std::clamp(int(std::round(percent * 0.66f)), 0, 66); }
+inline void device_power(Display& d, Fonts, Palette p, float percent, bool charging) {
+  // Slim board battery. The separate vehicle gauge belongs to the side panel.
+  rounded(d, 10, 55, 7, 70, 3, p.line, p.bg);
+  d.filled_rectangle(12, 52, 3, 2, p.line);
+  if (!std::isfinite(percent)) return;
+  int height = battery_height(percent);
+  if (height > 0)
+    d.filled_rectangle(12, 123 - height, 3, height, percent < 20 ? p.red : charging ? p.green : p.secondary);
+}
+inline void status_icons(Display& d, Palette p, int phone, int link) {
+  const auto c = phone == 0 ? p.quiet : phone == 1 ? p.accent : p.green;
+  rounded(d, 7, 13, 13, 21, 3, c, p.bg);
+  rounded(d, 9, 15, 9, 17, 2, p.bg, c);
+  d.filled_rectangle(12, 29, 3, 1, c);
+  const auto car = link == 0 ? p.red : link == 1 ? p.accent : p.green;
+  rounded(d, 6, 151, 15, 9, 3, car, p.bg);
+  rounded(d, 8, 153, 11, 6, 2, p.bg, car);
+  rounded(d, 4, 156, 19, 8, 3, car, p.bg);
+  d.filled_rectangle(6, 158, 15, 4, p.bg);
+  d.filled_rectangle(7, 159, 3, 2, car);
+  d.filled_rectangle(17, 159, 3, 2, car);
+  for (int x : {6, 18}) d.filled_rectangle(x, 164, 3, 2, car);
 }
 // Always round half a km/h up. Rounding ties to even makes a steady ramp
 // landing on .5 alternate between repeating a digit and skipping the next.
@@ -76,65 +105,86 @@ inline void icon(Display&d,int x,int y,int kind,Color c){
   else if(kind==5){d.rectangle(x-5,y-6,10,13,c);d.line(x-3,y-2,x+2,y-2,c);d.line(x-3,y+3,x+2,y+3,c);for(int yy:{-4,3}){d.line(x-7,y+yy,x-7,y+yy+3,c);d.line(x+6,y+yy,x+6,y+yy+3,c);}}
   else {d.line(x+2,y-7,x-5,y+1,c);d.line(x-5,y+1,x+1,y+1,c);d.line(x+1,y+1,x-2,y+7,c);d.line(x-2,y+7,x+5,y-1,c);d.line(x+5,y-1,x-1,y-1,c);d.line(x-1,y-1,x+2,y-7,c);}
 }
-inline void panel_title(Display&d,int cx,Fonts f,Palette p,int choice){int x,y,w,h;d.get_text_bounds(0,0,choices[choice],f.caption,TextAlign::TOP_LEFT,&x,&y,&w,&h);int start=cx-(w+23)/2;icon(d,start+7,35,choice,p.secondary);text(d,start+23,29,f.caption,p.secondary,p.card,choices[choice]);}
-
 enum class Action {NONE,OPEN,CLOSE,TAB,SIDE,PANEL,THEME,BATTERY,BRIGHTNESS,CONNECT,DEMO,SCHEDULE,DAY_TIME,NIGHT_TIME,DAY_LEVEL,NIGHT_LEVEL,CLOCK_HOUR,CLOCK_MINUTE,CLOCK_SAVE};
 struct Hit {Action action;int value=0;};
-inline Hit hit_test(int x,int y,bool settings,int tab){
-  if(x<0||x>=640||y<0||y>=180)return {Action::NONE};
-  if(!settings){
-    if((x>=276&&x<424&&y<35)||(x>=276&&x<364&&y>=128&&y<154))return {Action::DEMO};
-    if(x<44 && y>=136)return {Action::TAB,2};
-    if(x<208)return {Action::SIDE,0};if(x>=432)return {Action::SIDE,1};return {Action::NONE};
+inline Hit hit_test(int x, int y, bool settings, int tab) {
+  if (x < 0 || x >= 640 || y < 0 || y >= 180) return {Action::NONE};
+  if (!settings) {
+    if ((x >= 230 && x < 424 && y < 39) || (x >= 230 && x < 433 && y >= 128)) return {Action::DEMO};
+    if (x < 44 && y >= 136) return {Action::TAB, 2};
+    if (x < 208) return {Action::SIDE, 0};
+    if (x >= 432) return {Action::SIDE, 1};
+    return {Action::NONE};
   }
-  if(x>=574 && y<45)return {Action::CLOSE};
-  if(tab>=3){
-    if(x<112 && y<45)return {Action::TAB,tab==4?3:1};
-    if(tab==3){
-      if(x>=440&&x<566&&y<45)return {Action::SCHEDULE};
-      if(y>=140&&x>=128&&x<620)return {Action::TAB,4};
-      for(int i=0;i<2;++i){int bx=128+i*250;if(x>=bx&&x<bx+240){
-        int delta=x<bx+50?-1:x>=bx+190?1:0;if(!delta)return {Action::NONE};
-        if(y>=51&&y<90)return {i?Action::NIGHT_TIME:Action::DAY_TIME,delta};
-        if(y>=96&&y<135)return {i?Action::NIGHT_LEVEL:Action::DAY_LEVEL,delta};
-      }}
-    }else if(tab==4){
-      if(y>=130&&x>=240&&x<530)return {Action::CLOCK_SAVE};
-      if(y>=55&&y<110){
-        if(x>=160&&x<210)return {Action::CLOCK_HOUR,-1};
-        if(x>=290&&x<340)return {Action::CLOCK_HOUR,1};
-        if(x>=370&&x<420)return {Action::CLOCK_MINUTE,-1};
-        if(x>=500&&x<550)return {Action::CLOCK_MINUTE,1};
+  if (x >= 574 && y < 48) return {Action::CLOSE};
+  if (tab >= 3) {
+    if (x < 112 && y < 45) return {Action::TAB, tab == 4 ? 3 : 1};
+    if (tab == 3) {
+      if (x >= 440 && x < 566 && y < 45) return {Action::SCHEDULE};
+      if (y >= 140 && x >= 128 && x < 620) return {Action::TAB, 4};
+      for (int i = 0; i < 2; ++i) {
+        int bx = 128 + i * 250;
+        if (x >= bx && x < bx + 240) {
+          int delta = x < bx + 50 ? -1 : x >= bx + 190 ? 1 : 0;
+          if (!delta) return {Action::NONE};
+          if (y >= 51 && y < 90) return {i ? Action::NIGHT_TIME : Action::DAY_TIME, delta};
+          if (y >= 96 && y < 135) return {i ? Action::NIGHT_LEVEL : Action::DAY_LEVEL, delta};
+        }
+      }
+    } else if (tab == 4) {
+      if (y >= 130 && x >= 240 && x < 530) return {Action::CLOCK_SAVE};
+      if (y >= 55 && y < 110) {
+        if (x >= 160 && x < 210) return {Action::CLOCK_HOUR, -1};
+        if (x >= 290 && x < 340) return {Action::CLOCK_HOUR, 1};
+        if (x >= 370 && x < 420) return {Action::CLOCK_MINUTE, -1};
+        if (x >= 500 && x < 550) return {Action::CLOCK_MINUTE, 1};
       }
     }
     return {Action::NONE};
   }
-  if(tab==1&&x>=128&&x<241&&y>=133&&y<169)return {Action::TAB,3};
-  if(x<112 && y>=48 && y<174)return {Action::TAB,std::min(2,(y-48)/42)};
-  if(tab==0){
-    if(x>=503&&x<620&&y>=112&&y<162)return {Action::DEMO};
-    if(x>=360 && x<560 && y<43)return {Action::SIDE,x<460?0:1};
-    for(int i=0;i<CHOICE_COUNT;++i){int bx=128+(i%4)*125,by=56+(i/4)*56;if(x>=bx&&x<bx+117&&y>=by&&y<by+50)return {Action::PANEL,i+1};}
-  }else if(tab==1 && x>=247 && x<620){
-    if(y>=49&&y<85)return {Action::THEME,std::min(1,(x-247)/(373/2))};
-    if(y>=91&&y<127)return {Action::BATTERY,std::min(2,(x-247)/(373/3))};
-    if(y>=133&&y<169)return {Action::BRIGHTNESS,std::min(2,(x-247)/(373/3))};
-  }else if(tab==2 && x>=128&&x<620&&y>=128&&y<171)return {Action::CONNECT};
+  if (tab == 1 && x >= 128 && x < 241 && y >= 134 && y < 178) return {Action::TAB, 3};
+  if (x < 118 && y >= 44) return {Action::TAB, std::min(2, (y - 44) / 44)};
+  if (tab == 0) {
+    if (x >= 431 && x < 565 && y < 55) return {Action::DEMO};
+    if (x >= 135 && x < 363 && y < 55) return {Action::SIDE, x < 249 ? 0 : 1};
+    for (int i = 0; i < CHOICE_COUNT; ++i) {
+      int bx = 135 + (i % CHOICE_COLUMNS) * CHOICE_PITCH, by = 60 + (i / CHOICE_COLUMNS) * 58;
+      if (x >= bx && x < bx + CHOICE_WIDTH && y >= by && y < by + 52) return {Action::PANEL, i + 1};
+    }
+  } else if (tab == 1 && x >= 247 && x < 620) {
+    if (y >= 46 && y < 90) return {Action::THEME, std::min(1, (x - 247) / (373 / 2))};
+    if (y >= 90 && y < 134) return {Action::BATTERY, std::min(2, (x - 247) / (373 / 3))};
+    if (y >= 134 && y < 178) return {Action::BRIGHTNESS, std::min(2, (x - 247) / (373 / 3))};
+  } else if (tab == 2 && x >= 135 && x < 624 && y >= 125 && y < 174)
+    return {Action::CONNECT};
   return {Action::NONE};
 }
-inline void segmented(Display&d,Fonts f,Palette p,int x,int y,int w,int h,const char*const*labels,int count,int selected){
-  rounded(d,x,y,w,h,12,p.surface,p.bg);int cell=w/count;
-  for(int i=0;i<count;++i){int xx=x+i*cell;bool chosen=i==selected;Color bg=chosen?p.raised:p.surface;
-    if(chosen)rounded(d,xx+3,y+3,cell-6,h-6,9,bg,p.surface);
-    center(d,xx+cell/2,y+(h-14)/2,f.caption,chosen?p.text:p.secondary,bg,labels[i]);
+inline void segmented(Display& d, Fonts f, Palette p, int x, int y, int w, int h, const char* const* labels,
+                      int count, int selected) {
+  rounded(d, x, y, w, h, 10, p.card, p.bg);
+  int cell = w / count;
+  for (int i = 0; i < count; ++i) {
+    int xx = x + i * cell;
+    bool chosen = i == selected;
+    Color bg = chosen ? p.raised : p.card;
+    if (chosen) rounded(d, xx + 3, y + 3, cell - 6, h - 6, 8, bg, p.card);
+    center(d, xx + cell / 2, y + (h - 16) / 2, f.body, chosen ? p.text : p.secondary, bg, labels[i]);
   }
 }
-// Main view uses a single quiet canvas; colour communicates state, not decoration.
-inline void schedule_view(Display&d,Fonts f,int theme,int tab,bool enabled,int day,int night,int daylight,int nightlight,int clock_minute,bool vehicle,int edit_minute){
-  auto p=palette(theme);d.fill(p.bg);
+inline void close_control(Display& d, Palette p) {
+  d.filled_rectangle(566, 12, 1, 28, p.line);
+  for (int i : {-1, 0, 1}) {
+    d.line(596 + i, 18, 612 + i, 34, p.text);
+    d.line(612 + i, 18, 596 + i, 34, p.text);
+  }
+}
+inline void schedule_view(Display& d, Fonts f, int theme, int tab, bool enabled, int day, int night, int daylight,
+                          int nightlight, int clock_minute, bool vehicle, int edit_minute) {
+  auto p = palette(theme);
+  d.fill(p.bg);
   rounded(d,12,9,96,34,9,p.surface,p.bg);center(d,60,19,f.caption,p.text,p.surface,"< 뒤로");
   text(d,128,17,f.heading,p.text,p.bg,tab==3?"시간대 밝기":"현재 시각");
-  rounded(d,589,9,34,34,17,p.surface,p.bg);d.line(601,21,611,31,p.secondary);d.line(611,21,601,31,p.secondary);
+  close_control(d,p);
   auto button=[&](int x,int y,const char*s){rounded(d,x,y,48,38,9,p.surface,p.bg);center(d,x+24,y+9,f.heading,p.text,p.surface,s);};
   if(tab==3){
     rounded(d,440,9,126,34,9,enabled?p.tint:p.surface,p.bg);center(d,503,19,f.caption,enabled?p.accent:p.secondary,enabled?p.tint:p.surface,enabled?"자동 ON":"자동 OFF");
@@ -154,11 +204,113 @@ inline void schedule_view(Display&d,Fonts f,int theme,int tab,bool enabled,int d
     rounded(d,240,137,290,35,9,p.accent,p.bg);center(d,385,148,f.caption,p.white,p.accent,"시각 적용");
   }
 }
-inline Color battery_color(Palette p,float soc){return soc<40?p.red:soc<50?(p.bg.r>128?Color(153,112,0):Color(255,211,64)):soc<80?p.green:p.accent;}
-inline void battery_icon(Display&d,int cx,int y,Palette p,float soc,bool valid){
-  rounded(d,cx-17,y,32,16,4,p.secondary,p.bg);rounded(d,cx-15,y+2,28,12,2,p.bg,p.secondary);
-  rounded(d,cx+17,y+5,3,6,1,p.secondary,p.bg);
-  if(valid){int w=std::clamp(int(soc*.24f),0,24);if(w)rounded(d,cx-13,y+4,w,8,2,battery_color(p,soc),p.bg);}
+// Signed visual scale only. Match the existing power panel limits and erase
+// both segments on timeout, on disconnect or when power is absent.
+template <class Vehicle>
+inline int power_level(const Vehicle& car, bool linked, uint32_t now) {
+  if (!fresh(linked, car.dash_power_at, now, 2000) || !std::isfinite(car.dash_power)) return 0;
+  const float value = car.dash_power;
+  return int(std::round(144.0f * std::clamp(value / (value < 0 ? 100.0f : 400.0f), -1.f, 1.f)));
+}
+
+// Subpixel edges are sampled in quarters. The two sweeps share geometry
+// and use only short horizontal strips, with no second framebuffer.
+inline int arc_x4(int y) {
+  const int dy = 2 * y - 179;
+  return 4 * 185 + (39 * dy * dy + 3444) / 6889;
+}
+inline void power_arcs(Display& d, Palette p, int level) {
+  const bool light = p.bg.r > 128;
+  const auto blue = light ? Color(26, 73, 193) : Color(37, 103, 255);
+  for (int y = 2; y < 178; ++y) {
+    const int dy = 2 * y - 179;
+    const int quarter = arc_x4(y);
+    const float fade = std::min(1.f, (179 - std::abs(dy)) / 42.f);
+    const int k = 161 - y;
+    for (int side = 0; side < 2; ++side) {
+      const auto tip = side ? p.accent : p.green;
+      const auto base = side ? blue : light ? Color(0, 93, 118) : Color(6, 164, 157);
+      const int height = side ? level : -level;
+      const bool lit = k >= 0 && k < height;
+      const bool cursor = lit && k >= height - 2;
+      const bool tick = k >= 0 && k <= 144 && k % 8 == 0;
+      const auto core = lit ? blend(base, tip, .55f + .45f * k / 144) : blend(p.line, tip, light ? .07f : .16f);
+      // Sample the profile at a quarter-pixel offset. Only the first and last
+      // twenty rows need an extra fade to meet the background.
+      Color profile[] = {p.bg,
+                         blend(p.bg, base, lit ? .48f : .21f),
+                         base,
+                         base,
+                         p.shadow,
+                         tick && !cursor ? p.shadow : core,
+                         tick && !cursor ? p.shadow : core,
+                         p.shadow,
+                         blend(p.bg, tip, .85f),
+                         p.shadow,
+                         blend(p.bg, base, light ? .09f : .15f),
+                         p.bg};
+      constexpr int edge[] = {-91, -35, -33, -30, -26, -22, -4, 0, 5, 9, 19, 59};
+      int i = 0;
+      for (int x = quarter / 4 - 22; x <= quarter / 4 + 14; ++x) {
+        int q = 4 * x - quarter;
+        while (i < 10 && q > edge[i + 1]) ++i;
+        Color color = cursor && q >= -38 && q < 11
+                          ? p.text
+                          : blend(profile[i], profile[i + 1], float(q - edge[i]) / (edge[i + 1] - edge[i]));
+        if (fade < 1) color = blend(p.bg, color, fade);
+        d.draw_pixel_at(side ? 639 - x : x, y, color);
+      }
+    }
+  }
+}
+
+inline void gear_strip(Display& d, Fonts f, Palette p, const char* gear) {
+  for (int i = 0; i < 4; i++) {
+    const int x = 269 + i * 34;
+    char letter[] = {"PRND"[i], 0};
+    const bool selected = gear[0] == letter[0] && gear[1] == 0;
+    const Color c =
+        selected ? (i == 1 ? (p.bg.r > 128 ? Color(156, 78, 10) : Color(255, 178, 72)) : p.accent) : p.quiet;
+    center(d, x, selected ? 8 : 11, selected ? f.heading : f.body, c, p.bg, letter);
+    if (selected) rounded(d, x - 11, 29, 22, 3, 1, c, p.bg);
+  }
+}
+inline void section_heading(Display& d, int cx, Fonts f, Palette p, int choice, Color hue) {
+  const char* title = choices[choice];
+  int x, y, w, h;
+  d.get_text_bounds(0, 0, title, f.body, TextAlign::TOP_LEFT, &x, &y, &w, &h);
+  icon(d, cx - (w + 26) / 2 + 8, 21, choice, hue);
+  text(d, cx - (w + 26) / 2 + 26, 13, f.body, p.secondary, p.bg, title);
+}
+inline void side_number(Display& d, int cx, Fonts f, Palette p, const char* str, const char* unit, Color ink) {
+  int x, y, w, h, u;
+  Font* font = f.value;
+  d.get_text_bounds(0, 0, unit, f.heading, TextAlign::TOP_LEFT, &x, &y, &u, &h);
+  d.get_text_bounds(0, 0, str, font, TextAlign::TOP_LEFT, &x, &y, &w, &h);
+  if (std::string_view(str) == "--") {
+    center(d, cx, 69, f.compact, p.quiet, p.bg, "--");
+    return;
+  }
+  for (auto* candidate : {f.compact, f.detail, f.heading}) {
+    if (w + u <= 139) break;
+    font = candidate;
+    d.get_text_bounds(0, 0, str, font, TextAlign::TOP_LEFT, &x, &y, &w, &h);
+  }
+  const int start = cx - (w + u + 5) / 2;
+  text(d, start, 96 - font->get_capheight(), font, ink, p.bg, str);
+  text(d, start + w + 5, 96 - f.heading->get_capheight(), f.heading, p.secondary, p.bg, unit);
+}
+inline void charge_bar(Display& d, int cx, Palette p, float soc, bool valid) {
+  const int width = valid ? int(std::lround(std::clamp(soc, 0.f, 100.f) * 1.36f)) : 0;
+  const Color warning = soc < 15 ? p.red : p.bg.r > 128 ? Color(157, 91, 0) : Color(251, 182, 79);
+  for (int i = 0; i < 136; i += 6) {
+    const Color ink = soc < 25 ? warning : blend(p.accent, p.green, std::min(i / 98.f, 1.f));
+    for (int y = 0; y < 7; ++y) {
+      const int x = cx - 69 + i + (6 - y) / 3;
+      d.filled_rectangle(x, 114 + y, 4, 1, p.line);
+      if (width > i) d.filled_rectangle(x, 114 + y, std::min(4, width - i), 1, ink);
+    }
+  }
 }
 inline std::string trip_time(const nav_bridge::State&nav,uint32_t now){
   if(nav.remain.empty())return nav.eta;
@@ -169,74 +321,105 @@ inline void phone_navigation(Display&d,int cx,Fonts f,Palette p,uint32_t now){
       auto &nav=nav_bridge::state;
       if(nav.icon&&nav.smooth){
         static std::array<uint8_t,2592> previous{};
-        static std::array<uint8_t,92*86> rendered{};
+        static std::array<uint8_t,92*70> rendered{};
         static bool ready=false;static int cached_w=0,cached_h=0;
         if(!ready||previous!=nav.smooth_pixels){
         previous=nav.smooth_pixels;ready=true;rendered.fill(0);cached_w=cached_h=0;
         auto coverage=[&](int x,int y){if(x<0||y<0||x>=72||y>=72)return 0.f;int bit=y*72+x,v=nav.smooth_pixels[bit/2];return float(bit%2?v&15:v>>4)/15.f;};
         int x0=72,y0=72,x1=-1,y1=-1;
         for(int y=0;y<72;++y)for(int x=0;x<72;++x)if(coverage(x,y)>0){x0=std::min(x0,x);y0=std::min(y0,y);x1=std::max(x1,x);y1=std::max(y1,y);}
-        if(x1>=x0){float scale=std::min(92.f/(x1-x0+3),86.f/(y1-y0+3));int w=std::min(92,int(std::ceil((x1-x0+3)*scale))),h=std::min(86,int(std::ceil((y1-y0+3)*scale)));cached_w=w;cached_h=h;
+        if(x1>=x0){float scale=std::min(92.f/(x1-x0+3),70.f/(y1-y0+3));int w=std::min(92,int(std::ceil((x1-x0+3)*scale))),h=std::min(70,int(std::ceil((y1-y0+3)*scale)));cached_w=w;cached_h=h;
           for(int y=0;y<h;++y)for(int x=0;x<w;++x){float sx=x0-1+(x+.5f)/scale-.5f,sy=y0-1+(y+.5f)/scale-.5f;int ix=int(std::floor(sx)),iy=int(std::floor(sy));float fx=sx-ix,fy=sy-iy;
             float a=(coverage(ix,iy)*(1-fx)+coverage(ix+1,iy)*fx)*(1-fy)+(coverage(ix,iy+1)*(1-fx)+coverage(ix+1,iy+1)*fx)*fy;
             rendered[y*92+x]=uint8_t(std::clamp(int(std::lround(a*255)),0,255));
           }
         }
         }
-        for(int y=0;y<cached_h;++y)for(int x=0;x<cached_w;++x){uint8_t a=rendered[y*92+x];if(a)d.draw_pixel_at(cx-cached_w/2+x,24+(86-cached_h)/2+y,blend(p.bg,p.text,a/255.f));}
+        for(int y=0;y<cached_h;++y)for(int x=0;x<cached_w;++x){uint8_t a=rendered[y*92+x];if(a)d.draw_pixel_at(cx-cached_w/2+x,32+(70-cached_h)/2+y,blend(p.bg,p.accent,a/255.f));}
       }
-      else if(nav.icon){for(int yy=0;yy<48;++yy)for(int xx=0;xx<48;++xx){int bit=yy*48+xx;if(nav.pixels[bit/8]&(1<<(7-bit%8)))d.filled_rectangle(cx-36+xx*3/2,38+yy*3/2,2,2,p.text);}}
+      else if(nav.icon){for(int yy=0;yy<48;++yy)for(int xx=0;xx<48;++xx){int bit=yy*48+xx;if(nav.pixels[bit/8]&(1<<(7-bit%8)))d.filled_rectangle(cx-36+xx*3/2,31+yy*3/2,2,2,p.accent);}}
       else center(d,cx,57,f.heading,p.accent,p.bg,"NAVER");
-      center(d,cx,115,f.detail,p.text,p.bg,fit(d,f.detail,nav.distance,170).c_str());
-      center(d,cx,10,f.body,p.secondary,p.bg,fit(d,f.body,nav.road,170).c_str());
+      center(d,cx,108,f.detail,p.text,p.bg,fit(d,f.detail,nav.distance,144).c_str());
+      center(d,cx,10,f.body,p.text,p.bg,fit(d,f.body,nav.road,144).c_str());
       std::string trip=nav.total;
       std::string time=trip_time(nav,now);
       if(!time.empty()){if(!trip.empty())trip+=" · ";trip+=time;}
-      if(!trip.empty())center(d,cx,151,f.body,p.secondary,p.bg,fit(d,f.body,trip,170).c_str());
+      if(!trip.empty())center(d,cx,148,f.body,p.secondary,p.bg,fit(d,f.body,trip,144).c_str());
 }
-template<class Vehicle>
-inline void panel(Display&d,Vehicle*car,Fonts f,Palette p,int cx,int choice,int mode,uint32_t now,bool allow_phone=true){
-  p.card=p.bg;
-  d.start_clipping(cx-88,3,cx+88,176);
-  const bool linked=car->is_connected(),charge=fresh(linked,car->dash_charge_at,now,65000);
-  if(choice==0||choice==1 || choice==2){
-    const bool battery_valid=charge&&std::isfinite(car->dash_battery);
-    rounded(d,cx-66,113,132,4,2,p.surface,p.bg);
-    if(battery_valid){int fill=std::clamp(int(std::lround(car->dash_battery*1.32f)),0,132);if(fill)rounded(d,cx-66,113,fill,4,2,battery_color(p,car->dash_battery),p.surface);}
-    bool range=choice==2||mode==2;
-    if(range){if(charge&&std::isfinite(car->dash_range))number(d,cx,48,f.value,p.text,p.bg,"%.0f",car->dash_range);else center(d,cx,48,f.value,p.quiet,p.bg,"--");center(d,cx,123,f.detail,p.secondary,p.bg,"km");}
-    else {Color c=battery_valid?p.text:p.quiet;char soc[16];if(battery_valid)snprintf(soc,sizeof(soc),"%.0f",car->dash_battery);else snprintf(soc,sizeof(soc),"--");
-      int bx,by,bw,bh,ux,uy,uw,uh;d.get_text_bounds(0,0,soc,f.value,TextAlign::TOP_LEFT,&bx,&by,&bw,&bh);d.get_text_bounds(0,0,"%",f.detail,TextAlign::TOP_LEFT,&ux,&uy,&uw,&uh);
-      int start=cx-(bw+uw+4)/2;text(d,start,43,f.value,c,p.bg,soc);text(d,start+bw+4,43+f.value->get_capheight()-f.detail->get_capheight(),f.detail,c,p.bg,"%");
-      if(mode==0){if(charge&&std::isfinite(car->dash_range))number(d,cx,134,f.detail,p.secondary,p.bg,"%.0f km",car->dash_range);else center(d,cx,134,f.detail,p.quiet,p.bg,"-- km");}
+template <class Vehicle>
+inline void panel(Display& d, Vehicle* car, Fonts f, Palette p, int cx, int choice, int mode, uint32_t now,
+                  bool allow_phone = true) {
+  // The left utility strip and the curved dial leave 146 usable pixels.
+  d.start_clipping(cx - 74, 3, cx + 74, 176);
+  const bool linked = car->is_connected();
+  char value[24] = "--";
+  if (choice <= 2) {
+    const bool charge = fresh(linked, car->dash_charge_at, now, 65000);
+    const bool soc = charge && std::isfinite(car->dash_battery);
+    const bool range = charge && std::isfinite(car->dash_range);
+    const bool km = choice == 2 || mode == 2;
+    section_heading(d, cx, f, p, km ? 2 : 1, km ? p.accent : p.green);
+    const bool valid = km ? range : soc;
+    if (valid) snprintf(value, sizeof(value), "%.0f", km ? car->dash_range : car->dash_battery);
+    side_number(d, cx, f, p, value, km ? "km" : "%", valid ? p.text : p.quiet);
+    charge_bar(d, cx, p, car->dash_battery, soc);
+    if (choice == 1 && mode == 0) {
+      if (range)
+        number(d, cx, 143, f.heading, p.secondary, p.bg, "%.0f km", car->dash_range);
+      else
+        center(d, cx, 144, f.body, p.quiet, p.bg, "거리 대기");
     }
-  }else if(choice==3){
-    icon(d,cx,14,3,p.secondary);
-    if(fresh(linked,car->dash_temp_at,now,65000)&&std::isfinite(car->dash_temperature))number(d,cx,48,f.value,p.text,p.bg,"%.1f",car->dash_temperature);else center(d,cx,48,f.value,p.quiet,p.bg,"--");center(d,cx,123,f.detail,p.secondary,p.bg,"°C");
-  }else if(choice==4 && allow_phone && nav_bridge::state.live(now)){
-    phone_navigation(d,cx,f,p,now);
-  }else if(choice==4){
-    bool valid=fresh(linked,car->dash_nav_at,now,2000)&&!car->dash_destination.empty();
-    if(valid){
-      center(d,cx,15,f.body,p.secondary,p.bg,fit(d,f.body,car->dash_destination,166).c_str());
-      char km[24];if(std::isfinite(car->dash_nav_km))snprintf(km,sizeof(km),car->dash_nav_km<10?"%.1f":"%.0f",car->dash_nav_km);else snprintf(km,sizeof(km),"--");
-      int bx,by,bw,bh,ux,uy,uw,uh;d.get_text_bounds(0,0,km,f.value,TextAlign::TOP_LEFT,&bx,&by,&bw,&bh);d.get_text_bounds(0,0,"km",f.detail,TextAlign::TOP_LEFT,&ux,&uy,&uw,&uh);
-      Font*main_font=bw+uw+4<=174?f.value:f.detail;d.get_text_bounds(0,0,km,main_font,TextAlign::TOP_LEFT,&bx,&by,&bw,&bh);int start=cx-(bw+uw+4)/2;
-      text(d,start,53,main_font,p.text,p.bg,km);text(d,start+bw+4,53+main_font->get_capheight()-f.detail->get_capheight(),f.detail,p.secondary,p.bg,"km");
-      if(std::isfinite(car->dash_nav_minutes))number(d,cx,127,f.detail,p.secondary,p.bg,"%.0f분",std::ceil(car->dash_nav_minutes));
-    }else center(d,cx,80,f.heading,p.quiet,p.bg,"경로 없음");
-  }else if(choice==5){
-    rounded(d,cx-15,49,30,78,10,p.line,p.bg);rounded(d,cx-12,52,24,72,8,p.bg,p.line);
-    d.line(cx-8,69,cx+8,69,p.secondary);d.line(cx-8,109,cx+8,109,p.secondary);
-    for(int yy:{60,105}){rounded(d,cx-20,yy,4,14,2,p.secondary,p.bg);rounded(d,cx+16,yy,4,14,2,p.secondary,p.bg);}
-    car_top(d,cx,42,p.bg);
-    bool valid=fresh(linked,car->dash_tpms_at,now,65000);for(int i=0;i<4;++i){int x=cx+(i%2?58:-58),y=24+(i/2)*99;if(valid&&std::isfinite(car->dash_tpms[i]))number(d,x,y,f.detail,p.text,p.bg,"%.1f",car->dash_tpms[i]);else center(d,x,y,f.detail,p.quiet,p.bg,"--");}center(d,cx,158,f.body,p.secondary,p.bg,"bar");
-  }else{
-    bool valid=fresh(linked,car->dash_power_at,now,2000)&&std::isfinite(car->dash_power);bool regen=valid&&car->dash_power<0;
-    icon(d,cx,14,6,regen?p.green:p.secondary);
-    if(valid)number(d,cx,48,f.value,regen?p.green:p.text,p.bg,"%.0f",car->dash_power);else center(d,cx,48,f.value,p.quiet,p.bg,"--");
-    center(d,cx,119,f.detail,p.secondary,p.bg,"kW");
-    rounded(d,cx-70,151,141,4,2,p.line,p.bg);if(valid&&car->dash_power!=0){int w=std::max(1,int(std::lround(std::clamp(regen?-car->dash_power/100.0f:car->dash_power/400.0f,0.0f,1.0f)*70)));d.filled_rectangle(regen?cx-w:cx+1,151,w,4,regen?p.green:p.text);}d.line(cx,148,cx,158,p.secondary);
+  } else if (choice == 3) {
+    section_heading(d, cx, f, p, choice, p.accent);
+    const bool valid = fresh(linked, car->dash_temp_at, now, 65000) && std::isfinite(car->dash_temperature);
+    if (valid) snprintf(value, sizeof(value), "%.1f", car->dash_temperature);
+    side_number(d, cx, f, p, value, "°C", valid ? p.text : p.quiet);
+  } else if (choice == 4 && allow_phone && nav_bridge::state.live(now)) {
+    phone_navigation(d, cx, f, p, now);
+  } else if (choice == 4) {
+    const bool valid = fresh(linked, car->dash_nav_at, now, 2000) && !car->dash_destination.empty();
+    if (valid) {
+      center(d, cx, 13, f.body, p.secondary, p.bg, fit(d, f.body, car->dash_destination, 144).c_str());
+      if (std::isfinite(car->dash_nav_km))
+        snprintf(value, sizeof(value), car->dash_nav_km < 10 ? "%.1f" : "%.0f", car->dash_nav_km);
+      side_number(d, cx, f, p, value, "km", p.text);
+      if (std::isfinite(car->dash_nav_minutes)) {
+        int mins = int(std::ceil(car->dash_nav_minutes));
+        if (mins < 60)
+          number(d, cx, 139, f.detail, p.secondary, p.bg, "%d분", mins);
+        else
+          number(d, cx, 143, f.body, p.secondary, p.bg, "%d시간 %02d분", mins / 60, mins % 60);
+      }
+      // Origin/destination line is decorative. It never represents route progress.
+      d.filled_rectangle(cx - 53, 117, 106, 1, p.line);
+      for (int x : {cx - 54, cx + 54}) rounded(d, x - 3, 114, 7, 7, 3, p.accent, p.bg);
+    } else {
+      section_heading(d, cx, f, p, choice, p.accent);
+      center(d, cx, 78, f.heading, p.secondary, p.bg, "경로 없음");
+    }
+  } else if (choice == 5) {
+    car_top(d, cx, 42, p.bg);
+    const bool valid = fresh(linked, car->dash_tpms_at, now, 65000);
+    for (int i = 0; i < 4; ++i) {
+      int x = cx + (i % 2 ? 51 : -51), y = 27 + i / 2 * 91;
+      if (valid && std::isfinite(car->dash_tpms[i]))
+        number(d, x, y, f.heading, p.text, p.bg, "%.1f", car->dash_tpms[i]);
+      else
+        center(d, x, y, f.heading, p.quiet, p.bg, "--");
+    }
+    center(d, cx, 154, f.body, p.secondary, p.bg, "bar");
+  } else {
+    const bool valid = fresh(linked, car->dash_power_at, now, 2000) && std::isfinite(car->dash_power);
+    const bool regen = valid && car->dash_power < 0;
+    section_heading(d, cx, f, p, choice, regen ? p.green : p.accent);
+    if (valid) snprintf(value, sizeof(value), "%.0f", car->dash_power);
+    side_number(d, cx, f, p, value, "kW", !valid ? p.quiet : regen ? p.green : p.text);
+    int level = power_level(*car, linked, now);
+    rounded(d, cx - 66, 131, 133, 5, 2, p.line, p.bg);
+    if (level)
+      rounded(d, cx + std::min(0, level * 66 / 144), 131, std::max(1, std::abs(level) * 66 / 144), 5, 2,
+              regen ? p.green : p.accent, p.line);
+    d.filled_rectangle(cx - 1, 127, 2, 13, p.secondary);
   }
   d.end_clipping();
 }
@@ -353,6 +536,7 @@ struct PanelState {
 
 struct DashboardFrame {
   uint32_t painted_at = 0, full_frames = 0;
+  int power = 0;
   int theme = -1, phone = -1, link = -1, gauge = -1, speed = -1;
   bool demo = false, gear_live = false;
   std::string gear;
@@ -367,7 +551,8 @@ inline bool changed_frame(const Vehicle& car, int left, int right, int mode, uin
                           bool charging) {
   const int speed = live && std::isfinite(shown_speed) ? speed_digit(shown_speed) : -1;
   const int phone = !nav_bridge::state.connected ? 0 : nav_bridge::state.live(now) ? 2 : 1;
-  const int link = !linked ? 0 : live ? 2 : 1;
+  const int link = !linked ? 0 : live ? 2 : car.dash_key_rejected ? 3 : 1;
+  const int power=power_level(car,linked,now);
   const int gauge = std::isfinite(percent) ? battery_height(percent) * 3 + (percent < 20 ? 0
                                                                             : charging   ? 1
                                                                                          : 2)
@@ -379,7 +564,7 @@ inline bool changed_frame(const Vehicle& car, int left, int right, int mode, uin
   const bool side_right = last.sides[1].changed(car, right, mode, now, linked, !demo);
   if (!side_left && !side_right && last.theme == theme && last.demo == demo && last.phone == phone &&
       last.link == link && last.gauge == gauge && last.speed == speed && last.gear_live == gear_live &&
-      last.gear == gear && now - last.painted_at < 1000)
+      last.gear == gear && last.power == power && now - last.painted_at < 1000)
     return false;
   // Periodic full refresh bounds recovery from a missed display write.
   last.painted_at = now;
@@ -392,6 +577,7 @@ inline bool changed_frame(const Vehicle& car, int left, int right, int mode, uin
   last.link = link;
   last.gauge = gauge;
   last.speed = speed;
+  last.power = power;
   return true;
 }
 
@@ -409,66 +595,152 @@ struct SettingsFrameCache {
 };
 template<class Vehicle>
 inline void render(Display&d,Vehicle*car,Fonts f,int left,int right,int mode,bool settings,int tab,int side,int theme,int brightness,uint32_t notice,SpeedMotion*motion=nullptr,SettingsFrameCache*cache=nullptr,bool demo=false,float percent=NAN,bool charging=false){
-  left=left==0?4:std::clamp(left,1,6);right=right==0?1:std::clamp(right,1,6);mode=std::clamp(mode,0,2);tab=std::clamp(tab,0,2);
-  uint32_t now=esphome::millis();Palette p=palette(theme);bool linked=car->is_connected(),live=fresh(linked,car->dash_speed_at,now,2000)&&std::isfinite(car->dash_speed);
-  const bool responding = !car->dash_key_rejected &&
-      (fresh(linked,car->dash_drive_rx_at,now,2000) || fresh(linked,car->dash_charge_at,now,65000));
-  bool temp=left==3||right==3,tires=left==5||right==5;if(temp&&!car->dash_want_temperature)car->dash_temp_poll_at=now-30000;if(tires&&!car->dash_want_tpms)car->dash_tpms_poll_at=now-30000;car->dash_want_temperature=temp;car->dash_want_tpms=tires;
-  float shown_speed=motion?motion->update(car->dash_speed,live,now,car->dash_speed_at):car->dash_speed;
-  if(cache){
-    bool pending=linked&&car->dash_pair_result==1;
-    bool cooldown=linked&&notice&&now-notice<60000&&!pending;
-    int remaining=cooldown?int((60000-(now-notice)+999)/1000):0;
-    std::array<int,12> key{left,right,mode,tab,side,theme,brightness,
-      int(linked)+2*int(demo),tab==2?int(responding):0,tab==2?int(live&&car->dash_speed>0):0,
-      tab==2?car->dash_pair_result+int(car->dash_key_rejected)*4:0,tab==2?remaining:0};
-    if(!cache->should_draw(settings,key))return;
+  left = left == 0 ? 4 : std::clamp(left, 1, 6);
+  right = right == 0 ? 1 : std::clamp(right, 1, 6);
+  mode = std::clamp(mode, 0, 2);
+  tab = std::clamp(tab, 0, 2);
+  uint32_t now = esphome::millis();
+  Palette p = palette(theme);
+  bool linked = car->is_connected(),
+       live = fresh(linked, car->dash_speed_at, now, 2000) && std::isfinite(car->dash_speed);
+  const bool responding = !car->dash_key_rejected && (fresh(linked, car->dash_drive_rx_at, now, 2000) ||
+                                                      fresh(linked, car->dash_charge_at, now, 65000));
+  bool temp = left == 3 || right == 3, tires = left == 5 || right == 5;
+  if (temp && !car->dash_want_temperature) car->dash_temp_poll_at = now - 30000;
+  if (tires && !car->dash_want_tpms) car->dash_tpms_poll_at = now - 30000;
+  car->dash_want_temperature = temp;
+  car->dash_want_tpms = tires;
+  float shown_speed = motion ? motion->update(car->dash_speed, live, now, car->dash_speed_at) : car->dash_speed;
+  if (cache) {
+    bool pending = linked && car->dash_pair_result == 1;
+    bool cooldown = linked && notice && now - notice < 60000 && !pending;
+    int remaining = cooldown ? int((60000 - (now - notice) + 999) / 1000) : 0;
+    std::array<int, 12> key{left,
+                            right,
+                            mode,
+                            tab,
+                            side,
+                            theme,
+                            brightness,
+                            int(linked) + 2 * int(demo),
+                            tab == 2 ? int(responding) : 0,
+                            tab == 2 ? int(live && car->dash_speed > 0) : 0,
+                            tab == 2 ? car->dash_pair_result + int(car->dash_key_rejected) * 4 : 0,
+                            tab == 2 ? remaining : 0};
+    if (!cache->should_draw(settings, key)) return;
   }
-  if (!settings && cache && !changed_frame(*car,left,right,mode,now,theme,linked,live,shown_speed,demo,
-                                             cache->dashboard,percent,charging)) return;
+  if (!settings && cache &&
+      !changed_frame(*car, left, right, mode, now, theme, linked, live, shown_speed, demo, cache->dashboard,
+                     percent, charging))
+    return;
   d.fill(p.bg);
-  if(!settings){
-    device_power(d,f,p,percent,charging);
-    rounded(d,4,14,6,6,3,!nav_bridge::state.connected?p.red:nav_bridge::state.live(now)?p.green:p.accent,p.bg);
-    panel(d,car,f,p,104,left,mode,now,!demo);
-    panel(d,car,f,p,536,right,mode,now,!demo);
-    // Connection marker below the battery gauge; lower-left touch opens connection settings.
-    Color connection=!linked?p.red:(live&&std::isfinite(car->dash_speed))?p.green:p.accent;
-    rounded(d,4,153,6,6,3,connection,p.bg);
-    if(live&&std::isfinite(shown_speed))speed_number(d,320,38,f.speed,p.text,p.bg,shown_speed);else center(d,320,72,f.speed,p.quiet,p.bg,"--");
-    center(d,320,158,f.body,p.secondary,p.bg,"km/h");
-    bool gear_live=fresh(linked,car->dash_gear_at,now,2000);center(d,320,7,f.heading,gear_live?p.text:p.quiet,p.bg,gear_live?car->dash_gear.c_str():"--");
-    if(demo)center(d,386,8,f.caption,p.accent,p.bg,"DEMO  X");
+  if (!settings) {
+    power_arcs(d, p, power_level(*car, linked, now));
+    device_power(d, f, p, percent, charging);
+    status_icons(d, p,
+                 !nav_bridge::state.connected  ? 0
+                 : nav_bridge::state.live(now) ? 2
+                                               : 1,
+                 !linked ? 0
+                 : live  ? 2
+                         : 1);
+    panel(d, car, f, p, 99, left, mode, now, !demo);
+    panel(d, car, f, p, 544, right, mode, now, !demo);
+    const bool gear_live = fresh(linked, car->dash_gear_at, now, 2000);
+    gear_strip(d, f, p, gear_live ? car->dash_gear.c_str() : "--");
+    if (live && std::isfinite(shown_speed)) {
+      speed_number(d, 320, 42, f.speed, p.text, p.bg, shown_speed);
+      center(d, 320, 150, f.body, p.secondary, p.bg, "km/h");
+      if (!demo)
+        for (int i = 0; i < 34; i++)
+          for (int x : {260 + i, 379 - i}) d.draw_pixel_at(x, 157, blend(p.bg, p.quiet, .9f - i / 38.f));
+    } else {
+      center(d, 320, 82, f.speed, p.quiet, p.bg, "--");
+      const char* reason = !linked                              ? "차량 검색 중"
+                           : car->dash_key_rejected             ? "차량 키 등록"
+                           : gear_live && car->dash_gear == "P" ? "주차 중"
+                                                                : "주행 정보 수신 대기";
+      center(d, 320, 147, f.body, p.secondary, p.bg, reason);
+    }
+    if (demo) center(d, 379, 153, f.caption, p.accent, p.bg, "DEMO");
     return;
   }
-  text(d,22,17,f.heading,p.text,p.bg,"설정");
-  const char*titles[]={side==0?"왼쪽 정보":"오른쪽 정보","화면","차량 연결"};text(d,136,17,f.heading,p.text,p.bg,titles[tab]);
-  rounded(d,589,9,34,34,17,p.surface,p.bg);d.line(601,21,611,31,p.secondary);d.line(611,21,601,31,p.secondary);
-  const char*tabs[]={"표시 항목","화면","차량 연결"};for(int i=0;i<3;++i){int y=51+42*i;bool selected=tab==i;if(selected)rounded(d,8,y,100,35,11,p.tint,p.bg);center(d,58,y+11,f.caption,selected?p.accent:p.secondary,selected?p.tint:p.bg,tabs[i]);}
-  if(tab==0){
-    const char*sides[]={"왼쪽","오른쪽"};segmented(d,f,p,360,8,200,33,sides,2,side);
-    for(int i=0;i<6;++i){int choice=i+1;int x=128+(i%4)*125,y=56+(i/4)*56;bool selected=choice==(side==0?left:right);Color bg=selected?p.accent:p.card,c=selected?p.white:p.text;
-      rounded(d,x,y,117,50,13,bg,p.bg);icon(d,x+58,y+14,choice,selected?p.white:p.secondary);center(d,x+58,y+31,f.caption,c,bg,choices[choice]);
+  d.filled_rectangle(0, 0, 118, 180, p.surface);
+  text(d, 20, 15, f.heading, p.text, p.surface, "설정");
+  close_control(d, p);
+  const char* tabs[] = {"표시 항목", "화면", "차량 연결"};
+  for (int i = 0; i < 3; i++) {
+    int y = 44 + 44 * i;
+    if (tab == i) {
+      d.filled_rectangle(0, y, 118, 44, p.tint);
+      d.filled_rectangle(0, y + 8, 3, 28, p.accent);
     }
-    rounded(d,503,112,117,50,13,demo?p.tint:p.card,p.bg);
-    center(d,561,130,f.caption,linked&&!demo?p.quiet:p.accent,demo?p.tint:p.card,demo?"DEMO OFF":"DEMO PLAY");
-  }else if(tab==1){
-    text(d,136,62,f.caption,p.secondary,p.bg,"테마");text(d,136,104,f.caption,p.secondary,p.bg,"배터리 표시");rounded(d,128,133,113,36,9,p.tint,p.bg);text(d,136,144,f.caption,p.accent,p.tint,"시간대 밝기 >");
-    const char*themes[]={"다크","라이트"};const char*modes[]={"잔량 + 거리","잔량만","거리만"};const char*levels[]={"30%","60%","100%"};
-    segmented(d,f,p,247,49,373,36,themes,2,theme);segmented(d,f,p,247,91,373,36,modes,3,mode);segmented(d,f,p,247,133,373,36,levels,3,std::clamp(brightness,0,2));
-  }else{
-    bool moving=live&&car->dash_speed>0,pending=linked&&car->dash_pair_result==1;
-    bool cooldown=linked&&notice&&now-notice<60000&&!pending;
-    const char*title=!linked?"차량을 찾고 있어요":responding?"연결되었습니다":"주행 정보 수신 대기";
-    if(pending)title="차량에서 승인해 주세요";else if(linked&&car->dash_key_rejected)title="차량 키 등록";else if(linked&&car->dash_pair_result==2)title="등록을 완료했어요";else if(linked&&car->dash_pair_result==3)title="다시 시도해 주세요";
-    rounded(d,128,50,492,68,16,p.card,p.bg);rounded(d,142,65,36,36,18,p.tint,p.card);icon(d,160,83,5,p.accent);
-    text(d,191,61,f.heading,p.text,p.card,title);
-    const char*help=!linked?"차량 가까이에 두고 차량을 깨워 주세요.":pending?"키카드를 대고 차량 화면에서 승인해 주세요.":moving?"정차한 뒤 차량 키를 등록할 수 있어요.":car->dash_key_rejected?"키카드를 준비한 뒤 등록해 주세요.":car->dash_pair_result==3?"키카드를 준비한 뒤 다시 등록해 주세요.":"전원을 켜면 등록된 차량에 자동 연결됩니다.";
-    text(d,191,94,f.caption,p.secondary,p.card,fit(d,f.caption,help,410).c_str());
-    bool disabled=!linked||moving||pending||cooldown;rounded(d,128,128,492,42,20,disabled?p.surface:p.accent,p.bg);
-    if(cooldown&&!moving)number(d,374,142,f.body,p.secondary,p.surface,"%u초 후 다시 등록",unsigned((60000-(now-notice)+999)/1000));
-    else center(d,374,142,f.body,disabled?p.secondary:p.white,disabled?p.surface:p.accent,!linked?"차량 검색 중":moving?"정차 후 등록 가능":pending?"차량 승인 대기 중":"차량 키 등록");
+    text(d, 20, y + 14, f.body, tab == i ? p.accent : p.secondary, tab == i ? p.tint : p.surface, tabs[i]);
+  }
+  if (tab == 0) {
+    const char* sides[] = {"왼쪽", "오른쪽"};
+    segmented(d, f, p, 135, 7, 228, 42, sides, 2, side);
+    const Color demo_color = linked && !demo ? p.quiet : p.accent;
+    center(d, 510, 20, f.body, demo_color, p.bg, demo ? "데모 종료" : "데모 주행");
+    for (int i = 0; i < 10; ++i) d.filled_rectangle(448 + i, 20 + i * 3 / 4, 1, 15 - i * 3 / 2, demo_color);
+    for (int i = 0; i < CHOICE_COUNT; ++i) {
+      int choice = i + 1;
+      int x = 135 + (i % CHOICE_COLUMNS) * CHOICE_PITCH, y = 60 + (i / CHOICE_COLUMNS) * 58;
+      bool selected = choice == (side == 0 ? left : right);
+      Color bg = selected ? p.accent : p.card, c = selected ? p.white : p.text;
+      rounded(d, x, y, CHOICE_WIDTH, 52, 10, bg, p.bg);
+      icon(d, x + 28, y + 26, choice, selected ? p.white : p.secondary);
+      text(d, x + 51, y + 18, f.body, c, bg, choices[choice]);
+    }
+  } else if (tab == 1) {
+    text(d, 136, 14, f.heading, p.text, p.bg, "화면 설정");
+    text(d, 136, 59, f.body, p.secondary, p.bg, "테마");
+    text(d, 136, 103, f.body, p.secondary, p.bg, "배터리 표시");
+    rounded(d, 128, 136, 113, 38, 8, p.tint, p.bg);
+    text(d, 137, 147, f.body, p.accent, p.tint, "시간대 밝기");
+    d.line(225, 151, 230, 156, p.accent);
+    d.line(225, 161, 230, 156, p.accent);
+    const char* themes[] = {"다크", "라이트"};
+    const char* modes[] = {"잔량 + 거리", "잔량만", "거리만"};
+    const char* levels[] = {"30%", "60%", "100%"};
+    segmented(d, f, p, 247, 48, 373, 38, themes, 2, theme);
+    segmented(d, f, p, 247, 92, 373, 38, modes, 3, mode);
+    segmented(d, f, p, 247, 136, 373, 38, levels, 3, std::clamp(brightness, 0, 2));
+  } else {
+    text(d, 136, 14, f.heading, p.text, p.bg, "차량 연결");
+    bool moving = live && car->dash_speed > 0, pending = linked && car->dash_pair_result == 1;
+    bool cooldown = linked && notice && now - notice < 60000 && !pending;
+    const char* title = !linked ? "차량을 찾고 있어요" : responding ? "연결되었습니다" : "주행 정보 수신 대기";
+    if (pending)
+      title = "차량에서 승인해 주세요";
+    else if (linked && car->dash_key_rejected)
+      title = "차량 키 등록";
+    else if (linked && car->dash_pair_result == 2)
+      title = "등록을 완료했어요";
+    else if (linked && car->dash_pair_result == 3)
+      title = "다시 시도해 주세요";
+    rounded(d, 135, 48, 489, 69, 10, p.card, p.bg);
+    rounded(d, 145, 65, 36, 36, 18, p.tint, p.card);
+    icon(d, 163, 83, 5, linked ? p.green : p.accent);
+    text(d, 191, 61, f.heading, p.text, p.card, title);
+    const char* help = !linked                      ? "차량 가까이에 두고 차량을 깨워 주세요."
+                       : pending                    ? "키카드를 대고 차량 화면에서 승인해 주세요."
+                       : moving                     ? "정차한 뒤 차량 키를 등록할 수 있어요."
+                       : car->dash_key_rejected     ? "키카드를 준비한 뒤 등록해 주세요."
+                       : car->dash_pair_result == 3 ? "키카드를 준비한 뒤 다시 등록해 주세요."
+                                                    : "전원을 켜면 등록된 차량에 자동 연결됩니다.";
+    text(d, 191, 94, f.caption, p.secondary, p.card, fit(d, f.caption, help, 410).c_str());
+    bool disabled = !linked || moving || pending || cooldown;
+    rounded(d, 135, 128, 489, 42, 10, disabled ? p.surface : p.accent, p.bg);
+    if (cooldown && !moving)
+      number(d, 374, 142, f.body, p.secondary, p.surface, "%u초 후 다시 등록",
+             unsigned((60000 - (now - notice) + 999) / 1000));
+    else
+      center(d, 374, 142, f.body, disabled ? p.secondary : p.white, disabled ? p.surface : p.accent,
+             !linked   ? "차량 검색 중"
+             : moving  ? "정차 후 등록 가능"
+             : pending ? "차량 승인 대기 중"
+                       : "차량 키 등록");
   }
 }
-}
-
+}  // namespace dashboard_ui

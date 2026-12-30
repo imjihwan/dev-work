@@ -14,22 +14,29 @@
 #include <set>
 int main(int argc,char**argv){
   using namespace dashboard_ui;
-  auto check=[](int x,int y,bool open,int tab,Action action,int value=0){auto h=hit_test(x,y,open,tab);if(h.action!=action||h.value!=value){std::cerr<<"TOUCH FAILURE "<<x<<","<<y<<"\n";std::exit(2);}};
+  int checks=0;
+  auto check=[&](int x,int y,bool open,int tab,Action action,int value=0){++checks;auto h=hit_test(x,y,open,tab);if(h.action!=action||h.value!=value){std::cerr<<"TOUCH FAILURE "<<x<<","<<y<<"\n";std::exit(2);}};
   check(104,90,false,0,Action::SIDE,0);check(536,90,false,0,Action::SIDE,1);
   check(320,20,false,0,Action::DEMO);check(320,140,false,0,Action::DEMO);
-  check(561,137,true,0,Action::DEMO);
+  check(505,26,true,0,Action::DEMO);
+  check(248,30,true,0,Action::SIDE,0);check(249,30,true,0,Action::SIDE,1);
+  check(335,173,false,0,Action::DEMO);check(403,153,false,0,Action::DEMO);
+  check(294,70,true,0,Action::NONE);check(469,114,true,0,Action::NONE);
+  check(468,119,true,0,Action::PANEL,6);check(623,169,true,0,Action::PANEL,6);
+  check(135,60,true,0,Action::PANEL,1);check(313,148,true,0,Action::PANEL,5);
   check(4,166,false,0,Action::TAB,2);check(43,136,false,0,Action::TAB,2);
   check(595,136,false,0,Action::SIDE,1);check(596,135,false,0,Action::SIDE,1);check(320,90,false,0,Action::NONE);check(606,26,true,0,Action::CLOSE);
   check(-1,0,false,0,Action::NONE);check(640,180,true,0,Action::NONE);
-  for(int i=0;i<6;++i)check(186+(i%4)*125,81+(i/4)*56,true,0,Action::PANEL,i+1);
+  for(int i=0;i<6;++i)check(213+(i%3)*166,86+(i/3)*58,true,0,Action::PANEL,i+1);
   for(int i=0;i<3;++i){check(58,68+42*i,true,0,Action::TAB,i);check(247+124*i,109,true,1,Action::BATTERY,i);check(247+124*i,151,true,1,Action::BRIGHTNESS,i);}
   check(433,65,true,1,Action::THEME,1);check(374,149,true,2,Action::CONNECT);
   const std::string out=argc>1?argv[1]:"simulator/output";
   std::filesystem::create_directories(out);
-  Fonts f{&font_caption,&font_small,&font_value,&font_speed,&font_heading,&font_gear,&font_detail};
+  Fonts f{&font_caption,&font_small,&font_value,&font_speed,&font_heading,&font_compact,&font_detail};
   std::ifstream vectors("../naver-companion/app/src/test/resources/nav-v3.txt");
   check_nav_packets(vectors);
   check_frames(f);
+  check_instruments(f);
   drive_check::check();
   std::ofstream report(out+"/report.tsv");report<<"scene\ttext\tx\ty\tw\th\tclipped\n";
   for(int minute=0;minute<1440;++minute){
@@ -73,6 +80,7 @@ int main(int argc,char**argv){
     nav_bridge::receiver.clear();nav_bridge::receiver.receive(good.data(),20,100000);assert(!nav_bridge::receiver.receive(good.data()+20,good.size()-20,103000));assert(!nav_bridge::state.active);
     uint8_t stop[]={'N','V',1,8,0,0,0,0};assert(nav_bridge::receiver.receive(stop,8,104000));assert(!nav_bridge::state.active);
     nav_bridge::receiver.clear();
+    nav_bridge::state.connected=true;
     std::vector<uint8_t> meta(13,0),image(2599,0);
     meta[0]='N';meta[1]='V';meta[2]=3;meta[5]=3;meta[11]=7;
     std::string values[]={"300 m","테헤란로","14 km","16분","12:23"};
@@ -139,7 +147,8 @@ int main(int argc,char**argv){
     }
     {std::ifstream real("simulator/nav-icon-real.bin",std::ios::binary);if(real){std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(real)),std::istreambuf_iterator<char>());assert(bytes.size()==2599);bytes[5]=7;bytes[6]=0;assert(nav_bridge::receiver.receive(bytes.data(),bytes.size(),100000));}}
     for(int theme=0;theme<2;++theme)for(int side=0;side<2;++side){TeslaBLEVehicle car;Display d;
-      render(d,&car,f,side?1:4,side?4:1,0,false,0,0,theme,2,0);
+      car.dash_power=theme?-32:117;
+      render(d,&car,f,side?1:4,side?4:1,0,false,0,0,theme,2,0,nullptr,nullptr,false,68,false);
       assert(has(d,"300 m"));assert(has(d,"14 km · 12:23"));assert(!has(d,"14 km · 16분"));for(auto&t:d.texts)if(t.text=="14 km · 12:23"||t.text=="14 km · 16분")assert(side?t.x>=448:t.x+t.w<=192);for(auto&t:d.texts)assert(!t.clipped);
       d.save(out+"/nav-smooth-"+std::to_string(theme)+"-"+std::to_string(side)+".ppm");
     }
@@ -149,7 +158,8 @@ int main(int argc,char**argv){
       for(int theme=0;theme<2;++theme)for(int side=0;side<2;++side) {
         TeslaBLEVehicle car;
         Display d;
-        render(d,&car,f,side?1:4,side?4:1,0,false,0,0,theme,2,0);
+        car.dash_power=theme?-32:117;
+        render(d,&car,f,side?1:4,side?4:1,0,false,0,0,theme,2,0,nullptr,nullptr,false,68,false);
         assert(has(d,value));
         for(auto &t:d.texts)assert(!t.clipped);
       }
@@ -164,11 +174,12 @@ int main(int argc,char**argv){
     {TeslaBLEVehicle car;Display d;render(d,&car,f,4,1,0,false,0,0,0,2,0);assert(has(d,car.dash_destination));}
     std::cout<<"Navigation: chunk sizes, malformed frames, stale expiry, interrupted frame, clear and both themes passed.\n";
   }
+  nav_bridge::state.connected=false;
   for(int theme=0;theme<2;++theme)for(int scene=0;scene<24;++scene){
     TeslaBLEVehicle car;int left=0,right=1,mode=0,tab=0,side=0;bool settings=false;uint32_t notice=0;
     switch(scene){
       case 0:car.connected=false;break;
-      case 1:car.dash_speed=0;car.dash_gear="P";break;
+      case 1:car.dash_speed=0;car.dash_gear="P";car.dash_power=0;break;
       case 2:break;
       case 3:car.dash_speed=120;car.dash_battery=8;car.dash_range=32;break;
       case 4:car.dash_speed=350;car.dash_battery=100;car.dash_range=999;break;
@@ -177,7 +188,7 @@ int main(int argc,char**argv){
       case 7:left=6;car.dash_power=-150;right=4;car.dash_destination="서울특별시 성동구 왕십리로 아주 긴 목적지 주차장";car.dash_nav_minutes=199;break;
       case 8:left=3;right=5;car.dash_temperature=-19.5;break;
       case 9:left=4;right=6;car.dash_destination="";car.dash_power=NAN;break;
-      case 10:car.dash_speed_at=car.dash_gear_at=car.dash_charge_at=1;break;
+      case 10:car.dash_speed_at=car.dash_gear_at=car.dash_charge_at=car.dash_power_at=1;break;
       case 11:left=2;right=1;mode=2;break;
       case 12:left=6;right=1;mode=1;car.dash_power=0;break;
       case 13:settings=true;break;
@@ -192,13 +203,13 @@ int main(int argc,char**argv){
       case 22:car.dash_battery=79;break;
       case 23:car.dash_battery=80;break;
     }
-    Display d;render(d,&car,f,left,right,mode,settings,tab,side,theme,2,notice);
-    render(retained,&car,f,left,right,mode,settings,tab,side,theme,2,notice,nullptr,&frame_cache);
+    float board = scene==0?NAN:scene==3?10:scene==4?100:65;
+    Display d;render(d,&car,f,left,right,mode,settings,tab,side,theme,2,notice,nullptr,nullptr,false,board,scene==2);
+    render(retained,&car,f,left,right,mode,settings,tab,side,theme,2,notice,nullptr,&frame_cache,false,board,scene==2);
     assert(std::equal(d.pixels.begin(),d.pixels.end(),retained.pixels.begin(),[](const auto&a,const auto&b){return a.r==b.r&&a.g==b.g&&a.b==b.b;}));
-    render(retained,&car,f,left,right,mode,settings,tab,side,theme,2,notice,nullptr,&frame_cache);
+    render(retained,&car,f,left,right,mode,settings,tab,side,theme,2,notice,nullptr,&frame_cache,false,board,scene==2);
     assert(std::equal(d.pixels.begin(),d.pixels.end(),retained.pixels.begin(),[](const auto&a,const auto&b){return a.r==b.r&&a.g==b.g&&a.b==b.b;}));
     if(scene==17)assert(std::any_of(d.texts.begin(),d.texts.end(),[](const auto&t){return t.text=="차량 승인 대기 중";}));
-    if(!settings)device_power(d,f,palette(theme),scene==0?NAN:scene==3?10:scene==4?100:65,scene==2);
     std::string name=(theme?"light-":"dark-")+std::to_string(scene);d.save(out+"/"+name+".ppm");
     for(auto t:d.texts)report<<name<<"\t"<<t.text<<"\t"<<t.x<<"\t"<<t.y<<"\t"<<t.w<<"\t"<<t.h<<"\t"<<t.clipped<<"\n";
   }
@@ -320,7 +331,7 @@ int main(int argc,char**argv){
     float shown=uneven.update(measured,true,now,stamp);
     assert(shown>=last && shown<=measured && measured-shown<9);
     Display digits;
-    speed_number(digits,320,38,f.speed,palette(0).text,palette(0).bg,shown);
+    speed_number(digits,320,42,f.speed,palette(0).text,palette(0).bg,shown);
     std::string rendered;
     for(const auto &t:digits.texts)rendered+=t.text;
     assert(rendered==std::to_string(speed_digit(shown)));
@@ -340,5 +351,5 @@ int main(int argc,char**argv){
     d.save(out+"/motion-"+std::to_string(frame)+".ppm");
   }
   std::cout<<"Speed interpolation temporal checks passed; 45 animation frames rendered.\n";
-  std::cout<<"29 touch target / boundary checks passed. Rendered 48 scenarios using production dashboard_render.h and generated firmware glyph bitmaps.\n";
+  std::cout<<checks<<" touch target / boundary checks passed. Rendered 48 scenarios using production dashboard_render.h and generated firmware glyph bitmaps.\n";
 }

@@ -297,19 +297,19 @@ font:
     glyphs: " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~°·가각간거검결경고공국기까깨낮내능니다단대도동되된됩두뒤드등라량력로록료른를리마만면목밝밤배보분비사색생서설세수습승시신압어없었에연오온완외왼요용워원을음이인있자잔재적전정주준중쪽차찾초출카켜크키터테트표한할항해했행현화회후"
   - file: C:/Windows/Fonts/bahnschrift.ttf
     id: font_value
-    size: 76
+    size: 64
     bpp: 4
     glyphs: ' %-./0123456789'
   - file: fonts/RussoOne-Regular.ttf
+    id: font_compact
+    size: 42
+    bpp: 4
+    glyphs: ' -.0123456789'
+  - file: C:/Windows/Fonts/bahnschrift.ttf
     id: font_speed
-    size: 144
+    size: 130
     bpp: 4
     glyphs: ' -0123456789'
-  - file: C:/Windows/Fonts/bahnschrift.ttf
-    id: font_gear
-    size: 164
-    bpp: 4
-    glyphs: ' -PRND'
 
   - file: fonts/Pretendard-Medium.ttf
     id: font_detail
@@ -349,7 +349,7 @@ display:
         was_settings = id(settings_open);
         ESP_LOGI("timing", "UI changed to %s", was_settings ? "settings" : "dashboard");
       }
-      dashboard_ui::Fonts fonts{id(font_caption), id(font_small), id(font_value), id(font_speed), id(font_heading), id(font_gear), id(font_detail)};
+      dashboard_ui::Fonts fonts{id(font_caption), id(font_small), id(font_value), id(font_speed), id(font_heading), id(font_compact), id(font_detail)};
       static bool was_schedule = false;
       if (id(settings_open) && id(settings_tab) >= 3) {
         static std::array<int,10> previous{};
