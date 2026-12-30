@@ -156,7 +156,8 @@ touchscreen:
           case Action::CLOCK_SAVE:
             dashboard_ui::schedule_clock.manual(id(clock_edit), millis()); id(settings_tab) = 3; break;
           case Action::DEMO:
-            if (!id(settings_open) && !id(demo_enabled)) break;
+            // An unavailable demo action must not close a live settings screen.
+            if (!id(demo_enabled) && (!id(settings_open) || id(car).is_connected())) break;
             if (id(demo_enabled)) id(demo_enabled) = false;
             else if (!id(car).is_connected()) {
               id(demo_enabled) = true; id(demo_started) = millis();

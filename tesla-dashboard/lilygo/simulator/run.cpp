@@ -19,6 +19,7 @@ int main(int argc,char**argv){
   check(104,90,false,0,Action::SIDE,0);check(536,90,false,0,Action::SIDE,1);
   check(320,20,false,0,Action::DEMO);check(320,140,false,0,Action::DEMO);
   check(505,26,true,0,Action::DEMO);
+  check(431,150,false,0,Action::DEMO);check(432,150,false,0,Action::SIDE,1);
   check(248,30,true,0,Action::SIDE,0);check(249,30,true,0,Action::SIDE,1);
   check(335,173,false,0,Action::DEMO);check(403,153,false,0,Action::DEMO);
   check(294,70,true,0,Action::NONE);check(469,114,true,0,Action::NONE);

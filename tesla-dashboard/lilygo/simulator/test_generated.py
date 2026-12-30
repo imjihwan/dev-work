@@ -10,6 +10,7 @@ print('Generated firmware scheduler regression: exactly one 100 ms initializatio
 assert 'screen->set_update_interval(100);' in main
 assert 'screen->set_auto_clear(false);' in main
 assert 'false, 1, 8>' in main
+assert 'MipiSpiBuffer<uint16_t, mipi_spi::PIXEL_MODE_16' in main
 assert 'profile-off' not in main and 'profile-settings' not in main
 print('Display scheduler/cache configuration: 100 ms, full frame buffer, no auto-clear, no temporary profiling actions.')
 

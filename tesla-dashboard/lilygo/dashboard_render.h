@@ -110,7 +110,7 @@ struct Hit {Action action;int value=0;};
 inline Hit hit_test(int x, int y, bool settings, int tab) {
   if (x < 0 || x >= 640 || y < 0 || y >= 180) return {Action::NONE};
   if (!settings) {
-    if ((x >= 230 && x < 424 && y < 39) || (x >= 230 && x < 433 && y >= 128)) return {Action::DEMO};
+    if ((x >= 230 && x < 424 && y < 39) || (x >= 230 && x < 432 && y >= 128)) return {Action::DEMO};
     if (x < 44 && y >= 136) return {Action::TAB, 2};
     if (x < 208) return {Action::SIDE, 0};
     if (x >= 432) return {Action::SIDE, 1};
@@ -232,13 +232,19 @@ inline void schedule_view(Display& d, Fonts f, int theme, int tab, bool enabled,
     center(d,355,147,f.body,p.white,p.accent,"시각 적용");
   }
 }
-// Signed visual scale only. Match the existing power panel limits and erase
-// both segments on timeout, on disconnect or when power is absent.
+// The numeric power panel and its small bar retain the linear kW scale.
+inline float power_fraction(float kw) {
+  return std::clamp(kw / (kw < 0 ? 100.0f : 400.0f), -1.f, 1.f);
+}
+
+// The two sweeps are qualitative. Expand the low-power range, snap to
+// half-tick increments and let the frame cache ignore sub-step fluctuations.
 template <class Vehicle>
 inline int power_level(const Vehicle& car, bool linked, uint32_t now) {
   if (!fresh(linked, car.dash_power_at, now, 2000) || !std::isfinite(car.dash_power)) return 0;
-  const float value = car.dash_power;
-  return int(std::round(144.0f * std::clamp(value / (value < 0 ? 100.0f : 400.0f), -1.f, 1.f)));
+  const float fraction = power_fraction(car.dash_power);
+  const int steps = int(std::lround(36.f * std::sqrt(std::abs(fraction))));
+  return fraction < 0 ? -4 * steps : 4 * steps;
 }
 
 // Subpixel edges are sampled in quarters. The two sweeps share geometry
@@ -266,16 +272,16 @@ inline void power_arcs(Display& d, Palette p, int level) {
       // Sample the profile at a quarter-pixel offset. Only the first and last
       // twenty rows need an extra fade to meet the background.
       Color profile[] = {p.bg,
-                         blend(p.bg, base, lit ? .48f : .21f),
-                         base,
-                         base,
+                         blend(p.bg, base, lit ? .48f : .09f),
+                         lit ? base : blend(p.line, base, .33f),
+                         lit ? base : blend(p.line, base, .33f),
                          p.shadow,
                          tick && !cursor ? p.shadow : core,
                          tick && !cursor ? p.shadow : core,
                          p.shadow,
-                         blend(p.bg, tip, .85f),
+                         blend(p.bg, tip, lit ? .95f : .5f),
                          p.shadow,
-                         blend(p.bg, base, light ? .09f : .15f),
+                         blend(p.bg, base, lit ? .16f : .055f),
                          p.bg};
       constexpr int edge[] = {-91, -35, -33, -30, -26, -22, -4, 0, 5, 9, 19, 59};
       int i = 0;
@@ -292,15 +298,21 @@ inline void power_arcs(Display& d, Palette p, int level) {
   }
 }
 
+inline Color amber(Palette p) {
+  return p.bg.r > 128 ? Color(148, 73, 5) : Color(255, 178, 72);
+}
+
 inline void gear_strip(Display& d, Fonts f, Palette p, const char* gear) {
-  for (int i = 0; i < 4; i++) {
-    const int x = 269 + i * 34;
+  for (int i = 0; i < 4; ++i) {
+    const int x = 263 + i * 38;
     char letter[] = {"PRND"[i], 0};
-    const bool selected = gear[0] == letter[0] && gear[1] == 0;
-    const Color c =
-        selected ? (i == 1 ? (p.bg.r > 128 ? Color(156, 78, 10) : Color(255, 178, 72)) : p.accent) : p.quiet;
-    center(d, x, selected ? 8 : 11, selected ? f.heading : f.body, c, p.bg, letter);
-    if (selected) rounded(d, x - 11, 29, 22, 3, 1, c, p.bg);
+    if (gear[0] == letter[0] && gear[1] == 0) {
+      const Color chip = i == 1 ? amber(p) : p.text;
+      rounded(d, x - 16, 4, 32, 28, 7, chip, p.bg);
+      center(d, x, 10, f.heading, p.white, chip, letter);
+    } else {
+      center(d, x, 11, f.body, p.quiet, p.bg, letter);
+    }
   }
 }
 inline void section_heading(Display& d, int cx, Fonts f, Palette p, int choice, Color hue) {
@@ -330,9 +342,8 @@ inline void side_number(Display& d, int cx, Fonts f, Palette p, const char* str,
 }
 inline void charge_bar(Display& d, int cx, Palette p, float soc, bool valid) {
   const int width = valid ? int(std::lround(std::clamp(soc, 0.f, 100.f) * 1.36f)) : 0;
-  const Color warning = soc < 15 ? p.red : p.bg.r > 128 ? Color(157, 91, 0) : Color(251, 182, 79);
+  const Color ink = soc <= 10 ? p.red : soc <= 20 ? amber(p) : p.secondary;
   for (int i = 0; i < 136; i += 6) {
-    const Color ink = soc < 25 ? warning : blend(p.accent, p.green, std::min(i / 98.f, 1.f));
     for (int y = 0; y < 7; ++y) {
       const int x = cx - 69 + i + (6 - y) / 3;
       d.filled_rectangle(x, 114 + y, 4, 1, p.line);
@@ -363,10 +374,10 @@ inline void phone_navigation(Display&d,int cx,Fonts f,Palette p,uint32_t now){
           }
         }
         }
-        for(int y=0;y<cached_h;++y)for(int x=0;x<cached_w;++x){uint8_t a=rendered[y*92+x];if(a)d.draw_pixel_at(cx-cached_w/2+x,32+(70-cached_h)/2+y,blend(p.bg,p.accent,a/255.f));}
+        for(int y=0;y<cached_h;++y)for(int x=0;x<cached_w;++x){uint8_t a=rendered[y*92+x];if(a)d.draw_pixel_at(cx-cached_w/2+x,32+(70-cached_h)/2+y,blend(p.bg,p.text,a/255.f));}
       }
-      else if(nav.icon){for(int yy=0;yy<48;++yy)for(int xx=0;xx<48;++xx){int bit=yy*48+xx;if(nav.pixels[bit/8]&(1<<(7-bit%8)))d.filled_rectangle(cx-36+xx*3/2,31+yy*3/2,2,2,p.accent);}}
-      else center(d,cx,57,f.heading,p.accent,p.bg,"NAVER");
+      else if(nav.icon){for(int yy=0;yy<48;++yy)for(int xx=0;xx<48;++xx){int bit=yy*48+xx;if(nav.pixels[bit/8]&(1<<(7-bit%8)))d.filled_rectangle(cx-36+xx*3/2,31+yy*3/2,2,2,p.text);}}
+      else center(d,cx,57,f.heading,p.text,p.bg,"NAVER");
       int dx,dy,dw,dh;
       d.get_text_bounds(0,0,nav.distance.c_str(),f.detail,TextAlign::TOP_LEFT,&dx,&dy,&dw,&dh);
       Font *distance_font=dw<=142?f.detail:f.heading;
@@ -389,7 +400,7 @@ inline void panel(Display& d, Vehicle* car, Fonts f, Palette p, int cx, int choi
     const bool soc = charge && std::isfinite(car->dash_battery);
     const bool range = charge && std::isfinite(car->dash_range);
     const bool km = choice == 2 || mode == 2;
-    section_heading(d, cx, f, p, km ? 2 : 1, km ? p.accent : p.green);
+    section_heading(d, cx, f, p, km ? 2 : 1, soc && car->dash_battery <= 20 ? (car->dash_battery <= 10 ? p.red : amber(p)) : p.secondary);
     const bool valid = km ? range : soc;
     if (valid) snprintf(value, sizeof(value), "%.0f", km ? car->dash_range : car->dash_battery);
     side_number(d, cx, f, p, value, km ? "km" : "%", valid ? p.text : p.quiet);
@@ -445,7 +456,7 @@ inline void panel(Display& d, Vehicle* car, Fonts f, Palette p, int cx, int choi
     section_heading(d, cx, f, p, choice, regen ? p.green : p.accent);
     if (valid) snprintf(value, sizeof(value), "%.0f", car->dash_power);
     side_number(d, cx, f, p, value, "kW", !valid ? p.quiet : regen ? p.green : p.text);
-    int level = power_level(*car, linked, now);
+    const int level = valid ? int(std::lround(144.f * power_fraction(car->dash_power))) : 0;
     rounded(d, cx - 66, 131, 133, 5, 2, p.line, p.bg);
     if (level)
       rounded(d, cx + std::min(0, level * 66 / 144), 131, std::max(1, std::abs(level) * 66 / 144), 5, 2,
@@ -666,7 +677,7 @@ inline void render(Display&d,Vehicle*car,Fonts f,int left,int right,int mode,boo
     return;
   d.fill(p.bg);
   if (!settings) {
-    power_arcs(d, p, power_level(*car, linked, now));
+    power_arcs(d, p, cache ? cache->dashboard.power : power_level(*car, linked, now));
     device_power(d, f, p, percent, charging);
     status_icons(d, p,
                  !nav_bridge::state.connected  ? 0

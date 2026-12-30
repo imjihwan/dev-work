@@ -205,7 +205,37 @@ inline void check_frames(dashboard_ui::Fonts f) {
   std::cout << frames << " frames pixel-identical with full rendering.\n";
 }
 
+// Compare solid colors on the RGB565 component grid. This is a regression
+// test for the palette, not a measurement of the physical display in daylight.
+inline void check_palette() {
+  const auto luminance = [](esphome::Color c) {
+    const auto linear = [](double u) {
+      return u <= .04045 ? u / 12.92 : std::pow((u + .055) / 1.055, 2.4);
+    };
+    return .2126 * linear((c.r >> 3) / 31.) + .7152 * linear((c.g >> 2) / 63.) +
+           .0722 * linear((c.b >> 3) / 31.);
+  };
+  const auto contrast = [&](esphome::Color a, esphome::Color b) {
+    const auto x = luminance(a), y = luminance(b);
+    return (std::max(x, y) + .05) / (std::min(x, y) + .05);
+  };
+  for (int theme : {0, 1}) {
+    const auto p = dashboard_ui::palette(theme);
+    double speed = contrast(p.text, p.bg);
+    double labels = std::min({contrast(p.secondary, p.bg), contrast(p.quiet, p.bg),
+                             contrast(p.accent, p.bg), contrast(p.green, p.bg), contrast(p.red, p.bg),
+                             contrast(p.white, p.accent), contrast(p.accent, p.tint),
+                             contrast(p.white, p.text), contrast(p.white, dashboard_ui::amber(p)),
+                             contrast(dashboard_ui::amber(p), p.bg),
+                             contrast(p.secondary, p.card), contrast(p.text, p.raised),
+                             contrast(p.secondary, p.surface)});
+    assert(speed >= 14 && labels >= 4.5);
+    std::printf("RGB565 theme=%d speed=%.2f minimum tested label=%.2f\n", theme, speed, labels);
+  }
+}
+
 inline void check_instruments(dashboard_ui::Fonts f) {
+  check_palette();
   using namespace dashboard_ui;
   Display dial;
   int clearance = 640;
@@ -230,6 +260,16 @@ inline void check_instruments(dashboard_ui::Fonts f) {
     int level = power_level(car, true, 11999);
     assert(level >= -144 && level <= 144 && ((level > 0) - (level < 0)) == ((kw > 0) - (kw < 0)));
     assert(!power_level(car, true, 12000) && !power_level(car, false, 10000));
+  }
+  int previous = -144;
+  for (int kw = -250; kw <= 500; ++kw) {
+    car.dash_power = kw;
+    const int level = power_level(car, true, 11999);
+    assert(level % 4 == 0 && level >= previous && level <= 144);
+    if (kw == -25) assert(level == -72);
+    if (kw == 15) assert(level == 28);
+    if (kw == 100) assert(level == 72 && power_fraction(kw) == 0.25f);
+    previous = level;
   }
   car.dash_power = NAN;
   assert(!power_level(car, true, 11000));
