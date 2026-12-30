@@ -70,11 +70,12 @@ public:
     bool dash_want_temperature = false, dash_want_tpms = false;
     // A drive reply can be valid without containing a new speed measurement.
     uint32_t dash_drive_rx_at = 0, dash_missing_speed = 0, dash_invalid_speed = 0;
-    uint32_t dash_max_drive_gap = 0;
+    uint32_t dash_max_drive_gap = 0, dash_min_request_age = 0xffffffffU, dash_max_request_age = 0;
+    uint32_t dash_missing_in_park = 0, dash_missing_in_drive = 0;
     uint32_t dash_speed_at = 0, dash_charge_at = 0, dash_gear_at = 0;
     uint32_t dash_drive_poll_at = 0, dash_charge_poll_at = 0, dash_status_poll_at = 0;
     std::string dash_gear = "--";
-    bool dash_awake = false;
+    bool dash_awake = false, dash_asleep = false;
     int dash_sleep_state = -1, dash_user_presence = -1, dash_lock_state = -1;
     uint32_t dash_update_count = 0, dash_update_log_at = 0;
     uint32_t dash_update_prev_ms = 0, dash_update_min_ms = 0xffffffffU, dash_update_max_ms = 0;

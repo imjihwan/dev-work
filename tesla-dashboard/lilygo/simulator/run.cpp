@@ -7,6 +7,7 @@
 #include <filesystem>
 #include <cassert>
 #include "../dashboard_demo.h"
+#include "speed_profile.h"
 #include <set>
 int main(int argc,char**argv){
   using namespace dashboard_ui;
@@ -211,6 +212,9 @@ int main(int argc,char**argv){
     }
     esphome::simulated_now=100000;
   }
+  speed_profile(150,300);
+  speed_profile(350,550);
+  speed_profile(500,800);
   SpeedMotion motion;
   assert(motion.update(20,true,1000,1000)==20);
   float previous=20;
@@ -260,14 +264,22 @@ int main(int argc,char**argv){
   float last=10;
   uint32_t stamp=1000,next=1500;
   unsigned holds=0;
+  std::string previous_digits;
   for(uint32_t now=1000;now<=11000;now+=100) {
     if(now>=next){stamp=next;next+=next%1000==500?700:300;}
     float measured=10+(stamp-1000)/100.f;
     float shown=uneven.update(measured,true,now,stamp);
     assert(shown>=last && shown<=measured && measured-shown<9);
-    if(now>1600 && std::lround(shown)==std::lround(last))++holds;
+    Display digits;
+    speed_number(digits,320,38,f.speed,palette(0).text,palette(0).bg,shown);
+    std::string rendered;
+    for(const auto &t:digits.texts)rendered+=t.text;
+    assert(rendered==std::to_string(speed_digit(shown)));
+    if(now>1600 && rendered==previous_digits)++holds;
+    previous_digits=rendered;
     last=shown;
   }
+  assert(speed_digit(20.5f)==21 && speed_digit(21.5f)==22);
   assert(holds<=5);
   std::cout<<"Alternating 700/300 ms ramp: "<<holds<<" of 94 frames repeated.\n";
   SpeedMotion demo;TeslaBLEVehicle demo_car;demo_car.dash_speed=20;

@@ -53,8 +53,11 @@ inline void device_power(Display&d,Fonts f,Palette p,float percent,bool charging
   Color c=percent<20?p.red:charging?p.green:p.secondary;
   if(fill>0)rounded(d,x,y+h-fill,w,fill,std::min(2,fill/2),c,p.surface);
 }
+// Always round half a km/h up. Rounding ties to even makes a steady ramp
+// landing on .5 alternate between repeating a digit and skipping the next.
+inline int speed_digit(float value) { return static_cast<int>(std::lround(value)); }
 inline void speed_number(Display&d,int cx,int y,Font*f,Color c,Color bg,float value){
-  char digits[16];snprintf(digits,sizeof(digits),"%.0f",value);
+  char digits[16];snprintf(digits,sizeof(digits),"%d",speed_digit(value));
   int cell=0,count=0;for(char digit='0';digit<='9';++digit){auto*g=f->find_glyph(digit);if(g)cell=std::max(cell,g->advance);}
   while(digits[count])++count;
   for(int i=0;i<count;++i){char s[]={digits[i],0};center(d,cx-count*cell/2+i*cell+cell/2,y,f,c,bg,s);}

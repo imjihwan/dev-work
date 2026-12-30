@@ -28,7 +28,7 @@ struct TeslaBLEVehicle {
   uint32_t dash_drive_responses = 0, dash_speed_at = 0;
   uint32_t dash_update_count = 0, dash_update_log_at = 0, dash_update_prev_ms = 0,
            dash_update_min_ms = 0xffffffffU, dash_update_max_ms = 0;
-  bool linked = true, dash_key_rejected = false, dash_awake = false, dash_last_poll_status = false,
+  bool linked = true, dash_key_rejected = false, dash_asleep = false, dash_last_poll_status = false,
        dash_last_poll_drive = false;
   bool dash_want_temperature = false, dash_want_tpms = false;
   uint32_t dash_status_poll_at = 0, dash_drive_poll_at = 0, dash_charge_poll_at = 0, dash_temp_poll_at = 0,
@@ -149,7 +149,7 @@ struct Results {
 };
 template <class Car>
 Results simulate(const char* name, uint32_t period, uint32_t drive, uint32_t aux, unsigned seed = 0,
-                 bool print = true, unsigned tick_span = 41, unsigned loss_pct = 0) {
+                 bool print = true, unsigned tick_span = 41, unsigned loss_pct = 0, bool no_speed = false) {
   Car c;
   c.dash_want_temperature = c.dash_want_tpms = true;
   const uint32_t start = 1000, end = start + 180000;
@@ -169,7 +169,7 @@ Results simulate(const char* name, uint32_t period, uint32_t drive, uint32_t aux
   bool lost = false;
   for (tick = start + period; tick <= end; tick += (jitter ? 100 + rnd(tick_span) : period)) {
     v.pending = tick < ready;
-    if (!lost && !v.pending && current == 0) c.dash_speed_at = ready;
+    if (!no_speed && !lost && !v.pending && current == 0) c.dash_speed_at = ready;
     auto before = v.calls.size();
     c.dashboard_update();
     if (v.calls.size() == before) continue;
@@ -191,7 +191,7 @@ Results simulate(const char* name, uint32_t period, uint32_t drive, uint32_t aux
   }
   for (int i = 0; i < 5; i++) r.gap[i] = std::max(r.gap[i], end - last[i]);
   r.rxgap = std::max(r.rxgap, end - lastRx);
-  if (print || (!loss_pct && tick_span == 41 && !r.ok()))
+  if (print || (!no_speed && !loss_pct && tick_span == 41 && !r.ok()))
     printf("%-6s %u/%u/%u seed=%u n=%d,%d,%d,%d,%d gaps=%u,%u,%u,%u,%u rx=%u stale=%u %s\n", name, period, drive,
            aux, initial_seed, r.n[0], r.n[1], r.n[2], r.n[3], r.n[4], r.gap[0], r.gap[1], r.gap[2], r.gap[3],
            r.gap[4], r.rxgap, r.stale, r.ok() ? "OK" : "FAIL");
@@ -214,6 +214,7 @@ int main() {
   wrap.dashboard_update();
   assert(wrap.vehicle_->calls == "DC");
   TeslaBLEVehicle asleep;
+  asleep.dash_asleep = true;
   asleep.dash_speed_at = 1000;
   asleep.dash_status_poll_at = asleep.dash_drive_poll_at = 1000;
   for (tick = 1100; tick <= 26000; tick += 100) {
@@ -240,14 +241,20 @@ int main() {
     status_gap = std::max(status_gap, r.gap[1]);
     aux_gap = std::max({aux_gap, r.gap[2], r.gap[3], r.gap[4]});
   };
+  unsigned no_speed_failures = 0;
+  auto both = [&](const char* name, unsigned period, unsigned drive, unsigned aux, unsigned seed) {
+    check(simulate<TeslaBLEVehicle>(name, period, drive, aux, seed, false));
+    const auto partial = simulate<TeslaBLEVehicle>(name, period, drive, aux, seed, false, 41, 0, true);
+    if (!partial.aux_ok()) ++no_speed_failures;
+  };
   for (auto period : {100U, 110U, 120U, 130U, 140U}) {
     for (unsigned d = 100; d <= 1000; d += 10)
-      for (auto a : {100U, 400U, 700U, 750U, 799U, 800U})
-        check(simulate<TeslaBLEVehicle>("fixed", period, d, a, 0, false));
-    for (auto d : {401U, 601U}) check(simulate<TeslaBLEVehicle>("edge", period, d, 100, 0, false));
+      for (auto a : {100U, 400U, 700U, 750U, 799U, 800U}) both("fixed", period, d, a, 0);
+    for (auto d : {401U, 601U}) both("edge", period, d, 100, 0);
   }
-  for (unsigned seed = 1; seed <= 1000; seed++) check(simulate<TeslaBLEVehicle>("jitter", 100, 0, 0, seed, false));
+  for (unsigned seed = 1; seed <= 1000; seed++) both("jitter", 100, 0, 0, seed);
   printf("cases=%d failed=%d max_drive_rx=%u max_status=%u max_aux=%u\n", cases, failed, drive_gap, status_gap,
          aux_gap);
-  return failed != 0;
+  printf("Without speed fields: %u auxiliary failures in %d cases\n", no_speed_failures, cases);
+  return failed != 0 || no_speed_failures != 0;
 }

@@ -61,7 +61,7 @@ void poll_dashboard(Dashboard& s, Vehicle* vehicle, WakePolicy wake, uint32_t no
   const bool due = (s.dash_speed_at && lateness >= relax_after_ms && rx_age < tick_budget_ms) ||
                    (lateness >= force_after_ms && drive_age <= stall_ms);
   // A sleeping car may skip drive commands. No live sample needs protection.
-  const bool expired = s.dash_speed_at && rx_age >= speed_expiry_ms && drive_age <= stall_ms;
+  const bool expired = s.dash_asleep && s.dash_speed_at && rx_age >= speed_expiry_ms && drive_age <= stall_ms;
   if (next != Poll::NONE && (fresh || bootstrap || due || expired)) {
     switch (next) {
       case Poll::STATUS:

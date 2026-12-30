@@ -101,6 +101,7 @@ void TeslaBLEVehicle::initialize_managers() {
     }
     dash_user_presence = int(s.userPresence);
     dash_lock_state = int(s.vehicleLockState);
+    dash_asleep = s.vehicleSleepStatus == VCSEC_VehicleSleepStatus_E_VEHICLE_SLEEP_STATUS_ASLEEP;
     dash_awake = s.vehicleSleepStatus == VCSEC_VehicleSleepStatus_E_VEHICLE_SLEEP_STATUS_AWAKE;
   });
 
@@ -140,6 +141,9 @@ void TeslaBLEVehicle::initialize_managers() {
     if (dash_drive_rx_at && received - dash_drive_rx_at > dash_max_drive_gap)
       dash_max_drive_gap = received - dash_drive_rx_at;
     dash_drive_rx_at = received;
+    const uint32_t request_age = received - dash_drive_poll_at;
+    if (request_age < dash_min_request_age) dash_min_request_age = request_age;
+    if (request_age > dash_max_request_age) dash_max_request_age = request_age;
     dash_speed_present = s.which_optional_speed_float || s.which_optional_speed;
     if (dash_speed_present) {
       const float mph = s.which_optional_speed_float ? s.optional_speed_float.speed_float : s.optional_speed.speed;
@@ -156,6 +160,8 @@ void TeslaBLEVehicle::initialize_managers() {
       // Keep the original timestamp. A partial response cannot renew a speed
       // sample or carry a moving speed into Park.
       ++dash_missing_speed;
+      if (s.has_shift_state && s.shift_state.which_type == CarServer_ShiftState_P_tag) ++dash_missing_in_park;
+      if (s.has_shift_state && s.shift_state.which_type == CarServer_ShiftState_D_tag) ++dash_missing_in_drive;
       if (received - dash_speed_at >= 2000 ||
           (s.has_shift_state && s.shift_state.which_type == CarServer_ShiftState_P_tag && dash_speed > 0)) {
         dash_speed = NAN;
@@ -249,9 +255,12 @@ void TeslaBLEVehicle::dashboard_update() {
              int(is_connected()), unsigned(vehicle_ ? vehicle_->pending_command_count() : 0),
              unsigned(dash_drive_requests), unsigned(dash_drive_responses),
              unsigned(dash_speed_at ? tick_now - dash_speed_at : 0xffffffffU));
-    ESP_LOGI(TAG, "Drive health: max_gap_ms=%u missing_speed=%u invalid_speed=%u",
-             unsigned(dash_max_drive_gap), unsigned(dash_missing_speed), unsigned(dash_invalid_speed));
-    dash_max_drive_gap = 0;
+    ESP_LOGI(TAG, "Drive health: max_gap_ms=%u request_ms=%u-%u missing_speed=%u P=%u D=%u invalid_speed=%u",
+             unsigned(dash_max_drive_gap), unsigned(dash_min_request_age == 0xffffffffU ? 0 : dash_min_request_age),
+             unsigned(dash_max_request_age), unsigned(dash_missing_speed), unsigned(dash_missing_in_park),
+             unsigned(dash_missing_in_drive), unsigned(dash_invalid_speed));
+    dash_max_drive_gap = dash_max_request_age = 0;
+    dash_min_request_age = 0xffffffffU;
     dash_update_log_at = tick_now;
     dash_update_min_ms = 0xffffffffU;
     dash_update_max_ms = 0;
@@ -1018,7 +1027,7 @@ void TeslaBLEVehicle::handle_connection_lost() {
   dash_speed_at = 0;
   dash_gear_at = 0;
   dash_charge_at = 0;
-  dash_awake = false;
+  dash_awake = dash_asleep = false;
   dash_sleep_state = dash_user_presence = dash_lock_state = -1;
   if (dash_pair_result == 2) dash_pair_result = 0;
   if (vehicle_ && vehicle_->is_connected())
