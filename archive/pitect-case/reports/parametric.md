@@ -14,7 +14,7 @@
 
 ## Colab에서 바로 실행
 
-<a href="https://colab.research.google.com/github/imjihwan/dev-work/blob/main/pitect-case/model/pitect_colab.ipynb"><img src="https://colab.research.google.com/assets/colab-badge.svg" alt="Colab에서 열기"></a>
+<a href="https://colab.research.google.com/github/imjihwan/dev-work/blob/main/archive/pitect-case/model/pitect_colab.ipynb"><img src="https://colab.research.google.com/assets/colab-badge.svg" alt="Colab에서 열기"></a>
 
 1. 위 배지를 눌러 노트북을 엽니다. Google 계정으로 로그인해야 실행할 수 있습니다.
 2. 메뉴에서 **런타임 → 모두 실행**을 누릅니다. 1분 안에 끝납니다.

@@ -2,10 +2,6 @@
 
 개인 개발 프로젝트 모음입니다.
 
-## Home Assistant
-
-- [COMMAX Cloud 통합](home-assistant/commax-cloud/): 조명 제어, 토큰 자동 갱신, 계정 자동 로그인
-
 모바일에서 전체 소스를 받으려면 저장소의 **Code → Download ZIP**을 사용하세요.
 
 ## H3 영상 만들기 (ComfyUI)
@@ -19,10 +15,11 @@
 - [xBloom 팀 웹사이트](xbloom-team-studio/): 공유 계정으로 레시피 조회·등록·수정, 구성원 권한, Bluetooth 직접 추출
 - [로컬 실행 안내](xbloom-team-studio/GITHUB-SETUP.md)
 
-## Niimbot M2 케이스 (SnapLock V3)
+## 보관된 프로젝트
 
-- [SnapLock V3 케이스 + 전용 인서트](niimbot-m2-snaplock-case/): Niimbot M2 라벨프린터와 롤 4개 수납. 케이스 STL, 인서트, 4 mm 시험 조각
+아래 프로젝트는 개발을 종료했으며, 소스와 설계·출력 파일은 [archive/](archive/)에서 확인할 수 있습니다.
 
-## 방 한 칸용 PETG 현열교환기
-
-- [HRV-200 설계와 출력 파일](room-erv/) — 200 mm 코어, 3면 슬라이드 레일과 원형 밀착부, 90° 손잡이 키 4개, 일체형 주름관 연결구, P8·12038·14038 교체형 팬 하우징
+- [Home Assistant COMMAX Cloud 통합](archive/home-assistant/commax-cloud/)
+- [Niimbot M2 케이스 (SnapLock V3)](archive/niimbot-m2-snaplock-case/)
+- [PI-TECT 케이스](archive/pitect-case/)
+- [방 한 칸용 PETG 현열교환기 (HRV-200)](archive/room-erv/)
