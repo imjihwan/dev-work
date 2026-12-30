@@ -184,6 +184,44 @@ int main(int argc,char**argv){
     std::cout<<"Navigation: chunk sizes, malformed frames, stale expiry, interrupted frame, clear and both themes passed.\n";
   }
   nav_bridge::state.connected=false;
+  {
+    TeslaBLEVehicle parked;
+    parked.dash_gear = "P";
+    parked.dash_speed = NAN;
+    Display d;
+    auto contains = [&](const std::string& value) {
+      return std::any_of(d.texts.begin(), d.texts.end(), [&](const auto& t) { return t.text == value; });
+    };
+    auto draw = [&]() { render(d, &parked, f, 4, 1, 0, false, 0, 0, 0, 2, 0); };
+    draw();
+    assert(contains("주차 중") && !contains("km/h"));
+    parked.dash_gear_at = 98000;
+    draw();
+    assert(!contains("주차 중") && contains("--"));
+    parked.dash_gear_at = 99900;
+    parked.dash_speed = 1;
+    draw();
+    assert(!contains("주차 중") && contains("km/h"));
+    parked.dash_speed = 0;
+    draw();
+    assert(contains("주차 중"));
+    parked.dash_gear = "D";
+    draw();
+    assert(!contains("주차 중") && contains("km/h") && contains("0"));
+    parked.dash_gear = "R";
+    parked.dash_speed = 3;
+    parked.dash_power = 15;
+    parked.dash_battery = 20;
+    parked.dash_range = 100;
+    for (int theme : {0, 1}) {
+      render(d, &parked, f, 6, 1, 0, false, 0, 0, theme, 2, 0, nullptr, nullptr, false, 65);
+      assert(contains("3") && !contains("주차 중"));
+      const auto expected = amber(palette(theme));
+      const auto chip = d.pixels[640 * 18 + 289];
+      assert(chip.r == expected.r && chip.g == expected.g && chip.b == expected.b);
+      d.save(out + "/reverse-" + std::to_string(theme) + ".ppm");
+    }
+  }
   for(int theme=0;theme<2;++theme)for(int scene=0;scene<24;++scene){
     TeslaBLEVehicle car;int left=0,right=1,mode=0,tab=0,side=0;bool settings=false;uint32_t notice=0;
     switch(scene){

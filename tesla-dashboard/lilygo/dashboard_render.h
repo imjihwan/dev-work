@@ -387,6 +387,77 @@ inline void gear_strip(Display& d, Fonts f, Palette p, const char* gear) {
     }
   }
 }
+// A static profile is only shown with a fresh P reading. This illustration
+// does not encode lights, locks, door position or other unobserved states.
+inline void parked_car(Display& d, Palette p) {
+  const bool light = p.bg.r > 128;
+  const Color steel = light ? Color(62, 84, 112) : Color(140, 162, 184);
+  const Color shine = light ? Color(152, 173, 194) : Color(237, 246, 255);
+  const Color glass(16, 30, 47), tire(6, 12, 23);
+  // Trace the roof, glass and rocker in columns for fractional edge coverage.
+  struct Point { int x, y; };
+  auto interpolate = [](int x, const auto& path) {
+    if (x <= path[0].x) return float(path[0].y);
+    for (unsigned i = 1; i < std::size(path); ++i) {
+      auto a = path[i - 1], b = path[i];
+      if (x > b.x) continue;
+      auto prev = i > 1 ? path[i - 2] : a;
+      auto next = i + 1 < std::size(path) ? path[i + 1] : b;
+      const float span = b.x - a.x, t = (x - a.x) / span;
+      const float start = span * (b.y - prev.y) / (b.x - prev.x);
+      const float end = span * (next.y - a.y) / (next.x - a.x);
+      return a.y + t * (start + t * (3 * (b.y - a.y) - 2 * start - end +
+                                     t * (start + end - 2 * (b.y - a.y))));
+    }
+    return float(path[std::size(path) - 1].y);
+  };
+  static constexpr Point roof[] = {{-105, 96}, {-101, 84}, {-92, 83}, {-66, 77}, {-32, 63},
+                                   {-15, 59}, {6, 58}, {20, 59}, {34, 63}, {64, 80},
+                                   {91, 84}, {101, 89}, {106, 97}};
+  static constexpr Point window[] = {{-72, 83}, {-31, 67}, {-14, 63}, {7, 62}, {19, 63},
+                                     {33, 67}, {55, 81}};
+  static constexpr Point skirt[] = {{-105, 103}, {-96, 110}, {-80, 114}, {80, 114}, {106, 110}};
+  for (int x = -105; x <= 106; ++x) {
+    const float top = interpolate(x, roof), bottom = interpolate(x, skirt);
+    const float upper = interpolate(x, window), belt = 82.f - x * .021f;
+    const bool pane = x > -72 && x < 56;
+    const int px = 320 + x;
+    for (int y = int(top); y <= int(bottom); ++y) {
+      Color c = y < 90 ? blend(steel, shine, (90 - y) * .018f)
+                       : blend(steel, glass, (y - 90) * .032f);
+      if (y < top + 2) c = shine;
+      if (pane && y < belt && y >= upper - 1) {
+        const bool pillar = std::abs(x - (80 - y) * .35f) < 2;
+        const auto tint = pillar ? tire : blend(glass, steel, (belt - y) * .017f);
+        c = blend(c, tint, std::clamp(y + 1 - upper, 0.f, 1.f));
+      }
+      if (y == int(belt) + 4) c = shine;
+      if (y > 87 && y < 109 && (x == -46 || x == 1 || x == 48))
+        c = blend(c, glass, .22f);
+      if (y >= 110 && std::abs(x) < 54) c = blend(glass, steel, .34f);
+      if (y < top) c = blend(p.bg, c, 1 + y - top);
+      if (y + 1 > bottom) c = blend(p.bg, c, bottom - y);
+      d.draw_pixel_at(px, y, c);
+    }
+  }
+  for (int x : {251, 388}) {
+    d.filled_circle(x, 111, 19, tire);
+    d.circle(x, 111, 17, Color(50, 65, 79));
+    d.filled_circle(x, 111, 13, steel);
+    d.filled_circle(x, 111, 11, glass);
+    for (int i : {-1, 1}) {
+      d.line(x, 111, x + 10 * i, 107, shine);
+      d.line(x, 111, x + 7 * i, 120, shine);
+    }
+    d.line(x, 111, x, 100, shine);
+    d.filled_circle(x, 111, 3, steel);
+  }
+  for (int x : {276, 327}) d.filled_rectangle(x, 90, 9, 2, glass);
+  d.line(407, 88, 420, 91, Color(236, 248, 255));
+  d.line(410, 90, 421, 92, Color(236, 248, 255));
+  d.line(219, 88, 232, 89, glass);
+  d.line(219, 89, 229, 90, glass);
+}
 inline void section_heading(Display& d, int cx, Fonts f, Palette p, int choice, Color hue) {
   const char* title = choices[choice];
   int x, y, w, h;
@@ -655,7 +726,7 @@ struct DashboardFrame {
   uint32_t painted_at = 0, full_frames = 0;
   int power = 0;
   int theme = -1, phone = -1, link = -1, gauge = -1, speed = -1;
-  bool demo = false, gear_live = false;
+  bool demo = false, gear_live = false, parked = false;
   std::string gear;
   PanelState sides[2];
   void invalidate() { theme = -1; }
@@ -665,11 +736,11 @@ struct DashboardFrame {
 template <class Vehicle>
 inline bool changed_frame(const Vehicle& car, int left, int right, int mode, uint32_t now, int theme, bool linked,
                           bool live, float shown_speed, bool demo, DashboardFrame& last, float percent,
-                          bool charging) {
+                          bool charging, bool parked) {
   const int speed = live && std::isfinite(shown_speed) ? speed_digit(shown_speed) : -1;
   const int phone = !nav_bridge::state.connected ? 0 : nav_bridge::state.live(now) ? 2 : 1;
   const int link = !linked ? 0 : live ? 2 : car.dash_key_rejected ? 3 : 1;
-  const int power=power_level(car,linked,now);
+  const int power = power_level(car, linked, now);
   const int gauge = std::isfinite(percent) ? battery_height(percent) * 3 + (percent < 20 ? 0
                                                                             : charging   ? 1
                                                                                          : 2)
@@ -681,7 +752,7 @@ inline bool changed_frame(const Vehicle& car, int left, int right, int mode, uin
   const bool side_right = last.sides[1].changed(car, right, mode, now, linked, !demo);
   if (!side_left && !side_right && last.theme == theme && last.demo == demo && last.phone == phone &&
       last.link == link && last.gauge == gauge && last.speed == speed && last.gear_live == gear_live &&
-      last.gear == gear && last.power == power && now - last.painted_at < 1000)
+      last.gear == gear && last.power == power && last.parked == parked && now - last.painted_at < 1000)
     return false;
   // Periodic full refresh bounds recovery from a missed display write.
   last.painted_at = now;
@@ -695,6 +766,7 @@ inline bool changed_frame(const Vehicle& car, int left, int right, int mode, uin
   last.gauge = gauge;
   last.speed = speed;
   last.power = power;
+  last.parked = parked;
   return true;
 }
 
@@ -746,9 +818,12 @@ inline void render(Display&d,Vehicle*car,Fonts f,int left,int right,int mode,boo
                             tab == 2 ? remaining : 0};
     if (!cache->should_draw(settings, key)) return;
   }
+  const bool gear_live = fresh(linked, car->dash_gear_at, now, 2000);
+  const bool parked = gear_live && car->dash_gear == "P" && !car->dash_key_rejected &&
+                      (!live || car->dash_speed == 0);
   if (!settings && cache &&
       !changed_frame(*car, left, right, mode, now, theme, linked, live, shown_speed, demo, cache->dashboard,
-                     percent, charging))
+                     percent, charging, parked))
     return;
   d.fill(p.bg);
   if (!settings) {
@@ -763,9 +838,11 @@ inline void render(Display&d,Vehicle*car,Fonts f,int left,int right,int mode,boo
                          : 1);
     panel(d, car, f, p, 99, left, mode, now, !demo);
     panel(d, car, f, p, 544, right, mode, now, !demo);
-    const bool gear_live = fresh(linked, car->dash_gear_at, now, 2000);
     gear_strip(d, f, p, gear_live ? car->dash_gear.c_str() : "--");
-    if (live && std::isfinite(shown_speed)) {
+    if (parked) {
+      parked_car(d, p);
+      center(d, 320, 148, f.body, p.text, p.bg, "주차 중");
+    } else if (live && std::isfinite(shown_speed)) {
       speed_number(d, 320, 42, f.speed, p.text, p.bg, shown_speed);
       center(d, 320, 150, f.body, p.secondary, p.bg, "km/h");
       if (!demo)
@@ -775,7 +852,6 @@ inline void render(Display&d,Vehicle*car,Fonts f,int left,int right,int mode,boo
       center(d, 320, 82, f.speed, p.quiet, p.bg, "--");
       const char* reason = !linked                              ? "차량 검색 중"
                            : car->dash_key_rejected             ? "차량 키 등록"
-                           : gear_live && car->dash_gear == "P" ? "주차 중"
                                                                 : "주행 정보 수신 대기";
       center(d, 320, 147, f.body, p.secondary, p.bg, reason);
     }
