@@ -301,7 +301,7 @@ font:
     size: 64
     bpp: 4
     glyphs: ' %-./0123456789'
-  - file: fonts/RussoOne-Regular.ttf
+  - file: C:/Windows/Fonts/bahnschrift.ttf
     id: font_compact
     size: 42
     bpp: 4

@@ -314,6 +314,9 @@ inline float power_fraction(float kw) {
 template <class Vehicle>
 inline int power_level(const Vehicle& car, bool linked, uint32_t now) {
   if (!fresh(linked, car.dash_power_at, now, 2000) || !std::isfinite(car.dash_power)) return 0;
+  // Keep coasting noise out of the sweeps only. The kW panel still reports
+  // signed one-kilowatt samples, including while the sweeps are both dark.
+  if (std::abs(car.dash_power) <= 1.f) return 0;
   const float fraction = power_fraction(car.dash_power);
   const int steps = int(std::lround(36.f * std::sqrt(std::abs(fraction))));
   return fraction < 0 ? -4 * steps : 4 * steps;
@@ -739,7 +742,7 @@ inline bool changed_frame(const Vehicle& car, int left, int right, int mode, uin
                           bool charging, bool parked) {
   const int speed = live && std::isfinite(shown_speed) ? speed_digit(shown_speed) : -1;
   const int phone = !nav_bridge::state.connected ? 0 : nav_bridge::state.live(now) ? 2 : 1;
-  const int link = !linked ? 0 : live ? 2 : car.dash_key_rejected ? 3 : 1;
+  const int link = !linked ? 0 : (live || parked) ? 2 : car.dash_key_rejected ? 3 : 1;
   const int power = power_level(car, linked, now);
   const int gauge = std::isfinite(percent) ? battery_height(percent) * 3 + (percent < 20 ? 0
                                                                             : charging   ? 1
@@ -833,9 +836,7 @@ inline void render(Display&d,Vehicle*car,Fonts f,int left,int right,int mode,boo
                  !nav_bridge::state.connected  ? 0
                  : nav_bridge::state.live(now) ? 2
                                                : 1,
-                 !linked ? 0
-                 : live  ? 2
-                         : 1);
+                 !linked ? 0 : (live || parked) ? 2 : 1);
     panel(d, car, f, p, 99, left, mode, now, !demo);
     panel(d, car, f, p, 544, right, mode, now, !demo);
     gear_strip(d, f, p, gear_live ? car->dash_gear.c_str() : "--");

@@ -195,6 +195,9 @@ int main(int argc,char**argv){
     auto draw = [&]() { render(d, &parked, f, 4, 1, 0, false, 0, 0, 0, 2, 0); };
     draw();
     assert(contains("주차 중") && !contains("km/h"));
+    const auto link = d.pixels[151 * 640 + 13];
+    const auto green = palette(0).green;
+    assert(link.r == green.r && link.g == green.g && link.b == green.b);
     parked.dash_gear_at = 98000;
     draw();
     assert(!contains("주차 중") && contains("--"));
@@ -208,6 +211,11 @@ int main(int argc,char**argv){
     parked.dash_gear = "D";
     draw();
     assert(!contains("주차 중") && contains("km/h") && contains("0"));
+    for (int kw : {-1, 0, 1}) {
+      parked.dash_power = kw;
+      render(d, &parked, f, 6, 1, 0, false, 0, 0, 0, 2, 0);
+      assert(contains(std::to_string(kw)) && contains("kW"));
+    }
     parked.dash_gear = "R";
     parked.dash_speed = 3;
     parked.dash_power = 15;

@@ -266,6 +266,8 @@ inline void check_instruments(dashboard_ui::Fonts f) {
     car.dash_power = kw;
     const int level = power_level(car, true, 11999);
     assert(level % 4 == 0 && level >= previous && level <= 144);
+    if (std::abs(kw) <= 1) assert(level == 0);
+    if (kw == -2 || kw == 2) assert(level != 0);
     if (kw == -25) assert(level == -72);
     if (kw == 15) assert(level == 28);
     if (kw == 100) assert(level == 72 && power_fraction(kw) == 0.25f);
