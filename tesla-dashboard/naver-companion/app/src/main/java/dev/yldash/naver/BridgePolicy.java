@@ -1,6 +1,7 @@
 package dev.yldash.naver;
 
 import android.Manifest;
+import java.text.Normalizer;
 import java.util.Arrays;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -16,6 +17,25 @@ final class BridgePolicy {
 
   static boolean askForNotifications(int api, boolean alreadyAsked, boolean granted) {
     return api >= 33 && !alreadyAsked && !granted;
+  }
+
+  // Rate-limit repeated manual starts as well as automatic retries.
+  static final class ScanWindow {
+    private final long[] starts = new long[5];
+    private int count, cursor;
+
+    long waitMs(long now) {
+      if (count == starts.length) {
+        long remaining = 30001 - (now - starts[cursor]);
+        if (remaining > 0)
+          return remaining;
+      } else {
+        count++;
+      }
+      starts[cursor] = now;
+      cursor = (cursor + 1) % starts.length;
+      return 0;
+    }
   }
 
   static long retryDelayMs(int failures) {
@@ -36,8 +56,13 @@ final class BridgePolicy {
       "(?<![0-9.,])([0-9]+(?:,[0-9]{3})*(?:[.,][0-9]+)?)\\s*(km|m|킬로미터|미터)(?![a-zA-Z]|\\s*/)",
       Pattern.CASE_INSENSITIVE);
 
+  static String tripDistance(String text) {
+    String normalized = distance(text);
+    return normalized.isEmpty() ? text : normalized;
+  }
+
   static String distance(String text) {
-    Matcher m = DISTANCE.matcher(text);
+    Matcher m = DISTANCE.matcher(Normalizer.normalize(text, Normalizer.Form.NFKC));
     if (!m.find())
       return "";
     boolean km = "km".equalsIgnoreCase(m.group(2)) || "킬로미터".equals(m.group(2));

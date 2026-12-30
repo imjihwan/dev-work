@@ -16,7 +16,7 @@ public class NaverListener extends NotificationListenerService {
   byte[] lastMask = null;
   int iconSerial = 0;
   String activeKey = "";
-  long activePostTime = -1;
+  Icon lastResource;
   static final String PREFIX = "android.ongoingActivityNoti.";
   @Override
   public void onListenerConnected() {
@@ -36,7 +36,7 @@ public class NaverListener extends NotificationListenerService {
       boolean found = false;
       if (all != null)
         for (StatusBarNotification n : all)
-          if (read(n, true)) {
+          if (read(n)) {
             found = true;
             break;
           }
@@ -48,7 +48,7 @@ public class NaverListener extends NotificationListenerService {
   }
   @Override
   public void onNotificationPosted(StatusBarNotification n) {
-    read(n, false);
+    read(n);
   }
   @Override
   public void onNotificationRemoved(StatusBarNotification n) {
@@ -58,7 +58,7 @@ public class NaverListener extends NotificationListenerService {
   }
   void clear() {
     activeKey = "";
-    activePostTime = -1;
+    lastResource = null;
     latest = packet(false, "", "", null);
     summary = "네이버지도 길안내 대기";
     BridgeService.offer(latest);
@@ -66,14 +66,10 @@ public class NaverListener extends NotificationListenerService {
   static String clean(CharSequence value) {
     return value == null ? "" : value.toString().replaceAll("[\\p{Cntrl}\\p{Cf}]", " ").trim();
   }
-  boolean read(StatusBarNotification n, boolean heartbeat) {
+  boolean read(StatusBarNotification n) {
     if (!n.getPackageName().equals("com.nhn.android.nmap"))
       return false;
     try {
-      if (heartbeat && n.getKey().equals(activeKey) && n.getPostTime() == activePostTime) {
-        BridgeService.offer(latest);
-        return true;
-      }
       Bundle e = n.getNotification().extras;
       String primary = clean(e.getCharSequence(PREFIX + "primaryInfo"));
       String secondary = e.getCharSequence(PREFIX + "secondaryInfo", "").toString();
@@ -95,7 +91,21 @@ public class NaverListener extends NotificationListenerService {
         if (raw instanceof Icon)
           icon = (Icon) raw;
       }
-      byte[] pixels = icon == null ? null : bitmap(icon);
+      // A notification can be replaced under the same key and post time.
+      // Re-read the text every time. Only reuse immutable resource artwork.
+      byte[] pixels = null;
+      if (icon != null && Build.VERSION.SDK_INT >= 28 && icon.getType() == Icon.TYPE_RESOURCE) {
+        if (lastResource != null && icon.getResId() == lastResource.getResId()
+            && java.util.Objects.equals(icon.getResPackage(), lastResource.getResPackage()))
+          pixels = lastMask;
+        else
+          pixels = bitmap(icon);
+        lastResource = pixels == null ? null : icon;
+      } else {
+        lastResource = null;
+        if (icon != null)
+          pixels = bitmap(icon);
+      }
       if (pixels != null && !java.util.Arrays.equals(pixels, lastMask)) {
         lastMask = pixels;
         iconSerial = iconSerial % 65535 + 1;
@@ -119,13 +129,12 @@ public class NaverListener extends NotificationListenerService {
       if (lines.length > 1) {
         String[] parts = lines[1].split("·");
         if (parts.length >= 3) {
-          total = BridgePolicy.distance(clean(parts[0]));
+          total = BridgePolicy.tripDistance(clean(parts[0]));
           eta = arrival(clean(parts[1]));
           remain = clean(parts[2]);
         }
       }
       activeKey = n.getKey();
-      activePostTime = n.getPostTime();
       latest = metadata(true, distance, road, total, remain, eta, pixels == null ? 0 : iconSerial);
       summary = "안내 수신 · " + distance + "\n" + road + "\n" + total + " · " + remain + " · " + eta
           + (pixels == null ? "\n방향 아이콘 없음" : "");

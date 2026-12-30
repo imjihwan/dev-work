@@ -8,7 +8,7 @@ import android.provider.Settings;
 import android.widget.*;
 public class MainActivity extends Activity {
   TextView status;
-  final Handler h = new Handler();
+  final Handler h = new Handler(Looper.getMainLooper());
   final Runnable refresh = new Runnable() {
     public void run() {
       status.setText(BridgeService.status + "\n\n" + NaverListener.summary);
@@ -19,7 +19,7 @@ public class MainActivity extends Activity {
   public void onCreate(Bundle b) {
     super.onCreate(b);
     LinearLayout box = new LinearLayout(this);
-    box.setOrientation(1);
+    box.setOrientation(LinearLayout.VERTICAL);
     box.setPadding(40, 65, 40, 20);
     box.setBackgroundColor(0xff111114);
     setContentView(box);
@@ -41,7 +41,7 @@ public class MainActivity extends Activity {
       if (i != null)
         startActivity(i);
       else
-        Toast.makeText(this, "네이버지도를 먼저 설치해 주세요", 0).show();
+        Toast.makeText(this, "네이버지도를 먼저 설치해 주세요", Toast.LENGTH_SHORT).show();
     });
     button(box, "연결 중지", () -> { stopService(new Intent(this, BridgeService.class)); });
     TextView help = new TextView(this);

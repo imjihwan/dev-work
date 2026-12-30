@@ -1,8 +1,10 @@
 package dev.yldash.naver;
+import android.Manifest;
 import android.app.*;
 import android.bluetooth.*;
 import android.bluetooth.le.*;
 import android.content.*;
+import android.content.pm.PackageManager;
 import android.content.pm.ServiceInfo;
 import android.location.LocationManager;
 import android.os.*;
@@ -21,6 +23,7 @@ public class BridgeService extends Service {
   BluetoothGattCharacteristic characteristic;
   ScanCallback activeScan;
   int failures;
+  final BridgePolicy.ScanWindow scanWindow = new BridgePolicy.ScanWindow();
   final Runnable retryScan = this::scan;
   final Runnable scanTimeout = () -> {
     if (activeScan != null)
@@ -42,7 +45,6 @@ public class BridgeService extends Service {
   @Override
   public void onCreate() {
     super.onCreate();
-    instance = this;
     NotificationManager nm = getSystemService(NotificationManager.class);
     nm.createNotificationChannel(
         new NotificationChannel("bridge", "계기판 연결", NotificationManager.IMPORTANCE_LOW));
@@ -63,16 +65,26 @@ public class BridgeService extends Service {
       } else
         startForeground(7, notification);
     } catch (SecurityException denied) {
+      // A grant can disappear between the activity check and promotion.
+      // Never run Bluetooth work or retry after failed foreground promotion.
+      stopped = true;
       setStatus("연결 권한을 다시 확인해 주세요");
       stopSelf();
       return;
     }
+    instance = this;
     adapter = getSystemService(BluetoothManager.class).getAdapter();
     h.post(heartbeat);
-    scan();
   }
   @Override
   public int onStartCommand(Intent i, int f, int id) {
+    // An explicit start also wakes a backed-off search, without disturbing
+    // an in-flight scan or connection.
+    if (!stopped && activeScan == null && gatt == null) {
+      h.removeCallbacks(retryScan);
+      failures = 0;
+      scan();
+    }
     return START_NOT_STICKY;
   }
   @Override
@@ -123,6 +135,13 @@ public class BridgeService extends Service {
       scanner = adapter.getBluetoothLeScanner();
       if (scanner == null) {
         retry("블루투스 검색 대기");
+        return;
+      }
+      long waitMs = scanWindow.waitMs(SystemClock.elapsedRealtime());
+      if (waitMs > 0) {
+        setStatus("계기판 검색 대기");
+        h.removeCallbacks(retryScan);
+        h.postDelayed(retryScan, waitMs);
         return;
       }
       // A late callback from scan A must not stop or connect on behalf of scan B.
@@ -198,6 +217,12 @@ public class BridgeService extends Service {
           fail("계기판 연결 끊김 · 재검색");
           return;
         }
+        if (Build.VERSION.SDK_INT >= 31
+            && checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT)
+                != PackageManager.PERMISSION_GRANTED) {
+          fail("주변 기기 권한을 확인해 주세요");
+          return;
+        }
         if (state == BluetoothProfile.STATE_CONNECTED && !g.discoverServices())
           fail("서비스 검색 실패");
       });
@@ -214,6 +239,12 @@ public class BridgeService extends Service {
         if (characteristic == null
             || (characteristic.getProperties() & BluetoothGattCharacteristic.PROPERTY_WRITE) == 0) {
           fail("수신 특성 없음");
+          return;
+        }
+        if (Build.VERSION.SDK_INT >= 31
+            && checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT)
+                != PackageManager.PERMISSION_GRANTED) {
+          fail("주변 기기 권한을 확인해 주세요");
           return;
         }
         if (!g.requestMtu(247))
@@ -309,7 +340,9 @@ public class BridgeService extends Service {
       }
       if (!ok)
         fail("전송 시작 실패 · 재연결");
-    } catch (Exception e) {
+    } catch (SecurityException denied) {
+      fail("주변 기기 권한을 확인해 주세요");
+    } catch (IllegalArgumentException | IllegalStateException e) {
       Log.w("NaverBridge", "write", e);
       fail("전송 오류 · 재연결");
     }
@@ -343,7 +376,8 @@ public class BridgeService extends Service {
     instance = null;
     h.removeCallbacksAndMessages(null);
     stopScan();
-    fail("연결 중지됨");
+    if (adapter != null)
+      fail("연결 중지됨");
     stopForeground(STOP_FOREGROUND_REMOVE);
     super.onDestroy();
   }

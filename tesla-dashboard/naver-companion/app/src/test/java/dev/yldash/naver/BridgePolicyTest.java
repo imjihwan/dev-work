@@ -30,6 +30,8 @@ public class BridgePolicyTest {
     assertEquals("300 m", BridgePolicy.distance("80 km/h · 300 m"));
     assertEquals("", BridgePolicy.distance("60km/h"));
     assertEquals("", BridgePolicy.distance("출발"));
+    assertEquals("12 km", BridgePolicy.distance("１２㎞"));
+    assertEquals("목적지 근처", BridgePolicy.tripDistance("목적지 근처"));
   }
 
   @Test
@@ -47,5 +49,15 @@ public class BridgePolicyTest {
     long[] expected = {3000, 6000, 12000, 24000, 48000, 60000, 60000};
     for (int i = 0; i < expected.length; i++) assertEquals(expected[i], BridgePolicy.retryDelayMs(i));
     assertEquals(60000, BridgePolicy.retryDelayMs(100));
+  }
+
+  @Test
+  public void rapidManualRestartsRespectScanWindow() {
+    BridgePolicy.ScanWindow window = new BridgePolicy.ScanWindow();
+    for (int i = 0; i < 5; i++) assertEquals(0, window.waitMs(i * 1000));
+    assertEquals(25001, window.waitMs(5000));
+    assertEquals(1, window.waitMs(30000));
+    assertEquals(0, window.waitMs(30001));
+    assertEquals(1000, window.waitMs(30001));
   }
 }
