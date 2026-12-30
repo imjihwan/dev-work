@@ -63,6 +63,8 @@ inline void speed_profile(unsigned lo, unsigned hi) {
       }
     }
   }
+  // Regression limits for these three deterministic profiles only (150-800 ms).
+  // Re-evaluate the bounds for other traffic models, including 700-1000 ms links.
   // A regression must not trade an arbitrarily slow display for fewer pauses.
   assert(err / count < 4 && maxErr < 8 && stalls <= 40 * 20);
   std::sort(intervals.begin(), intervals.end());

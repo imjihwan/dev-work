@@ -342,7 +342,8 @@ public class BridgeService extends Service {
         fail("전송 시작 실패 · 재연결");
     } catch (SecurityException denied) {
       fail("주변 기기 권한을 확인해 주세요");
-    } catch (IllegalArgumentException | IllegalStateException e) {
+    } catch (RuntimeException e) {
+      // A failed framework write must retire the in-flight frame before reconnecting.
       Log.w("NaverBridge", "write", e);
       fail("전송 오류 · 재연결");
     }

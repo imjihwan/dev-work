@@ -88,6 +88,48 @@ int main(int argc,char**argv){
     assert(trip_time(nav_bridge::state,59999)=="16분");assert(trip_time(nav_bridge::state,60000)=="12:23");assert(trip_time(nav_bridge::state,119999)=="12:23");assert(trip_time(nav_bridge::state,120000)=="16분");
     {auto missing=nav_bridge::state;missing.eta.clear();assert(trip_time(missing,60000)=="16분");missing.eta="12:23";missing.remain.clear();assert(trip_time(missing,0)=="12:23");}
     auto has=[](const Display&d,const std::string&s){for(auto&t:d.texts)if(t.text==s)return true;return false;};
+    // Compare center pixels with and without active phone navigation while
+    // interleaving fragmented metadata and a 72x72 icon with uneven speed samples.
+    {
+      TeslaBLEVehicle car;
+      SpeedMotion with_nav, without_nav;
+      uint32_t sample=100000, next=100500;
+      size_t sent=0;
+      for(uint32_t now=100000;now<=110000;now+=100) {
+        esphome::simulated_now=now;
+        if(now>=next){sample=next;next+=next%1000==500?700:300;}
+        car.dash_speed=10+(sample-100000)/100.f;
+        car.dash_speed_at=car.dash_drive_rx_at=sample;
+        car.dash_gear_at=now;
+        if(now%3000==1000) {
+          for(size_t i=0;i<meta.size();i+=20)
+            nav_bridge::receiver.receive(meta.data()+i,std::min<size_t>(20,meta.size()-i),now);
+        }
+        if(sent<image.size()) {
+          size_t count=std::min<size_t>(180,image.size()-sent);
+          nav_bridge::receiver.receive(image.data()+sent,count,now);
+          sent+=count;
+        }
+        Display guided,plain;
+        render(guided,&car,f,4,1,0,false,0,0,0,2,0,&with_nav);
+        render(plain,&car,f,2,1,0,false,0,0,0,2,0,&without_nav);
+        assert(has(guided,"300 m") && has(guided,"14 km · 12:23"));
+        assert(!has(guided,"--") && !has(plain,"300 m"));
+        for(int y=38;y<150;++y)for(int x=200;x<440;++x) {
+          const auto &a=guided.pixels[y*640+x], &b=plain.pixels[y*640+x];
+          assert(a.r==b.r && a.g==b.g && a.b==b.b);
+        }
+      }
+      assert(sent==image.size() && nav_bridge::state.icon);
+      esphome::simulated_now=112000;
+      car.dash_gear_at=112000;
+      Display expired;
+      render(expired,&car,f,4,1,0,false,0,0,0,2,0,&with_nav);
+      assert(has(expired,"--") && has(expired,"300 m"));
+      esphome::simulated_now=100000;
+      assert(nav_bridge::receiver.receive(meta.data(),meta.size(),100000));
+      std::cout<<"Navigation and speed: 101 matching center frames, independent speed expiry.\n";
+    }
     {std::ifstream real("simulator/nav-icon-real.bin",std::ios::binary);if(real){std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(real)),std::istreambuf_iterator<char>());assert(bytes.size()==2599);bytes[5]=7;bytes[6]=0;assert(nav_bridge::receiver.receive(bytes.data(),bytes.size(),100000));}}
     for(int theme=0;theme<2;++theme)for(int side=0;side<2;++side){TeslaBLEVehicle car;Display d;
       render(d,&car,f,side?1:4,side?4:1,0,false,0,0,theme,2,0);
