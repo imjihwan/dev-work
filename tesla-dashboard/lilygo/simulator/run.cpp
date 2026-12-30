@@ -22,13 +22,20 @@ int main(int argc,char**argv){
   check(431,150,false,0,Action::DEMO);check(432,150,false,0,Action::SIDE,1);
   check(248,30,true,0,Action::SIDE,0);check(249,30,true,0,Action::SIDE,1);
   check(335,173,false,0,Action::DEMO);check(403,153,false,0,Action::DEMO);
-  check(294,70,true,0,Action::NONE);check(469,114,true,0,Action::NONE);
-  check(468,119,true,0,Action::PANEL,6);check(623,169,true,0,Action::PANEL,6);
-  check(135,60,true,0,Action::PANEL,1);check(313,148,true,0,Action::PANEL,5);
+  check(128,58,true,0,Action::NONE);check(629,169,true,0,Action::NONE);
+  check(549,58,true,0,Action::PANEL,6);check(627,169,true,0,Action::PANEL,6);
+  check(129,58,true,0,Action::PANEL,1);check(504,148,true,0,Action::PANEL,5);
   check(4,166,false,0,Action::TAB,2);check(43,136,false,0,Action::TAB,2);
   check(595,136,false,0,Action::SIDE,1);check(596,135,false,0,Action::SIDE,1);check(320,90,false,0,Action::NONE);check(606,26,true,0,Action::CLOSE);
   check(-1,0,false,0,Action::NONE);check(640,180,true,0,Action::NONE);
-  for(int i=0;i<6;++i)check(213+(i%3)*166,86+(i/3)*58,true,0,Action::PANEL,i+1);
+  for (int i = 0; i < 6; ++i) {
+    int x = 129 + 84 * i;
+    check(x + 39, 114, true, 0, Action::PANEL, i + 1);
+    check(x + 78, 169, true, 0, Action::PANEL, i + 1);
+    check(x + 79, 114, true, 0, Action::NONE);
+    check(x, 57, true, 0, Action::NONE);
+    check(x, 170, true, 0, Action::NONE);
+  }
   for(int i=0;i<3;++i){check(58,68+42*i,true,0,Action::TAB,i);check(247+124*i,109,true,1,Action::BATTERY,i);check(247+124*i,151,true,1,Action::BRIGHTNESS,i);}
   check(433,65,true,1,Action::THEME,1);check(374,149,true,2,Action::CONNECT);
   const std::string out=argc>1?argv[1]:"simulator/output";

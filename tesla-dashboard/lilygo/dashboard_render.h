@@ -35,7 +35,9 @@ inline Palette palette(int theme) {
           Color(84, 233, 190),  Color(12, 35, 65)};
 }
 inline const char* const choices[] = {"기어", "배터리", "주행거리", "외기온", "내비", "공기압", "출력·회생"};
-inline constexpr int CHOICE_COUNT = 6, CHOICE_COLUMNS = 3, CHOICE_PITCH = 166, CHOICE_WIDTH = 157;
+inline constexpr int CHOICE_COUNT = 6, CHOICE_PITCH = 84, CHOICE_WIDTH = 79;
+inline constexpr int CHOICE_Y = 58, CHOICE_HEIGHT = 112;
+inline constexpr int choice_x(int i) { return 129 + i * CHOICE_PITCH; }
 inline bool fresh(bool connected, uint32_t at, uint32_t now, uint32_t limit) {
   return connected && at && now - at < limit;
 }
@@ -105,6 +107,76 @@ inline void icon(Display&d,int x,int y,int kind,Color c){
   else if(kind==5){d.rectangle(x-5,y-6,10,13,c);d.line(x-3,y-2,x+2,y-2,c);d.line(x-3,y+3,x+2,y+3,c);for(int yy:{-4,3}){d.line(x-7,y+yy,x-7,y+yy+3,c);d.line(x+6,y+yy,x+6,y+yy+3,c);}}
   else {d.line(x+2,y-7,x-5,y+1,c);d.line(x-5,y+1,x+1,y+1,c);d.line(x+1,y+1,x-2,y+7,c);d.line(x-2,y+7,x+5,y-1,c);d.line(x+5,y-1,x-1,y-1,c);d.line(x-1,y-1,x+2,y-7,c);}
 }
+// Larger symbols for the six tall touch targets. Keep the compact, one-pixel
+// symbols in the driving view, where the panel value needs most of the width.
+inline void choice_icon(Display& d, int x, int y, int kind, Color ink, Color bg) {
+  auto ring = [&](int dx, int dy, int r) {
+    d.filled_circle(x + dx, y + dy, r, ink);
+    d.filled_circle(x + dx, y + dy, r - 3, bg);
+  };
+  auto stroke = [&](int x1, int y1, int x2, int y2) {
+    for (int i = -1; i <= 1; ++i) {
+      const bool horizontal = std::abs(x1 - x2) > std::abs(y1 - y2);
+      d.line(x + x1 + (horizontal ? 0 : i), y + y1 + (horizontal ? i : 0),
+             x + x2 + (horizontal ? 0 : i), y + y2 + (horizontal ? i : 0), ink);
+    }
+  };
+  switch (kind) {
+    case 1:
+      rounded(d, x - 18, y - 10, 33, 21, 4, ink, bg);
+      rounded(d, x - 15, y - 7, 27, 15, 2, bg, ink);
+      d.filled_rectangle(x - 12, y - 4, 17, 9, ink);
+      rounded(d, x + 17, y - 4, 3, 9, 1, ink, bg);
+      break;
+    case 2:
+      stroke(-11, 12, 8, 12);
+      stroke(-8, 0, 8, 0);
+      stroke(-8, -12, 11, -12);
+      for (int sign : {-1, 1}) {
+        for (int dx = 0; dx <= 8; ++dx)
+          for (int dy = -8; dy <= 8; ++dy) {
+            const float radius = std::sqrt(float(dx * dx + dy * dy));
+            const float coverage = std::clamp(2.f - std::abs(radius - 6.f), 0.f, 1.f);
+            if (coverage > 0.f)
+              d.draw_pixel_at(x + sign * (8 + dx), y + sign * (6 + dy), blend(bg, ink, coverage));
+          }
+      }
+      ring(-11, 12, 5);
+      ring(11, -12, 5);
+      break;
+    case 3:
+      rounded(d, x - 6, y - 19, 13, 31, 6, ink, bg);
+      ring(0, 9, 10);
+      rounded(d, x - 3, y - 16, 7, 25, 3, bg, ink);
+      stroke(0, -6, 0, 9);
+      d.filled_circle(x, y + 9, 4, ink);
+      break;
+    case 4:
+      stroke(-11, 3, 0, 18);
+      stroke(11, 3, 0, 18);
+      d.filled_circle(x, y - 5, 14, ink);
+      d.filled_circle(x, y - 5, 11, bg);
+      for (int i = 0; i < 8; ++i)
+        d.filled_rectangle(x - 7 + i, y + 4 + i, 15 - i * 2, 1, bg);
+      d.filled_circle(x, y - 5, 5, ink);
+      break;
+    case 5:
+      rounded(d, x - 11, y - 17, 23, 35, 7, ink, bg);
+      rounded(d, x - 8, y - 14, 17, 29, 4, bg, ink);
+      for (int i : {-1, 1}) {
+        stroke(-4, i * 7, 4, i * 7);
+        for (int j : {-1, 1}) rounded(d, x + j * 16 - 2, y + i * 9 - 5, 5, 11, 2, ink, bg);
+      }
+      break;
+    case 6:
+      for (int sign : {-1, 1}) {
+        stroke(sign * 6, -17 * sign, -11 * sign, 2 * sign);
+        stroke(-11 * sign, 2 * sign, sign, 2 * sign);
+        stroke(sign, 2 * sign, -6 * sign, 17 * sign);
+      }
+      break;
+  }
+}
 enum class Action {NONE,OPEN,CLOSE,TAB,SIDE,PANEL,THEME,BATTERY,BRIGHTNESS,CONNECT,DEMO,SCHEDULE,DAY_TIME,NIGHT_TIME,DAY_LEVEL,NIGHT_LEVEL,CLOCK_HOUR,CLOCK_MINUTE,CLOCK_SAVE};
 struct Hit {Action action;int value=0;};
 inline Hit hit_test(int x, int y, bool settings, int tab) {
@@ -148,8 +220,8 @@ inline Hit hit_test(int x, int y, bool settings, int tab) {
     if (x >= 431 && x < 565 && y < 55) return {Action::DEMO};
     if (x >= 135 && x < 363 && y < 55) return {Action::SIDE, x < 249 ? 0 : 1};
     for (int i = 0; i < CHOICE_COUNT; ++i) {
-      int bx = 135 + (i % CHOICE_COLUMNS) * CHOICE_PITCH, by = 60 + (i / CHOICE_COLUMNS) * 58;
-      if (x >= bx && x < bx + CHOICE_WIDTH && y >= by && y < by + 52) return {Action::PANEL, i + 1};
+      if (x >= choice_x(i) && x < choice_x(i) + CHOICE_WIDTH && y >= CHOICE_Y && y < CHOICE_Y + CHOICE_HEIGHT)
+        return {Action::PANEL, i + 1};
     }
   } else if (tab == 1 && x >= 247 && x < 620) {
     if (y >= 46 && y < 90) return {Action::THEME, std::min(1, (x - 247) / (373 / 2))};
@@ -340,9 +412,12 @@ inline void side_number(Display& d, int cx, Fonts f, Palette p, const char* str,
   text(d, start, 96 - font->get_capheight(), font, ink, p.bg, str);
   text(d, start + w + 5, 96 - f.heading->get_capheight(), f.heading, p.secondary, p.bg, unit);
 }
+inline Color charge_color(Palette p, float soc) {
+  return soc <= 10 ? p.red : soc <= 20 ? amber(p) : p.secondary;
+}
 inline void charge_bar(Display& d, int cx, Palette p, float soc, bool valid) {
   const int width = valid ? int(std::lround(std::clamp(soc, 0.f, 100.f) * 1.36f)) : 0;
-  const Color ink = soc <= 10 ? p.red : soc <= 20 ? amber(p) : p.secondary;
+  const Color ink = charge_color(p, soc);
   for (int i = 0; i < 136; i += 6) {
     for (int y = 0; y < 7; ++y) {
       const int x = cx - 69 + i + (6 - y) / 3;
@@ -400,7 +475,7 @@ inline void panel(Display& d, Vehicle* car, Fonts f, Palette p, int cx, int choi
     const bool soc = charge && std::isfinite(car->dash_battery);
     const bool range = charge && std::isfinite(car->dash_range);
     const bool km = choice == 2 || mode == 2;
-    section_heading(d, cx, f, p, km ? 2 : 1, soc && car->dash_battery <= 20 ? (car->dash_battery <= 10 ? p.red : amber(p)) : p.secondary);
+    section_heading(d, cx, f, p, km ? 2 : 1, soc ? charge_color(p, car->dash_battery) : p.secondary);
     const bool valid = km ? range : soc;
     if (valid) snprintf(value, sizeof(value), "%.0f", km ? car->dash_range : car->dash_battery);
     side_number(d, cx, f, p, value, km ? "km" : "%", valid ? p.text : p.quiet);
@@ -727,12 +802,12 @@ inline void render(Display&d,Vehicle*car,Fonts f,int left,int right,int mode,boo
     for (int i = 0; i < 10; ++i) d.filled_rectangle(448 + i, 20 + i * 3 / 4, 1, 15 - i * 3 / 2, demo_color);
     for (int i = 0; i < CHOICE_COUNT; ++i) {
       int choice = i + 1;
-      int x = 135 + (i % CHOICE_COLUMNS) * CHOICE_PITCH, y = 60 + (i / CHOICE_COLUMNS) * 58;
+      int x = choice_x(i), cx = x + CHOICE_WIDTH / 2;
       bool selected = choice == (side == 0 ? left : right);
       Color bg = selected ? p.accent : p.card, c = selected ? p.white : p.text;
-      rounded(d, x, y, CHOICE_WIDTH, 52, 10, bg, p.bg);
-      icon(d, x + 28, y + 26, choice, selected ? p.white : p.secondary);
-      text(d, x + 51, y + 18, f.body, c, bg, choices[choice]);
+      rounded(d, x, CHOICE_Y, CHOICE_WIDTH, CHOICE_HEIGHT, 10, bg, p.bg);
+      choice_icon(d, cx, CHOICE_Y + 38, choice, selected ? p.white : p.secondary, bg);
+      center(d, cx, CHOICE_Y + 76, f.body, c, bg, choices[choice]);
     }
   } else if (tab == 1) {
     text(d, 136, 14, f.heading, p.text, p.bg, "화면 설정");
