@@ -2,7 +2,7 @@ esphome:
   name: tesla-yl-dash
   friendly_name: Tesla YL Dashboard
   build_path: C:/cyldash
-  includes: [dashboard_render.h, dashboard_headers.h, dashboard_demo.h, car_top_asset.h, dashboard_schedule.h, nav_bridge.h]
+  includes: [dashboard_render.h, dashboard_headers.h, dashboard_demo.h, car_top_asset.h, model_y_l_asset.h, dashboard_schedule.h, nav_bridge.h]
   on_boot:
     priority: -100
     then:

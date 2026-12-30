@@ -234,7 +234,32 @@ inline void check_palette() {
   }
 }
 
+// Check the parked artwork separately so it cannot overwrite the gear strip,
+// power sweeps, status caption or the panels, including translucent pixels.
+inline void check_parked_art() {
+  using namespace dashboard_ui;
+  for (const auto id : model_y_l::pixels) assert(id < std::size(model_y_l::palette));
+  for (int theme : {0, 1}) {
+    const auto p = palette(theme);
+    Display frame;
+    frame.fill(p.bg);
+    parked_car(frame, p);
+    int painted = 0;
+    for (int y = 0; y < 180; ++y)
+      for (int x = 0; x < 640; ++x) {
+        auto c = frame.pixels[y * 640 + x];
+        if (c.r == p.bg.r && c.g == p.bg.g && c.b == p.bg.b) continue;
+        assert(y >= 40 && y < 142);
+        assert(std::min(x, 639 - x) >= arc_x4(y) / 4 + 8);
+        ++painted;
+      }
+    assert(painted > 11000);
+  }
+  std::cout << "Model Y L: palette and day/night artwork clearances passed.\n";
+}
+
 inline void check_instruments(dashboard_ui::Fonts f) {
+  check_parked_art();
   check_palette();
   using namespace dashboard_ui;
   Display dial;
