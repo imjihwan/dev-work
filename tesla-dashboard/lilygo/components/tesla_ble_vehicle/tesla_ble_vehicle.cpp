@@ -63,7 +63,7 @@ void TeslaBLEVehicle::setup() {
   }
 
   vehicle_->set_vin(vin_);
-  vehicle_->set_dashboard_aux_timeout_ms(800);
+  vehicle_->set_dashboard_aux_timeout_ms(DASHBOARD_AUX_TIMEOUT_MS);
 }
 
 void TeslaBLEVehicle::initialize_managers() {

@@ -76,7 +76,10 @@ void regression() {
       timed.dash_want_tpms = true;
       uint32_t ready_at = 0, last_drive = 0, max_gap = 0;
       for (tick = scheduler_ms; tick < 180000; tick += scheduler_ms) {
-        if (tick >= ready_at) timed.vehicle_->pending = 0;
+        if (tick >= ready_at) {
+          if (timed.vehicle_->pending && timed.vehicle_->calls.back() == 'D') timed.dash_speed_at = ready_at;
+          timed.vehicle_->pending = 0;
+        }
         auto count = timed.vehicle_->calls.size();
         timed.dashboard_update();
         if (timed.vehicle_->calls.size() != count) {
@@ -102,7 +105,10 @@ void regression() {
     t.dash_want_tpms = true;
     uint32_t ready = 0, last = 0, maxgap = 0;
     for (tick = 100; tick < 180000; tick += 100) {
-      if (tick >= ready) t.vehicle_->pending = 0;
+      if (tick >= ready) {
+        if (t.vehicle_->pending && t.vehicle_->calls.back() == 'D') t.dash_speed_at = ready;
+        t.vehicle_->pending = 0;
+      }
       auto n = t.vehicle_->calls.size();
       t.dashboard_update();
       if (t.vehicle_->calls.size() != n) {
@@ -115,8 +121,7 @@ void regression() {
         }
       }
     }
-    // An auxiliary query can start up to 400ms after the preceding speed request.
-    // Its 800ms response budget then ends before the 2s stale threshold.
+    // This request-gap bound is specific to the fast 100 ms drive response.
     assert(maxgap <= 1200);
     assert(t.vehicle_->calls.find('C') != std::string::npos);
     assert(t.vehicle_->calls.find('T') != std::string::npos);
@@ -139,13 +144,12 @@ void regression() {
 struct Results {
   int n[5] = {};
   uint32_t gap[5] = {}, rxgap = 0, stale = 0;
-  bool ok() const {
-    return gap[1] <= 10000 && n[1] > 0 && std::max({gap[2], gap[3], gap[4]}) < 65000 && rxgap < 2000;
-  }
+  bool aux_ok() const { return gap[1] <= 10000 && n[1] > 0 && std::max({gap[2], gap[3], gap[4]}) < 65000; }
+  bool ok() const { return aux_ok() && rxgap < 2000; }
 };
 template <class Car>
 Results simulate(const char* name, uint32_t period, uint32_t drive, uint32_t aux, unsigned seed = 0,
-                 bool print = true) {
+                 bool print = true, unsigned tick_span = 41, unsigned loss_pct = 0) {
   Car c;
   c.dash_want_temperature = c.dash_want_tpms = true;
   const uint32_t start = 1000, end = start + 180000;
@@ -162,9 +166,10 @@ Results simulate(const char* name, uint32_t period, uint32_t drive, uint32_t aux
   const std::string names = "DVCTP";
   const bool jitter = seed != 0;
   int current = -1;
-  for (tick = start + period; tick <= end; tick += (jitter ? 100 + rnd(41) : period)) {
+  bool lost = false;
+  for (tick = start + period; tick <= end; tick += (jitter ? 100 + rnd(tick_span) : period)) {
     v.pending = tick < ready;
-    if (!v.pending && current == 0) c.dash_speed_at = ready;
+    if (!lost && !v.pending && current == 0) c.dash_speed_at = ready;
     auto before = v.calls.size();
     c.dashboard_update();
     if (v.calls.size() == before) continue;
@@ -176,8 +181,9 @@ Results simulate(const char* name, uint32_t period, uint32_t drive, uint32_t aux
     last[current] = tick;
     uint32_t latency = current ? aux : drive;
     if (jitter) latency = current ? 100 + rnd(700) : 100 + rnd(900);
-    ready = tick + latency;
-    if (!current && ready <= end) {
+    lost = !current && loss_pct && rnd(100) < loss_pct;
+    ready = tick + (lost ? 1000 : latency);
+    if (!lost && !current && ready <= end) {
       r.rxgap = std::max(r.rxgap, ready - lastRx);
       if (ready - lastRx >= 2000) ++r.stale;
       lastRx = ready;
@@ -185,7 +191,7 @@ Results simulate(const char* name, uint32_t period, uint32_t drive, uint32_t aux
   }
   for (int i = 0; i < 5; i++) r.gap[i] = std::max(r.gap[i], end - last[i]);
   r.rxgap = std::max(r.rxgap, end - lastRx);
-  if (print || !r.ok())
+  if (print || (!loss_pct && tick_span == 41 && !r.ok()))
     printf("%-6s %u/%u/%u seed=%u n=%d,%d,%d,%d,%d gaps=%u,%u,%u,%u,%u rx=%u stale=%u %s\n", name, period, drive,
            aux, initial_seed, r.n[0], r.n[1], r.n[2], r.n[3], r.n[4], r.gap[0], r.gap[1], r.gap[2], r.gap[3],
            r.gap[4], r.rxgap, r.stale, r.ok() ? "OK" : "FAIL");
@@ -207,6 +213,24 @@ int main() {
   wrap.dash_charge_poll_at = tick - 30000;
   wrap.dashboard_update();
   assert(wrap.vehicle_->calls == "DC");
+  TeslaBLEVehicle asleep;
+  asleep.dash_speed_at = 1000;
+  asleep.dash_status_poll_at = asleep.dash_drive_poll_at = 1000;
+  for (tick = 1100; tick <= 26000; tick += 100) {
+    asleep.dashboard_update();
+    if ((tick - 1000) % 5000 == 0) assert(asleep.dash_status_poll_at == tick);
+  }
+  for (unsigned span : {41U, 81U, 151U}) {
+    unsigned missed = 0, aux_missed = 0;
+    for (unsigned seed = 1; seed <= 300; seed++) {
+      auto r = simulate<TeslaBLEVehicle>("stress", 100, 0, 0, seed, false, span, span == 41 ? 5 : 0);
+      if (r.rxgap >= 2000) ++missed;
+      if (!r.aux_ok()) ++aux_missed;
+    }
+    printf("Stress only: tick 100-%ums loss=%u%% stale traces=%u/300 aux misses=%u\n", 99 + span,
+           span == 41 ? 5 : 0, missed, aux_missed);
+    if (span == 41) assert(aux_missed == 0);
+  }
   int cases = 0, failed = 0;
   uint32_t drive_gap = 0, status_gap = 0, aux_gap = 0;
   auto check = [&](Results r) {
