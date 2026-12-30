@@ -73,7 +73,6 @@ public:
     std::string dash_gear = "--";
     bool dash_awake = false;
     uint32_t dash_update_count = 0, dash_update_log_at = 0;
-    uint32_t dash_drive_streak = 0;
     uint32_t dash_update_prev_ms = 0, dash_update_min_ms = 0xffffffffU, dash_update_max_ms = 0;
     int dash_pair_result = 0;
     uint32_t dash_drive_requests = 0, dash_drive_responses = 0, dash_charge_responses = 0;

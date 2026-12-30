@@ -1,6 +1,7 @@
 #include <cmath>
 #include <state_text.h>
 #include "tesla_ble_vehicle.h"
+#include "dashboard_poll_policy.h"
 #include <client.h>
 #include <cinttypes>
 #include <cstring>
@@ -224,53 +225,7 @@ void TeslaBLEVehicle::dashboard_update() {
     dash_update_min_ms = 0xffffffffU;
     dash_update_max_ms = 0;
   }
-  if (!is_connected() || !vehicle_ || key_rejected_ || !vehicle_->has_private_key() || vehicle_->pending_command_count()) return;
-  const uint32_t now = millis();
-  const auto poll_drive = [this, now]() {
-    vehicle_->drive_state_poll(TeslaBLE::WakePolicy::NO_WAKE_SKIP);
-    ++dash_drive_requests;
-    ++dash_drive_streak;
-    dash_drive_poll_at = now;
-    dash_last_poll_drive = true;
-  };
-  // Never put two auxiliary requests between speed samples.
-  if (!dash_last_poll_drive || (now - dash_drive_poll_at >= 500 && (dash_drive_streak < 4 || now - dash_drive_poll_at < 700))) {
-    if (now - dash_drive_poll_at >= 500) poll_drive();
-    return;
-  }
-  const uint32_t drive_age = now - dash_drive_poll_at;
-  if (drive_age > 400 && drive_age < 500) return;
-  if (now - dash_status_poll_at >= 5000) {
-    vehicle_->vcsec_poll(TeslaBLE::WakePolicy::NO_WAKE_SKIP);
-    dash_status_poll_at = now;
-    dash_last_poll_drive = false;
-    dash_drive_streak = 0;
-    return;
-  }
-  // NO_WAKE_SKIP handles explicit sleep without blocking an unknown sleep state.
-  if (dash_want_temperature && now - dash_temp_poll_at >= 30000) {
-    vehicle_->climate_state_poll(TeslaBLE::WakePolicy::NO_WAKE_SKIP);
-    dash_temp_poll_at = now;
-    dash_last_poll_drive = false;
-    dash_drive_streak = 0;
-    return;
-  }
-  if (dash_want_tpms && now - dash_tpms_poll_at >= 30000) {
-    vehicle_->tire_pressure_poll(TeslaBLE::WakePolicy::NO_WAKE_SKIP);
-    dash_tpms_poll_at = now;
-    dash_last_poll_drive = false;
-    dash_drive_streak = 0;
-    return;
-  }
-  if (now - dash_charge_poll_at >= 30000) {
-    vehicle_->charge_state_poll(TeslaBLE::WakePolicy::NO_WAKE_SKIP);
-    dash_charge_poll_at = now;
-    dash_last_poll_drive = false;
-    dash_drive_streak = 0;
-    return;
-  }
-  if (now - dash_drive_poll_at >= 500) poll_drive();
-
+  poll_dashboard(*this, vehicle_.get(), TeslaBLE::WakePolicy::NO_WAKE_SKIP, tick_now);
 }
 
 void TeslaBLEVehicle::dump_config() {
@@ -1004,11 +959,9 @@ void TeslaBLEVehicle::handle_connection_established() {
     vehicle_->vcsec_poll(TeslaBLE::WakePolicy::NO_WAKE_SKIP);
     vehicle_->drive_state_poll(TeslaBLE::WakePolicy::NO_WAKE_SKIP);
     ++dash_drive_requests;
-    ++dash_drive_streak;
     vehicle_->charge_state_poll(TeslaBLE::WakePolicy::NO_WAKE_SKIP);
     dash_status_poll_at = dash_drive_poll_at = dash_charge_poll_at = millis();
     dash_last_poll_drive = false;
-    dash_drive_streak = 0;
     last_vcsec_poll_ = millis();
   }
 
