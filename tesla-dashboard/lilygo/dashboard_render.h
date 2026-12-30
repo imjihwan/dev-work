@@ -45,11 +45,12 @@ inline void car_top(Display&d,int cx,int y,Color bg){
     if(px[3])d.draw_pixel_at(cx-car_top_w/2+xx,y+yy,blend(bg,Color(px[0],px[1],px[2]),px[3]/255.0f));
   }
 }
+inline int battery_height(float percent){return std::clamp(int(std::round(percent*120/100)),0,120);}
 inline void device_power(Display&d,Fonts f,Palette p,float percent,bool charging){
   constexpr int x=4,y=28,w=6,h=120;
   rounded(d,x,y,w,h,2,p.surface,p.bg);
   if(!std::isfinite(percent))return;
-  int fill=std::clamp(int(std::round(percent*h/100)),0,h);
+  int fill=battery_height(percent);
   Color c=percent<20?p.red:charging?p.green:p.secondary;
   if(fill>0)rounded(d,x,y+h-fill,w,fill,std::min(2,fill/2),c,p.surface);
 }
@@ -293,17 +294,117 @@ struct SpeedMotion {
     return value(now);
   }
 };
+// auto_clear_enabled=false and the full display buffer retain the last frame.
+// Keep data snapshots, not pixels. A timestamp alone misses expiry without a packet.
+struct PanelState {
+  int choice = -1, mode = -1;
+  bool valid = false, phone = false;
+  uint32_t revision = 0;
+  std::array<float, 4> values{};
+  std::string destination;
+
+  template <class Vehicle>
+  bool changed(const Vehicle& car, int selected, int battery_mode, uint32_t now, bool linked, bool allow_phone) {
+    const bool use_phone = selected == 4 && allow_phone && nav_bridge::state.live(now);
+    const int new_mode = selected == 1 ? battery_mode : 0;
+    std::array<float, 4> data{};
+    bool live = false;
+    uint32_t version = 0;
+    if (selected <= 2) {
+      live = fresh(linked, car.dash_charge_at, now, 65000);
+      if (live) data = {car.dash_battery, car.dash_range};
+    } else if (selected == 3) {
+      live = fresh(linked, car.dash_temp_at, now, 65000);
+      if (live) data[0] = car.dash_temperature;
+    } else if (use_phone) {
+      live = true;
+      version = nav_bridge::state.packets;
+      data[0] = (now / 60000) % 2;
+    } else if (selected == 4) {
+      live = fresh(linked, car.dash_nav_at, now, 2000) && !car.dash_destination.empty();
+      if (live) data = {car.dash_nav_km, car.dash_nav_minutes};
+    } else if (selected == 5) {
+      live = fresh(linked, car.dash_tpms_at, now, 65000);
+      if (live)
+        for (int i = 0; i < 4; i++) data[i] = car.dash_tpms[i];
+    } else {
+      live = fresh(linked, car.dash_power_at, now, 2000);
+      if (live) data[0] = car.dash_power;
+    }
+    for (float& v : data)
+      if (!std::isfinite(v)) v = -1.0e9f;
+    const bool route = selected == 4 && !use_phone && live;
+    if (choice == selected && mode == new_mode && valid == live && phone == use_phone && revision == version &&
+        values == data && (!route || destination == car.dash_destination))
+      return false;
+    choice = selected;
+    mode = new_mode;
+    valid = live;
+    phone = use_phone;
+    revision = version;
+    values = data;
+    if (route)
+      destination = car.dash_destination;
+    else
+      destination.clear();
+    return true;
+  }
+};
+
+struct DashboardFrame {
+  int theme = -1, phone = -1, link = -1, gauge = -1, speed = -1;
+  bool demo = false, gear_live = false;
+  std::string gear;
+  PanelState sides[2];
+  void invalidate() { theme = -1; }
+};
+
+// Keep the AXS15231 write path unmodified: either paint a whole frame or issue no writes.
+template <class Vehicle>
+inline bool changed_frame(const Vehicle& car, int left, int right, int mode, uint32_t now, int theme, bool linked,
+                          bool live, float shown_speed, bool demo, DashboardFrame& last, float percent,
+                          bool charging) {
+  const int speed = live && std::isfinite(shown_speed) ? speed_digit(shown_speed) : -1;
+  const int phone = !nav_bridge::state.connected ? 0 : nav_bridge::state.live(now) ? 2 : 1;
+  const int link = !linked ? 0 : live ? 2 : 1;
+  const int gauge = std::isfinite(percent) ? battery_height(percent) * 3 + (percent < 20 ? 0
+                                                                            : charging   ? 1
+                                                                                         : 2)
+                                           : -1;
+  const bool gear_live = fresh(linked, car.dash_gear_at, now, 2000);
+  const char* gear = gear_live ? car.dash_gear.c_str() : "--";
+  // Refresh both snapshots even when a different part of the frame already changed.
+  const bool side_left = last.sides[0].changed(car, left, mode, now, linked, !demo);
+  const bool side_right = last.sides[1].changed(car, right, mode, now, linked, !demo);
+  if (!side_left && !side_right && last.theme == theme && last.demo == demo && last.phone == phone &&
+      last.link == link && last.gauge == gauge && last.speed == speed && last.gear_live == gear_live &&
+      last.gear == gear)
+    return false;
+  last.gear = gear;
+  last.gear_live = gear_live;
+  last.theme = theme;
+  last.demo = demo;
+  last.phone = phone;
+  last.link = link;
+  last.gauge = gauge;
+  last.speed = speed;
+  return true;
+}
+
 struct SettingsFrameCache {
+  DashboardFrame dashboard;
+  void invalidate() { valid=false; dashboard.invalidate(); }
   bool valid=false;
   std::array<int,12> previous{};
   bool should_draw(bool settings,const std::array<int,12>&key){
     if(!settings){valid=false;return true;}
+    dashboard.invalidate();
     if(valid&&key==previous)return false;
     previous=key;valid=true;return true;
   }
 };
 template<class Vehicle>
-inline void render(Display&d,Vehicle*car,Fonts f,int left,int right,int mode,bool settings,int tab,int side,int theme,int brightness,uint32_t notice,SpeedMotion*motion=nullptr,SettingsFrameCache*cache=nullptr,bool demo=false){
+inline void render(Display&d,Vehicle*car,Fonts f,int left,int right,int mode,bool settings,int tab,int side,int theme,int brightness,uint32_t notice,SpeedMotion*motion=nullptr,SettingsFrameCache*cache=nullptr,bool demo=false,float percent=NAN,bool charging=false){
   left=left==0?4:std::clamp(left,1,6);right=right==0?1:std::clamp(right,1,6);mode=std::clamp(mode,0,2);tab=std::clamp(tab,0,2);
   uint32_t now=esphome::millis();Palette p=palette(theme);bool linked=car->is_connected(),live=fresh(linked,car->dash_speed_at,now,2000)&&std::isfinite(car->dash_speed);
   const bool responding = !car->dash_key_rejected &&
@@ -315,12 +416,15 @@ inline void render(Display&d,Vehicle*car,Fonts f,int left,int right,int mode,boo
     bool cooldown=linked&&notice&&now-notice<60000&&!pending;
     int remaining=cooldown?int((60000-(now-notice)+999)/1000):0;
     std::array<int,12> key{left,right,mode,tab,side,theme,brightness,
-      tab==2?int(linked):0,tab==2?int(responding):0,tab==2?int(live&&car->dash_speed>0):0,
+      int(linked)+2*int(demo),tab==2?int(responding):0,tab==2?int(live&&car->dash_speed>0):0,
       tab==2?car->dash_pair_result+int(car->dash_key_rejected)*4:0,tab==2?remaining:0};
     if(!cache->should_draw(settings,key))return;
   }
+  if (!settings && cache && !changed_frame(*car,left,right,mode,now,theme,linked,live,shown_speed,demo,
+                                             cache->dashboard,percent,charging)) return;
   d.fill(p.bg);
   if(!settings){
+    device_power(d,f,p,percent,charging);
     rounded(d,4,14,6,6,3,!nav_bridge::state.connected?p.red:nav_bridge::state.live(now)?p.green:p.accent,p.bg);
     panel(d,car,f,p,104,left,mode,now,!demo);
     panel(d,car,f,p,536,right,mode,now,!demo);

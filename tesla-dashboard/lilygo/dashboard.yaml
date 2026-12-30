@@ -333,6 +333,8 @@ display:
     buffer_size: 100%
     auto_clear_enabled: false
     lambda: |-
+      // false disables the retained dashboard cache during hardware comparison.
+      constexpr bool skip_unchanged = true;
       static dashboard_ui::SpeedMotion speed_motion;
       static dashboard_ui::SettingsFrameCache settings_cache;
       static bool was_settings = false;
@@ -340,7 +342,7 @@ display:
       static dashboard_ui::DemoVehicle demo_car;
       if (id(car).is_connected()) id(demo_enabled) = false;
       if (was_demo != id(demo_enabled)) {
-        was_demo = id(demo_enabled); speed_motion = {}; settings_cache.valid = false;
+        was_demo = id(demo_enabled); speed_motion = {}; settings_cache.invalidate();
         ESP_LOGI("demo", "Demo %s", was_demo ? "ON" : "OFF");
       }
       if (was_settings != id(settings_open)) {
@@ -356,20 +358,18 @@ display:
           dashboard_ui::schedule_view(it, fonts, id(theme), id(settings_tab), id(schedule_enabled), id(day_start), id(night_start), id(day_level), id(night_level), dashboard_ui::schedule_clock.minute(), dashboard_ui::schedule_clock.vehicle, id(clock_edit));
           previous = key;
         }
-        was_schedule = true; settings_cache.valid = false;
+        was_schedule = true; settings_cache.invalidate();
         return;
       }
       was_schedule = false;
+      if (!skip_unchanged) settings_cache.dashboard.invalidate();
+      const float percent = id(board_battery).valid() ? id(board_battery).percent : NAN;
+      const bool charging = id(board_battery).valid() && id(board_battery).charging;
       if (id(demo_enabled) && !id(settings_open)) {
         demo_car.update(millis(), id(demo_started));
         dashboard_ui::render(it, &demo_car, fonts, id(left_panel), id(right_panel), id(battery_mode), false,
-                             id(settings_tab), id(editing_side), id(theme), id(screen_brightness), 0, &speed_motion, &settings_cache, true);
+                             id(settings_tab), id(editing_side), id(theme), id(screen_brightness), 0, &speed_motion, &settings_cache, true, percent, charging);
       } else {
         dashboard_ui::render(it, id(car), fonts, id(left_panel), id(right_panel), id(battery_mode), id(settings_open),
-                             id(settings_tab), id(editing_side), id(theme), id(screen_brightness), id(pair_notice), &speed_motion, &settings_cache, id(demo_enabled));
-      }
-      if (!id(settings_open)) {
-        const auto p = dashboard_ui::palette(id(theme));
-        dashboard_ui::device_power(it, fonts, p, id(board_battery).valid() ? id(board_battery).percent : NAN,
-                                   id(board_battery).valid() && id(board_battery).charging);
+                             id(settings_tab), id(editing_side), id(theme), id(screen_brightness), id(pair_notice), &speed_motion, &settings_cache, id(demo_enabled), percent, charging);
       }

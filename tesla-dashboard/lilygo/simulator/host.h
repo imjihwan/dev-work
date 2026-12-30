@@ -41,8 +41,9 @@ class Display {
   std::vector<std::array<int,4>> clips;
   std::vector<TextBox> texts;
   bool visible(int x,int y){if(x<0||x>=640||y<0||y>=180)return false;for(auto c:clips)if(x<c[0]||y<c[1]||x>c[2]||y>c[3])return false;return true;}
-  void draw_pixel_at(int x,int y,Color c){if(visible(x,y))pixels[y*640+x]=c;}
-  void fill(Color c){std::fill(pixels.begin(),pixels.end(),c);texts.clear();}
+  bool painted=false, full_frame=false;
+  void draw_pixel_at(int x,int y,Color c){if(visible(x,y)){painted=true;pixels[y*640+x]=c;}}
+  void fill(Color c){painted=full_frame=true;std::fill(pixels.begin(),pixels.end(),c);texts.clear();}
   void filled_rectangle(int x,int y,int w,int h,Color c){for(int j=y;j<y+h;++j)for(int i=x;i<x+w;++i)draw_pixel_at(i,j,c);}
   void line(int x,int y,int x2,int y2,Color c){int dx=abs(x2-x),sx=x<x2?1:-1,dy=-abs(y2-y),sy=y<y2?1:-1,e=dx+dy;for(;;){draw_pixel_at(x,y,c);if(x==x2&&y==y2)break;int v=2*e;if(v>=dy){e+=dy;x+=sx;}if(v<=dx){e+=dx;y+=sy;}}}
   void rectangle(int x,int y,int w,int h,Color c){line(x,y,x+w-1,y,c);line(x,y+h-1,x+w-1,y+h-1,c);line(x,y,x,y+h-1,c);line(x+w-1,y,x+w-1,y+h-1,c);}

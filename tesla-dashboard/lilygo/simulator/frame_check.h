@@ -1,0 +1,98 @@
+#pragma once
+
+// Reference and cached renderer use the same generated fonts and independent
+// interpolation state. A skipped render must keep every pixel, even at expiry.
+inline void check_frames(dashboard_ui::Fonts f) {
+  using namespace dashboard_ui;
+  Display reference, retained;
+  TeslaBLEVehicle car;
+  SettingsFrameCache cache;
+  SpeedMotion a, b;
+  int frames = 0, drawn = 0;
+  int left = 4, right = 1, theme = 0, mode = 0, tab = 0;
+  bool settings = false, charging = false, demo = false;
+  float board = 55;
+  auto step = [&](uint32_t now) {
+    esphome::simulated_now = now;
+    retained.painted = retained.full_frame = false;
+    render(reference, &car, f, left, right, mode, settings, tab, 0, theme, 2, 0, &a, nullptr, demo, board, charging);
+    render(retained, &car, f, left, right, mode, settings, tab, 0, theme, 2, 0, &b, &cache, demo, board, charging);
+    assert(retained.painted == retained.full_frame);
+    assert(std::equal(reference.pixels.begin(), reference.pixels.end(), retained.pixels.begin(),
+                      [](const auto &x, const auto &y) { return x.r == y.r && x.g == y.g && x.b == y.b; }));
+    ++frames;
+    drawn += retained.painted;
+  };
+  // 20 s cruise with identical samples arriving every 500 ms.
+  for (uint32_t now = 100000; now < 120000; now += 100) {
+    if (now % 500 == 0) car.dash_speed_at = car.dash_gear_at = car.dash_nav_at = now;
+    step(now);
+  }
+  assert(drawn == 1);
+  for (uint32_t now = 120000; now < 140000; now += 100) {
+    if (now % 500 == 0) {
+      car.dash_speed_at = car.dash_gear_at = car.dash_nav_at = now;
+      car.dash_speed = 88 + (now - 120000) / 250;
+    }
+    step(now);
+  }
+  std::cout << "Frame cache: cruise 1/200, ramp " << drawn - 1 << "/200 full writes. ";
+  for (int i = 1; i <= 6; ++i) {
+    left = i;
+    right = 7 - i;
+    mode = i % 3;
+    theme = i % 2;
+    car.dash_speed_at = car.dash_gear_at = car.dash_power_at = car.dash_nav_at = 140000;
+    step(140000);
+    car.dash_tpms[i % 4] += 0.1f;
+    car.dash_battery--;
+    car.dash_range--;
+    car.dash_nav_km--;
+    car.dash_nav_minutes--;
+    car.dash_power--;
+    car.dash_temperature++;
+    step(140000);
+    car.dash_destination = i % 2 ? "서울" : "주차장";
+    step(140000);
+    board = i * 10;
+    step(140000);
+    charging = !charging;
+    step(140000);
+    settings = true;
+    tab = i % 3;
+    step(140000);
+    car.connected = false;
+    step(140000);
+    settings = false;
+    step(140000);
+    car.connected = true;
+    step(140000);
+    demo = !demo;
+    step(140000);
+  }
+  left = 4;
+  right = 1;
+  board = NAN;
+  step(141999);
+  step(142000);
+  step(164899);
+  step(164900);
+  nav_bridge::state.connected = true;
+  step(179000);
+  auto &nav = nav_bridge::state;
+  nav.active = true;
+  nav.distance = "300 m";
+  nav.remain = "16분";
+  nav.eta = "12:23";
+  nav.received = 179000;
+  ++nav.packets;
+  for (uint32_t now : {179000,179999,180000,190999,191000}) step(now);
+  nav_bridge::receiver.clear();
+  nav.connected = false;
+  step(191100);
+  cache.invalidate();
+  step(191100);
+  assert(retained.full_frame);
+  esphome::simulated_now = 100000;
+  std::cout << frames << " frames pixel-identical with full rendering.\n";
+}

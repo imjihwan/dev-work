@@ -8,6 +8,7 @@
 #include <cassert>
 #include "../dashboard_demo.h"
 #include "speed_profile.h"
+#include "frame_check.h"
 #include <set>
 int main(int argc,char**argv){
   using namespace dashboard_ui;
@@ -24,6 +25,7 @@ int main(int argc,char**argv){
   const std::string out=argc>1?argv[1]:"simulator/output";
   std::filesystem::create_directories(out);
   Fonts f{&font_caption,&font_small,&font_value,&font_speed,&font_heading,&font_gear,&font_detail};
+  check_frames(f);
   std::ofstream report(out+"/report.tsv");report<<"scene\ttext\tx\ty\tw\th\tclipped\n";
   for(int minute=0;minute<1440;++minute){
     assert(schedule_level(true,minute,420,1140,100,30,60)==(minute>=420&&minute<1140?100:30));
