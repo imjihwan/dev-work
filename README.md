@@ -17,7 +17,7 @@
 
 ## 테슬라 Model YL 계기판
 
-- [계기판 화면과 설치 방법](tesla-dashboard/) — LILYGO T-Display S3 Long과 Waveshare AMOLED 2.16에서 차량 속도, 배터리 잔량, 주행 가능 거리를 표시합니다.
+- [계기판 화면과 설치 방법](tesla-dashboard/) — LILYGO T-Display S3 Long에서 차량 속도, 배터리 잔량, 주행 가능 거리를 표시합니다.
 - [네이버지도 연동 Android 앱](tesla-dashboard/naver-companion/) — LILYGO에 회전 방향, 거리, 도착 정보를 전송합니다.
 
 ## Home Assistant (유지보수 중)
