@@ -30,13 +30,17 @@ public class BridgeService extends Service {
       retry("계기판 검색 대기");
   };
   boolean ready = false, stopped = false;
-  int chunk = 20, offset = 0, sent = 0, sentIcon = 0;
+  int chunk = 20, offset = 0, sent = 0;
+  byte[] sentIcon;
   byte[] current, pending, lastSent;
   long lastProgress, lastSentAt;
   public static void offer(byte[] p) {
     BridgeService s = instance;
     if (s != null)
-      s.h.post(() -> s.enqueue(p));
+      if (Looper.myLooper() == s.h.getLooper())
+        s.enqueue(p);
+      else
+        s.h.post(() -> s.enqueue(p));
   }
   void setStatus(String s) {
     status = s;
@@ -108,7 +112,7 @@ public class BridgeService extends Service {
     if (n != null)
       n.refresh();
     else
-      enqueue(NaverListener.packet(false, "", "", null));
+      enqueue(NavPacket.stop());
   }
   void retry(String reason) {
     stopScan();
@@ -277,7 +281,7 @@ public class BridgeService extends Service {
         lastProgress = SystemClock.elapsedRealtime();
         if (offset >= current.length) {
           if (current[2] == 4)
-            sentIcon = (current[5] & 255) | ((current[6] & 255) << 8);
+            sentIcon = current;
           else {
             lastSent = current;
             lastSentAt = lastProgress;
@@ -310,10 +314,7 @@ public class BridgeService extends Service {
     if (!ready || current != null || pending == null)
       return;
     byte[] image = NaverListener.iconPacket;
-    int wanted =
-        pending.length >= 13 && pending[2] == 3 ? ((pending[11] & 255) | ((pending[12] & 255) << 8)) : 0;
-    int available = image == null ? 0 : ((image[5] & 255) | ((image[6] & 255) << 8));
-    if (wanted != 0 && wanted == available && sentIcon != wanted)
+    if (NavPacket.shouldSendImage(pending, image, sentIcon))
       current = image.clone();
     else {
       current = pending;
@@ -353,7 +354,7 @@ public class BridgeService extends Service {
     current = pending = lastSent = null;
     characteristic = null;
     chunk = 20;
-    sentIcon = 0;
+    sentIcon = null;
     BluetoothGatt old = gatt;
     gatt = null;
     if (old != null) {

@@ -10,6 +10,7 @@
 #include "speed_profile.h"
 #include "frame_check.h"
 #include "drive_check.h"
+#include "nav_check.h"
 #include <set>
 int main(int argc,char**argv){
   using namespace dashboard_ui;
@@ -26,6 +27,8 @@ int main(int argc,char**argv){
   const std::string out=argc>1?argv[1]:"simulator/output";
   std::filesystem::create_directories(out);
   Fonts f{&font_caption,&font_small,&font_value,&font_speed,&font_heading,&font_gear,&font_detail};
+  std::ifstream vectors("../naver-companion/app/src/test/resources/nav-v3.txt");
+  check_nav_packets(vectors);
   check_frames(f);
   drive_check::check();
   std::ofstream report(out+"/report.tsv");report<<"scene\ttext\tx\ty\tw\th\tclipped\n";

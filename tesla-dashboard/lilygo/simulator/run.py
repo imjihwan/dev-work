@@ -17,8 +17,11 @@ header+='\n'.join(f'font::Font {name}({args});' for name,args in constructors)
 (root/'simulator/fonts.generated.h').write_text(header,encoding='utf-8')
 subprocess.run([sys.executable,'-m','ziglang','c++','-std=c++17','-O2','-Isimulator','simulator/run.cpp','-o','simulator/render.exe'],cwd=root,check=True)
 out=root/'simulator'/('output-'+(sys.argv[1] if len(sys.argv)>1 else 'current'))
-result=subprocess.run([str(root/'simulator/render.exe'),str(out)],cwd=root,check=True,capture_output=True,encoding='utf-8')
+result=subprocess.run([str(root/'simulator/render.exe'),str(out)],cwd=root,check=False,capture_output=True,encoding='utf-8')
 print(result.stdout,end='')
+if result.returncode:
+    print(result.stderr, file=sys.stderr)
+    result.check_returncode()
 if 'MISSING_GLYPH' in result.stderr:
     raise RuntimeError(result.stderr)
 for ppm in out.glob('*.ppm'):

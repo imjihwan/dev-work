@@ -5,16 +5,27 @@ import android.graphics.drawable.*;
 import android.os.*;
 import android.service.notification.*;
 import android.util.Log;
-import java.nio.charset.StandardCharsets;
+import android.content.ComponentName;
+import java.util.concurrent.*;
 import java.util.regex.*;
 
 public class NaverListener extends NotificationListenerService {
   public static volatile NaverListener instance;
   public static volatile String summary = "네이버지도 알림 접근 권한을 허용해 주세요";
-  public static volatile byte[] latest = packet(false, "", "", null);
   public static volatile byte[] iconPacket = null;
   byte[] lastMask = null;
-  int iconSerial = 0;
+  // Keep IDs unique across listener recreation while the same GATT service survives.
+  static int iconSerial = 0;
+  final Handler main = new Handler(Looper.getMainLooper());
+  final ThreadPoolExecutor icons = new ThreadPoolExecutor(0, 1, 10, TimeUnit.SECONDS,
+      new ArrayBlockingQueue<>(1), new ThreadPoolExecutor.DiscardOldestPolicy());
+  long generation;
+  byte[] waitingText;
+  final Runnable textDeadline = () -> {
+    if (waitingText != null && this == instance)
+      BridgeService.offer(waitingText);
+    waitingText = null;
+  };
   String activeKey = "";
   Icon lastResource;
   static final String PREFIX = "android.ongoingActivityNoti.";
@@ -26,12 +37,34 @@ public class NaverListener extends NotificationListenerService {
   }
   @Override
   public void onListenerDisconnected() {
+    if (instance != this)
+      return;
     instance = null;
     clear();
     summary = "알림 연결 끊김 · 알림 접근 설정을 확인해 주세요";
+    try {
+      requestRebind(new ComponentName(this, NaverListener.class));
+    } catch (RuntimeException denied) {
+      Log.w("NaverBridge", "Notification rebind unavailable");
+    }
+  }
+  @Override
+  public void onDestroy() {
+    if (instance == this) {
+      instance = null;
+      clear();
+    }
+    icons.shutdownNow();
+    main.removeCallbacksAndMessages(null);
+    super.onDestroy();
   }
   public void refresh() {
     try {
+      if (!activeKey.isEmpty()) {
+        StatusBarNotification[] selected = getActiveNotifications(new String[]{activeKey});
+        if (selected != null && selected.length == 1 && read(selected[0]))
+          return;
+      }
       StatusBarNotification[] all = getActiveNotifications();
       boolean found = false;
       if (all != null)
@@ -48,20 +81,24 @@ public class NaverListener extends NotificationListenerService {
   }
   @Override
   public void onNotificationPosted(StatusBarNotification n) {
-    read(n);
+    if (instance == this && !read(n) && n.getKey().equals(activeKey))
+      clear();
   }
   @Override
   public void onNotificationRemoved(StatusBarNotification n) {
-    if (n.getKey().equals(activeKey)) {
+    if (instance == this && n.getKey().equals(activeKey)) {
       clear();
     }
   }
   void clear() {
     activeKey = "";
     lastResource = null;
-    latest = packet(false, "", "", null);
+    ++generation;
+    icons.getQueue().clear();
+    stopWaiting();
+    lastMask = iconPacket = null;
     summary = "네이버지도 길안내 대기";
-    BridgeService.offer(latest);
+    BridgeService.offer(NavPacket.stop());
   }
   static String clean(CharSequence value) {
     return value == null ? "" : value.toString().replaceAll("[\\p{Cntrl}\\p{Cf}]", " ").trim();
@@ -91,39 +128,6 @@ public class NaverListener extends NotificationListenerService {
         if (raw instanceof Icon)
           icon = (Icon) raw;
       }
-      // A notification can be replaced under the same key and post time.
-      // Re-read the text every time. Only reuse immutable resource artwork.
-      byte[] pixels = null;
-      if (icon != null && Build.VERSION.SDK_INT >= 28 && icon.getType() == Icon.TYPE_RESOURCE) {
-        if (lastResource != null && icon.getResId() == lastResource.getResId()
-            && java.util.Objects.equals(icon.getResPackage(), lastResource.getResPackage()))
-          pixels = lastMask;
-        else
-          pixels = bitmap(icon);
-        lastResource = pixels == null ? null : icon;
-      } else {
-        lastResource = null;
-        if (icon != null)
-          pixels = bitmap(icon);
-      }
-      if (pixels != null && !java.util.Arrays.equals(pixels, lastMask)) {
-        lastMask = pixels;
-        iconSerial = iconSerial % 65535 + 1;
-        byte[] frame = new byte[2599];
-        frame[0] = 'N';
-        frame[1] = 'V';
-        frame[2] = 4;
-        frame[3] = (byte) frame.length;
-        frame[4] = (byte) (frame.length >> 8);
-        frame[5] = (byte) iconSerial;
-        frame[6] = (byte) (iconSerial >> 8);
-        System.arraycopy(pixels, 0, frame, 7, 2592);
-        iconPacket = frame;
-        if ((getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0)
-          try (java.io.FileOutputStream out = openFileOutput("nav-icon.bin", MODE_PRIVATE)) {
-            out.write(frame);
-          }
-      }
       String total = "", remain = "", eta = "";
       String[] lines = secondary.split("\n");
       if (lines.length > 1) {
@@ -135,16 +139,71 @@ public class NaverListener extends NotificationListenerService {
         }
       }
       activeKey = n.getKey();
-      latest = metadata(true, distance, road, total, remain, eta, pixels == null ? 0 : iconSerial);
+      byte[] text = NavPacket.metadata(true, distance, road, total, remain, eta, 0);
+      sendTurn(text, icon);
       summary = "안내 수신 · " + distance + "\n" + road + "\n" + total + " · " + remain + " · " + eta
-          + (pixels == null ? "\n방향 아이콘 없음" : "");
-      BridgeService.offer(latest);
+          + (icon == null ? "\n방향 아이콘 없음" : "");
       return true;
     } catch (Exception ex) {
-      Log.w("NaverBridge", "nav parse failed", ex);
+      Log.w("NaverBridge", "nav parse failed");
       return false;
     }
   }
+  void stopWaiting() {
+    main.removeCallbacks(textDeadline);
+    waitingText = null;
+  }
+
+  // All state changes and BLE writes stay on the main looper. The worker only
+  // draws an icon. Keep at most one pending draw and reject obsolete results.
+  void sendTurn(byte[] text, Icon icon) {
+    long token = ++generation;
+    icons.getQueue().clear();
+    BridgeService service = BridgeService.instance;
+    if (service == null || !service.ready || icon == null) {
+      stopWaiting();
+      BridgeService.offer(text);
+      return;
+    }
+    boolean resource = Build.VERSION.SDK_INT >= 28 && icon.getType() == Icon.TYPE_RESOURCE;
+    if (resource && lastResource != null && icon.getResId() == lastResource.getResId()
+        && java.util.Objects.equals(icon.getResPackage(), lastResource.getResPackage())) {
+      stopWaiting();
+      BridgeService.offer(NavPacket.withIcon(text, iconSerial));
+      return;
+    }
+    // Do not indefinitely postpone directions when notifications arrive faster
+    // than drawing. The deadline belongs to the first outstanding request.
+    if (waitingText == null)
+      main.postDelayed(textDeadline, 250);
+    waitingText = text;
+    icons.execute(() -> {
+      byte[] mask;
+      try {
+        mask = bitmap(icon);
+      } catch (RuntimeException unavailable) {
+        mask = null;
+      }
+      final byte[] result = mask;
+      main.post(() -> {
+        if (instance != this || token != generation || service != BridgeService.instance || !service.ready)
+          return;
+        stopWaiting();
+        if (result == null) {
+          BridgeService.offer(text);
+          return;
+        }
+        lastResource = resource ? icon : null;
+        if (!java.util.Arrays.equals(result, lastMask)) {
+          lastMask = result;
+          iconSerial = iconSerial % 65535 + 1;
+          iconPacket = NavPacket.image(result, iconSerial);
+        }
+        BridgeService.offer(NavPacket.withIcon(text, iconSerial));
+      });
+    });
+  }
+
   static String arrival(String value) {
     Matcher m = Pattern.compile("(오전|오후)\\s*(\\d{1,2}):(\\d{2})").matcher(value);
     if (!m.matches())
@@ -174,10 +233,13 @@ public class NaverListener extends NotificationListenerService {
     boolean transparent = alpha < 512;
     lum /= 4;
     byte[] out = new byte[2592];
+    int[] argb = new int[72 * 72];
+    b.getPixels(argb, 0, 72, 0, 0, 72, 72);
+    b.recycle();
     int count = 0;
     for (int y = 0; y < 72; y++)
       for (int x = 0; x < 72; x++) {
-        int p = b.getPixel(x, y);
+        int p = argb[y * 72 + x];
         float coverage = Color.alpha(p) / 255f;
         if (!transparent)
           coverage *=
@@ -188,37 +250,6 @@ public class NaverListener extends NotificationListenerService {
         if (v > 7)
           count++;
       }
-    b.recycle();
     return count > 12 && count < 4900 ? out : null;
-  }
-  static byte[] utf8(String text, int max) {
-    while (text.getBytes(StandardCharsets.UTF_8).length > max)
-      text = text.substring(0, text.offsetByCodePoints(text.length(), -1));
-    return text.getBytes(StandardCharsets.UTF_8);
-  }
-  static byte[] packet(boolean active, String dist, String road, byte[] icon) {
-    return metadata(active, dist, road, "", "", "", 0);
-  }
-  static byte[] metadata(
-      boolean active, String dist, String road, String total, String remain, String eta, int iconId) {
-    byte[][] strings = {utf8(dist, 24), utf8(road, 96), utf8(total, 24), utf8(remain, 32), utf8(eta, 24)};
-    int size = 13;
-    for (byte[] s : strings) size += s.length;
-    byte[] p = new byte[size];
-    p[0] = 'N';
-    p[1] = 'V';
-    p[2] = 3;
-    p[3] = (byte) size;
-    p[4] = (byte) (size >> 8);
-    p[5] = (byte) ((active ? 1 : 0) | (iconId == 0 ? 0 : 2));
-    p[11] = (byte) iconId;
-    p[12] = (byte) (iconId >> 8);
-    int pos = 13;
-    for (int i = 0; i < 5; i++) {
-      p[6 + i] = (byte) strings[i].length;
-      System.arraycopy(strings[i], 0, p, pos, strings[i].length);
-      pos += strings[i].length;
-    }
-    return p;
   }
 }
