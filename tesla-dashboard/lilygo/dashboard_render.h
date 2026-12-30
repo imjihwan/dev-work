@@ -352,6 +352,7 @@ struct PanelState {
 };
 
 struct DashboardFrame {
+  uint32_t painted_at = 0, full_frames = 0;
   int theme = -1, phone = -1, link = -1, gauge = -1, speed = -1;
   bool demo = false, gear_live = false;
   std::string gear;
@@ -378,8 +379,11 @@ inline bool changed_frame(const Vehicle& car, int left, int right, int mode, uin
   const bool side_right = last.sides[1].changed(car, right, mode, now, linked, !demo);
   if (!side_left && !side_right && last.theme == theme && last.demo == demo && last.phone == phone &&
       last.link == link && last.gauge == gauge && last.speed == speed && last.gear_live == gear_live &&
-      last.gear == gear)
+      last.gear == gear && now - last.painted_at < 1000)
     return false;
+  // Periodic full refresh bounds recovery from a missed display write.
+  last.painted_at = now;
+  ++last.full_frames;
   last.gear = gear;
   last.gear_live = gear_live;
   last.theme = theme;
@@ -461,9 +465,9 @@ inline void render(Display&d,Vehicle*car,Fonts f,int left,int right,int mode,boo
     text(d,191,61,f.heading,p.text,p.card,title);
     const char*help=!linked?"차량 가까이에 두고 차량을 깨워 주세요.":pending?"키카드를 대고 차량 화면에서 승인해 주세요.":moving?"정차한 뒤 차량 키를 등록할 수 있어요.":car->dash_key_rejected?"키카드를 준비한 뒤 등록해 주세요.":car->dash_pair_result==3?"키카드를 준비한 뒤 다시 등록해 주세요.":"전원을 켜면 등록된 차량에 자동 연결됩니다.";
     text(d,191,94,f.caption,p.secondary,p.card,fit(d,f.caption,help,410).c_str());
-    bool disabled=moving||pending||cooldown;rounded(d,128,128,492,42,20,disabled?p.surface:p.accent,p.bg);
+    bool disabled=!linked||moving||pending||cooldown;rounded(d,128,128,492,42,20,disabled?p.surface:p.accent,p.bg);
     if(cooldown&&!moving)number(d,374,142,f.body,p.secondary,p.surface,"%u초 후 다시 등록",unsigned((60000-(now-notice)+999)/1000));
-    else center(d,374,142,f.body,disabled?p.secondary:p.white,disabled?p.surface:p.accent,!linked?"다시 검색":moving?"정차 후 등록 가능":pending?"차량 승인 대기 중":"차량 키 등록");
+    else center(d,374,142,f.body,disabled?p.secondary:p.white,disabled?p.surface:p.accent,!linked?"차량 검색 중":moving?"정차 후 등록 가능":pending?"차량 승인 대기 중":"차량 키 등록");
   }
 }
 }

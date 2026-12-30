@@ -15,11 +15,12 @@ inline void check_frames(dashboard_ui::Fonts f) {
   auto step = [&](uint32_t now) {
     esphome::simulated_now = now;
     retained.painted = retained.full_frame = false;
-    render(reference, &car, f, left, right, mode, settings, tab, 0, theme, 2, 0, &a, nullptr, demo, board, charging);
+    render(reference, &car, f, left, right, mode, settings, tab, 0, theme, 2, 0, &a, nullptr, demo, board,
+           charging);
     render(retained, &car, f, left, right, mode, settings, tab, 0, theme, 2, 0, &b, &cache, demo, board, charging);
     assert(retained.painted == retained.full_frame);
     assert(std::equal(reference.pixels.begin(), reference.pixels.end(), retained.pixels.begin(),
-                      [](const auto &x, const auto &y) { return x.r == y.r && x.g == y.g && x.b == y.b; }));
+                      [](const auto& x, const auto& y) { return x.r == y.r && x.g == y.g && x.b == y.b; }));
     ++frames;
     drawn += retained.painted;
   };
@@ -28,7 +29,7 @@ inline void check_frames(dashboard_ui::Fonts f) {
     if (now % 500 == 0) car.dash_speed_at = car.dash_gear_at = car.dash_nav_at = now;
     step(now);
   }
-  assert(drawn == 1);
+  assert(drawn == 20);
   for (uint32_t now = 120000; now < 140000; now += 100) {
     if (now % 500 == 0) {
       car.dash_speed_at = car.dash_gear_at = car.dash_nav_at = now;
@@ -36,7 +37,7 @@ inline void check_frames(dashboard_ui::Fonts f) {
     }
     step(now);
   }
-  std::cout << "Frame cache: cruise 1/200, ramp " << drawn - 1 << "/200 full writes. ";
+  std::cout << "Frame cache: cruise 20/200, ramp " << drawn - 20 << "/200 full writes. ";
   for (int i = 1; i <= 6; ++i) {
     left = i;
     right = 7 - i;
@@ -79,20 +80,115 @@ inline void check_frames(dashboard_ui::Fonts f) {
   step(164900);
   nav_bridge::state.connected = true;
   step(179000);
-  auto &nav = nav_bridge::state;
+  auto& nav = nav_bridge::state;
   nav.active = true;
   nav.distance = "300 m";
   nav.remain = "16분";
   nav.eta = "12:23";
   nav.received = 179000;
   ++nav.packets;
-  for (uint32_t now : {179000,179999,180000,190999,191000}) step(now);
+  for (uint32_t now : {179000, 179999, 180000, 190999, 191000}) step(now);
   nav_bridge::receiver.clear();
   nav.connected = false;
   step(191100);
   cache.invalidate();
   step(191100);
   assert(retained.full_frame);
+  // Fixed seed. Change one source per frame so a second invalidation
+  // cannot hide a missing key. Cross the millis() wrap in the same run.
+  uint32_t seed = 1234, t = 0xffff0000U;
+  auto random = [&](unsigned n) {
+    seed = seed * 1664525U + 1013904223U;
+    return (seed >> 8) % n;
+  };
+  for (unsigned i = 0; i < 2400; ++i) {
+    t += random(201);
+    switch (random(23)) {
+      case 0:
+        car.dash_gear = random(2) ? "D" : "R";
+        car.dash_gear_at = t;
+        break;
+      case 1:
+        car.dash_speed = random(5) ? random(351) : NAN;
+        car.dash_speed_at = t;
+        break;
+      case 2:
+        car.dash_battery = random(101);
+        car.dash_charge_at = t;
+        break;
+      case 3:
+        car.dash_range = random(600);
+        car.dash_charge_at = t;
+        break;
+      case 4:
+        car.dash_temperature = random(50);
+        car.dash_temp_at = t;
+        break;
+      case 5:
+        car.dash_tpms[random(4)] = random(45) / 10.f;
+        car.dash_tpms_at = t;
+        break;
+      case 6:
+        car.dash_power = int(random(200)) - 50;
+        car.dash_power_at = t;
+        break;
+      case 7:
+        car.dash_nav_km = random(200);
+        car.dash_nav_at = t;
+        break;
+      case 8:
+        left = random(7);
+        break;
+      case 9:
+        right = random(7);
+        break;
+      case 10:
+        theme ^= 1;
+        break;
+      case 11:
+        mode = random(3);
+        break;
+      case 12:
+        charging = !charging;
+        break;
+      case 13:
+        board = random(101);
+        break;
+      case 14:
+        demo = !demo;
+        break;
+      case 15:
+        car.connected = !car.connected;
+        break;
+      case 16:
+        settings = random(4) == 0;
+        break;
+      case 17:
+        tab = random(3);
+        break;
+      case 18:
+        nav.connected = !nav.connected;
+        break;
+      case 19:
+        nav.active = !nav.active;
+        nav.received = t;
+        ++nav.packets;
+        break;
+      case 20:
+        nav.distance = random(2) ? "100 m" : "3 km";
+        ++nav.packets;
+        break;
+      case 21:
+        car.dash_pair_result = random(4);
+        break;
+      case 22:
+        car.dash_key_rejected = !car.dash_key_rejected;
+        break;
+    }
+    step(t);
+  }
+  nav_bridge::receiver.clear();
+  nav.connected = false;
   esphome::simulated_now = 100000;
   std::cout << frames << " frames pixel-identical with full rendering.\n";
 }

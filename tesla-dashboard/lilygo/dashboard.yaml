@@ -362,6 +362,8 @@ display:
         return;
       }
       was_schedule = false;
+      static uint32_t frames = 0, previous_full = 0, max_draw_ms = 0;
+      const uint32_t draw_started = millis();
       if (!skip_unchanged) settings_cache.dashboard.invalidate();
       const float percent = id(board_battery).valid() ? id(board_battery).percent : NAN;
       const bool charging = id(board_battery).valid() && id(board_battery).charging;
@@ -372,4 +374,13 @@ display:
       } else {
         dashboard_ui::render(it, id(car), fonts, id(left_panel), id(right_panel), id(battery_mode), id(settings_open),
                              id(settings_tab), id(editing_side), id(theme), id(screen_brightness), id(pair_notice), &speed_motion, &settings_cache, id(demo_enabled), percent, charging);
+      }
+      if (!id(settings_open)) {
+        max_draw_ms = std::max(max_draw_ms, uint32_t(millis() - draw_started));
+        if (++frames == 100) {
+          const uint32_t full = settings_cache.dashboard.full_frames;
+          ESP_LOGI("timing", "Dashboard frames: full=%u/100 max_render_ms=%u", unsigned(full - previous_full), unsigned(max_draw_ms));
+          previous_full = full;
+          frames = max_draw_ms = 0;
+        }
       }
