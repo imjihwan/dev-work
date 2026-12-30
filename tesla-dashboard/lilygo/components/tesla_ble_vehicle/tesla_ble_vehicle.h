@@ -68,6 +68,9 @@ public:
     uint32_t dash_nav_at = 0, dash_temp_at = 0, dash_tpms_at = 0;
     uint32_t dash_temp_poll_at = 0, dash_tpms_poll_at = 0;
     bool dash_want_temperature = false, dash_want_tpms = false;
+    // A drive reply can be valid without containing a new speed measurement.
+    uint32_t dash_drive_rx_at = 0, dash_missing_speed = 0, dash_invalid_speed = 0;
+    uint32_t dash_max_drive_gap = 0;
     uint32_t dash_speed_at = 0, dash_charge_at = 0, dash_gear_at = 0;
     uint32_t dash_drive_poll_at = 0, dash_charge_poll_at = 0, dash_status_poll_at = 0;
     std::string dash_gear = "--";

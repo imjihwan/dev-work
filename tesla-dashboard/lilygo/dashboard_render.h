@@ -238,26 +238,54 @@ inline void panel(Display&d,Vehicle*car,Fonts f,Palette p,int cx,int choice,int 
 }
 // Presentation-only interpolation; raw vehicle values remain authoritative.
 struct SpeedMotion {
-  bool ready=false;
-  float from=0,target=0;
-  uint32_t started=0,duration=0,last_sample=0,cadence=500;
+  bool ready = false;
+  float from = 0, target = 0;
+  uint32_t started = 0, duration = 0, last_sample = 0, cadence = 500, prior_interval = 500;
+
   float value(uint32_t now) const {
-    if(!duration)return target;
-    float t=std::clamp(float(uint32_t(now-started))/duration,0.0f,1.0f);
-    // Linear interpolation avoids restarting an ease-in/ease-out on every packet.
-    return from+(target-from)*t;
+    if (!duration) return target;
+    float t = std::clamp(float(now - started) / duration, 0.0f, 1.0f);
+    return from + (target - from) * t;
   }
-  float update(float raw,bool valid,uint32_t now,uint32_t sample=0){
-    if(!valid||!std::isfinite(raw)||raw<0){ready=false;return NAN;}
-    if(!ready){ready=true;from=target=raw;started=now;duration=0;last_sample=sample;cadence=500;return raw;}
-    float current=value(now);
-    if(sample && sample!=last_sample){
-      if(last_sample)cadence=std::clamp<uint32_t>(uint32_t(sample-last_sample),350,600);
-      last_sample=sample;
+
+  float update(float raw, bool valid, uint32_t now, uint32_t sample = 0) {
+    if (!valid || !std::isfinite(raw) || raw < 0) {
+      ready = false;
+      return NAN;
     }
-    if(raw!=target){
-      from=current;target=raw;started=now;
-      duration=raw==0?0:cadence;
+    const bool received = sample && sample != last_sample;
+    const uint32_t gap = sample - last_sample;
+    if (!ready || (received && last_sample && gap >= 2000) || raw == 0) {
+      ready = true;
+      from = target = raw;
+      started = now;
+      duration = 0;
+      last_sample = sample;
+      cadence = prior_interval = 500;
+      return raw;
+    }
+    if (received) {
+      // BLE responses can arrive in short/long pairs. Do not replay that
+      // jitter as a fast ramp followed by a pause on the next frame.
+      if (last_sample) {
+        const uint32_t interval = std::min<uint32_t>(gap, 750);
+        const uint32_t longer = std::max(prior_interval, interval);
+        // A small allowance for irregular arrivals. Keep a regular cadence
+        // unchanged and never animate past the last measured value.
+        const uint32_t margin = interval == prior_interval ? 0 : longer / 10;
+        cadence = std::clamp<uint32_t>(longer + margin, 500, 750);
+        prior_interval = interval;
+      }
+      last_sample = sample;
+    }
+    if (raw != target) {
+      // Start at the packet timestamp when the screen refresh lags behind.
+      const uint32_t at = received && now - sample <= 150 && sample - started <= now - started ? sample : now;
+      from = value(at);
+      target = raw;
+      started = at;
+      // Catch up faster when braking. An explicit zero was handled above.
+      duration = from - raw >= 5.0f ? std::min<uint32_t>(cadence, 350) : cadence;
     }
     return value(now);
   }
@@ -275,6 +303,8 @@ template<class Vehicle>
 inline void render(Display&d,Vehicle*car,Fonts f,int left,int right,int mode,bool settings,int tab,int side,int theme,int brightness,uint32_t notice,SpeedMotion*motion=nullptr,SettingsFrameCache*cache=nullptr,bool demo=false){
   left=left==0?4:std::clamp(left,1,6);right=right==0?1:std::clamp(right,1,6);mode=std::clamp(mode,0,2);tab=std::clamp(tab,0,2);
   uint32_t now=esphome::millis();Palette p=palette(theme);bool linked=car->is_connected(),live=fresh(linked,car->dash_speed_at,now,2000)&&std::isfinite(car->dash_speed);
+  const bool responding = !car->dash_key_rejected &&
+      (fresh(linked,car->dash_drive_rx_at,now,2000) || fresh(linked,car->dash_charge_at,now,65000));
   bool temp=left==3||right==3,tires=left==5||right==5;if(temp&&!car->dash_want_temperature)car->dash_temp_poll_at=now-30000;if(tires&&!car->dash_want_tpms)car->dash_tpms_poll_at=now-30000;car->dash_want_temperature=temp;car->dash_want_tpms=tires;
   float shown_speed=motion?motion->update(car->dash_speed,live,now,car->dash_speed_at):car->dash_speed;
   if(cache){
@@ -282,8 +312,8 @@ inline void render(Display&d,Vehicle*car,Fonts f,int left,int right,int mode,boo
     bool cooldown=linked&&notice&&now-notice<60000&&!pending;
     int remaining=cooldown?int((60000-(now-notice)+999)/1000):0;
     std::array<int,12> key{left,right,mode,tab,side,theme,brightness,
-      tab==2?int(linked):0,tab==2?int(live):0,tab==2?int(live&&car->dash_speed>0):0,
-      tab==2?car->dash_pair_result:0,tab==2?remaining:0};
+      tab==2?int(linked):0,tab==2?int(responding):0,tab==2?int(live&&car->dash_speed>0):0,
+      tab==2?car->dash_pair_result+int(car->dash_key_rejected)*4:0,tab==2?remaining:0};
     if(!cache->should_draw(settings,key))return;
   }
   d.fill(p.bg);
@@ -318,11 +348,11 @@ inline void render(Display&d,Vehicle*car,Fonts f,int left,int right,int mode,boo
   }else{
     bool moving=live&&car->dash_speed>0,pending=linked&&car->dash_pair_result==1;
     bool cooldown=linked&&notice&&now-notice<60000&&!pending;
-    const char*title=!linked?"차량을 찾고 있어요":live?"연결되었습니다":"주행 정보 수신 대기";
-    if(pending)title="차량에서 승인해 주세요";else if(linked&&car->dash_pair_result==2)title="등록을 완료했어요";else if(linked&&car->dash_pair_result==3)title="다시 시도해 주세요";
+    const char*title=!linked?"차량을 찾고 있어요":responding?"연결되었습니다":"주행 정보 수신 대기";
+    if(pending)title="차량에서 승인해 주세요";else if(linked&&car->dash_key_rejected)title="차량 키 등록";else if(linked&&car->dash_pair_result==2)title="등록을 완료했어요";else if(linked&&car->dash_pair_result==3)title="다시 시도해 주세요";
     rounded(d,128,50,492,68,16,p.card,p.bg);rounded(d,142,65,36,36,18,p.tint,p.card);icon(d,160,83,5,p.accent);
     text(d,191,61,f.heading,p.text,p.card,title);
-    const char*help=!linked?"차량 가까이에 두고 차량을 깨워 주세요.":pending?"키카드를 대고 차량 화면에서 승인해 주세요.":moving?"정차한 뒤 차량 키를 등록할 수 있어요.":car->dash_pair_result==3?"키카드를 준비한 뒤 다시 등록해 주세요.":"전원을 켜면 등록된 차량에 자동 연결됩니다.";
+    const char*help=!linked?"차량 가까이에 두고 차량을 깨워 주세요.":pending?"키카드를 대고 차량 화면에서 승인해 주세요.":moving?"정차한 뒤 차량 키를 등록할 수 있어요.":car->dash_key_rejected?"키카드를 준비한 뒤 등록해 주세요.":car->dash_pair_result==3?"키카드를 준비한 뒤 다시 등록해 주세요.":"전원을 켜면 등록된 차량에 자동 연결됩니다.";
     text(d,191,94,f.caption,p.secondary,p.card,fit(d,f.caption,help,410).c_str());
     bool disabled=moving||pending||cooldown;rounded(d,128,128,492,42,20,disabled?p.surface:p.accent,p.bg);
     if(cooldown&&!moving)number(d,374,142,f.body,p.secondary,p.surface,"%u초 후 다시 등록",unsigned((60000-(now-notice)+999)/1000));

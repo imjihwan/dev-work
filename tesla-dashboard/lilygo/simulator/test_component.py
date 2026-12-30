@@ -77,6 +77,16 @@ int main(){
  d.optional_speed.speed=50;c.drive(d);assert(std::fabs(c.dash_speed-80.4672)<0.001);
  d.which_optional_speed_float=CarServer_DriveState_speed_float_tag;d.optional_speed_float.speed_float=10.5;c.drive(d);assert(std::fabs(c.dash_speed-16.898112)<0.001);
  for(float bad:{NAN,INFINITY,-1.f,300.f}){d.optional_speed_float.speed_float=bad;c.drive(d);assert(std::isnan(c.dash_speed));}
+ assert(c.dash_invalid_speed==4 && c.dash_speed_at==0);
+ d.optional_speed_float.speed_float=10;tick=1000;c.drive(d);
+ CarServer_DriveState partial=CarServer_DriveState_init_zero;
+ tick=1500;c.drive(partial);assert(!c.dash_speed_present && c.dash_speed_at==1000 && c.dash_drive_rx_at==1500);
+ assert(c.dash_speed>16 && c.dash_speed<17);
+ tick=2999;c.drive(partial);assert(c.dash_speed_at==1000);
+ tick=3000;c.drive(partial);assert(!c.dash_speed_at && std::isnan(c.dash_speed));
+ tick=3500;c.drive(d);partial.has_shift_state=true;partial.shift_state.which_type=CarServer_ShiftState_P_tag;
+ tick=3600;c.drive(partial);assert(!c.dash_speed_at && std::isnan(c.dash_speed));
+ d.optional_speed_float.speed_float=0;tick=3800;c.drive(d);assert(c.dash_speed==0 && c.dash_speed_at==tick);
  CarServer_ChargeState q=CarServer_ChargeState_init_zero;c.charge(q);assert(std::isnan(c.dash_battery)&&std::isnan(c.dash_range));
  q.which_optional_battery_level=CarServer_ChargeState_battery_level_tag;q.which_optional_battery_range=CarServer_ChargeState_battery_range_tag;
  for(int level:{0,40,80,100}){q.optional_battery_level.battery_level=level;q.optional_battery_range.battery_range=200;c.charge(q);assert(c.dash_battery==level&&std::fabs(c.dash_range-321.8688)<0.001);}
@@ -84,7 +94,7 @@ int main(){
  c.dash_pair_result=2;c.notify_pending_=true;
  c.dash_speed=30;c.dash_battery=80;c.dash_range=300;c.dash_speed_at=c.dash_charge_at=100;c.linked=false;c.handle_connection_lost();
  assert(std::isnan(c.dash_speed)&&std::isnan(c.dash_battery)&&std::isnan(c.dash_range));assert(!c.dash_speed_at&&!c.dash_charge_at&&!c.read_handle_&&!c.write_handle_);
- assert(!c.notify_pending_ && c.dash_pair_result==0);
+ assert(!c.notify_pending_ && c.dash_pair_result==0 && !c.dash_drive_rx_at);
  c.close_event();c.disconnect_event();assert(c.node_state==espbt::ClientState::IDLE);assert(c.vehicle_->resets==1);assert(c.start_pairing()==-1);
  c.linked=true;c.key_rejected_=c.dash_key_rejected=true;c.handle_connection_established();assert(!c.key_rejected_&&!c.dash_key_rejected&&c.vehicle_->calls=="VDC");
  assert(c.start_pairing()==0);assert(c.start_pairing()==-1);assert(c.vehicle_->pairs==1);

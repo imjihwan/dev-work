@@ -71,6 +71,8 @@ struct TeslaBLEVehicle {
   float dash_speed=88,dash_battery=76,dash_range=384,dash_temperature=21.5f,dash_tpms[4]={2.9f,2.9f,3.0f,3.0f};
   float dash_power=65,dash_nav_km=23.8f,dash_nav_minutes=31,dash_nav_soc=68;
   std::string dash_gear="D",dash_destination="서울숲 주차장";
+  bool dash_key_rejected=false;
+  uint32_t dash_drive_rx_at=99900;
   uint32_t dash_speed_at=99900,dash_gear_at=99900,dash_charge_at=99900,dash_temp_at=99900,dash_tpms_at=99900,dash_nav_at=99900,dash_power_at=99900;
   uint32_t dash_temp_poll_at=0,dash_tpms_poll_at=0;bool dash_want_temperature=false,dash_want_tpms=false;int dash_pair_result=0;
 };

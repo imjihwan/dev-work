@@ -175,6 +175,26 @@ int main(int argc,char**argv){
     esphome::simulated_now=100000;
     std::cout<<"Demo: 2 full cycles, all 7 panels, 4 gears, regen/power, SOC thresholds passed.\n";
   }
+  {
+    // Parked and authenticated without a speed field is a connection, not a speed.
+    TeslaBLEVehicle parked;
+    parked.dash_speed=NAN;
+    parked.dash_speed_at=0;
+    auto has_text=[](const Display &d,const char *text) {
+      for(const auto &t:d.texts)if(t.text==text)return true;
+      return false;
+    };
+    Display connected;
+    render(connected,&parked,f,1,2,0,true,2,0,0,2,0);
+    assert(has_text(connected,"연결되었습니다"));
+    parked.dash_key_rejected=true;
+    parked.dash_pair_result=2;
+    Display rejected;
+    render(rejected,&parked,f,1,2,0,true,2,0,0,2,0);
+    assert(!has_text(rejected,"등록을 완료했어요"));
+    assert(has_text(rejected,"키카드를 준비한 뒤 등록해 주세요."));
+    for(const auto &t:rejected.texts)assert(!t.clipped);
+  }
   // Temporal checks cover retargeting, braking, invalid data and clock wrap.
   SettingsFrameCache cache_check;std::array<int,12> key{};
   assert(cache_check.should_draw(true,key));assert(!cache_check.should_draw(true,key));
@@ -227,6 +247,29 @@ int main(int argc,char**argv){
   fast.update(26,true,2000,2000);
   assert(fast.update(26,true,2500,2000)==26);
   assert(fast.update(0,true,2600,2600)==0);
+  assert(fresh(true,1000,2999,2000) && !fresh(true,1000,3000,2000));
+  assert(!fresh(false,1000,1001,2000));
+  SpeedMotion braking;
+  braking.update(75,true,1000,1000);
+  braking.update(60,true,1800,1800);
+  assert(braking.update(60,true,2150,1800)==60);
+  assert(braking.update(0,true,2200,2200)==0);
+  assert(braking.update(42,true,4400,4400)==42);
+  // Alternating 700/300 ms arrivals, continuous 10 km/h/s ramp, 100 ms frames.
+  SpeedMotion uneven;
+  float last=10;
+  uint32_t stamp=1000,next=1500;
+  unsigned holds=0;
+  for(uint32_t now=1000;now<=11000;now+=100) {
+    if(now>=next){stamp=next;next+=next%1000==500?700:300;}
+    float measured=10+(stamp-1000)/100.f;
+    float shown=uneven.update(measured,true,now,stamp);
+    assert(shown>=last && shown<=measured && measured-shown<9);
+    if(now>1600 && std::lround(shown)==std::lround(last))++holds;
+    last=shown;
+  }
+  assert(holds<=5);
+  std::cout<<"Alternating 700/300 ms ramp: "<<holds<<" of 94 frames repeated.\n";
   SpeedMotion demo;TeslaBLEVehicle demo_car;demo_car.dash_speed=20;
   for(int frame=0;frame<45;++frame){
     esphome::simulated_now=100000+frame*80;

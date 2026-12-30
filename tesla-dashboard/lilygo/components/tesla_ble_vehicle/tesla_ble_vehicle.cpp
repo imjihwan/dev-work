@@ -136,17 +136,36 @@ void TeslaBLEVehicle::initialize_managers() {
     ++dash_drive_responses;
     if (!dash_key_rejected && (dash_pair_result == 1 || dash_pair_result == 3)) dash_pair_result = 2;
     this->cancel_timeout("pair-verify");
+    const uint32_t received = millis();
+    if (dash_drive_rx_at && received - dash_drive_rx_at > dash_max_drive_gap)
+      dash_max_drive_gap = received - dash_drive_rx_at;
+    dash_drive_rx_at = received;
     dash_speed_present = s.which_optional_speed_float || s.which_optional_speed;
+    if (dash_speed_present) {
+      const float mph = s.which_optional_speed_float ? s.optional_speed_float.speed_float : s.optional_speed.speed;
+      const float kmh = mph * 1.609344f;
+      if (std::isfinite(kmh) && kmh >= 0 && kmh <= 350) {
+        dash_speed = kmh;
+        dash_speed_at = received;
+      } else {
+        ++dash_invalid_speed;
+        dash_speed = NAN;
+        dash_speed_at = 0;
+      }
+    } else {
+      // Keep the original timestamp. A partial response cannot renew a speed
+      // sample or carry a moving speed into Park.
+      ++dash_missing_speed;
+      if (received - dash_speed_at >= 2000 ||
+          (s.has_shift_state && s.shift_state.which_type == CarServer_ShiftState_P_tag && dash_speed > 0)) {
+        dash_speed = NAN;
+        dash_speed_at = 0;
+      }
+    }
     if (dash_drive_responses <= 3 || dash_drive_responses % 20 == 0)
-      ESP_LOGI(TAG, "Drive response #%u: speed field=%u float field=%u", unsigned(dash_drive_responses), unsigned(s.which_optional_speed), unsigned(s.which_optional_speed_float));
-    dash_speed = NAN;
-    if (s.which_optional_speed_float) dash_speed = s.optional_speed_float.speed_float * 1.609344f;
-    else if (s.which_optional_speed) dash_speed = s.optional_speed.speed * 1.609344f;
-    if (!std::isfinite(dash_speed) || dash_speed < 0 || dash_speed > 350) dash_speed = NAN;
-    dash_speed_at = millis();
-    if (dash_drive_responses <= 3 || dash_drive_responses % 20 == 0)
-      ESP_LOGI(TAG, "Drive receive: request_age_ms=%u valid=%d",
-               unsigned(dash_speed_at - dash_drive_poll_at), int(std::isfinite(dash_speed)));
+      ESP_LOGI(TAG, "Drive receive #%u: request_age_ms=%u speed=%u float=%u",
+               unsigned(dash_drive_responses), unsigned(received - dash_drive_poll_at),
+               unsigned(s.which_optional_speed), unsigned(s.which_optional_speed_float));
     dash_power = s.which_optional_power ? static_cast<float>(s.optional_power.power) : NAN;
     dash_power_at = s.which_optional_power ? millis() : 0;
     dash_gear = s.has_shift_state ? TeslaBLE::state_text::shift_state(s.shift_state.which_type) : "--";
@@ -230,6 +249,9 @@ void TeslaBLEVehicle::dashboard_update() {
              int(is_connected()), unsigned(vehicle_ ? vehicle_->pending_command_count() : 0),
              unsigned(dash_drive_requests), unsigned(dash_drive_responses),
              unsigned(dash_speed_at ? tick_now - dash_speed_at : 0xffffffffU));
+    ESP_LOGI(TAG, "Drive health: max_gap_ms=%u missing_speed=%u invalid_speed=%u",
+             unsigned(dash_max_drive_gap), unsigned(dash_missing_speed), unsigned(dash_invalid_speed));
+    dash_max_drive_gap = 0;
     dash_update_log_at = tick_now;
     dash_update_min_ms = 0xffffffffU;
     dash_update_max_ms = 0;
@@ -992,6 +1014,7 @@ void TeslaBLEVehicle::handle_connection_lost() {
   dash_destination.clear();
   dash_speed = dash_battery = dash_range = NAN;
   dash_speed_present = false;
+  dash_drive_rx_at = 0;
   dash_speed_at = 0;
   dash_gear_at = 0;
   dash_charge_at = 0;

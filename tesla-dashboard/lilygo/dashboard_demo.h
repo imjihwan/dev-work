@@ -9,6 +9,8 @@ struct DemoVehicle {
   float dash_nav_km=0,dash_nav_minutes=0;
   std::string dash_gear="P",dash_destination="DEMO ROUTE";
   int dash_pair_result=0;
+  bool dash_key_rejected=false;
+  uint32_t dash_drive_rx_at=0;
   uint32_t dash_speed_at=0,dash_charge_at=0,dash_gear_at=0,dash_power_at=0,dash_nav_at=0,dash_temp_at=0,dash_tpms_at=0;
   uint32_t dash_temp_poll_at=0,dash_tpms_poll_at=0;
   bool dash_want_temperature=false,dash_want_tpms=false;
@@ -29,7 +31,7 @@ struct DemoVehicle {
     for(int i=0;i<4;++i)dash_tpms[i]=2.2f+.4f*wave+.03f*i;
     dash_nav_km=42*(1-t/60);dash_nav_minutes=50*(1-t/60);
     uint32_t stamp=now-(elapsed-sample);if(!stamp)stamp=1;
-    dash_speed_at=dash_charge_at=dash_gear_at=dash_power_at=dash_nav_at=dash_temp_at=dash_tpms_at=stamp;
+    dash_drive_rx_at=dash_speed_at=dash_charge_at=dash_gear_at=dash_power_at=dash_nav_at=dash_temp_at=dash_tpms_at=stamp;
   }
 };
 }

@@ -41,6 +41,8 @@ else:
     if args.action == 'compile' and vin == '0' * 17:
         parser.error('Replace the example VIN in secrets.yaml with your own VIN before compiling.')
     source = (root / 'dashboard.yaml').read_text(encoding='utf-8')
+    if source.count('build_path: C:/cyldash') != 1 or source.count('file: C:/Windows/Fonts/bahnschrift.ttf') != 2:
+        parser.error('Check the build path and both numeric font paths in dashboard.yaml.')
     source = source.replace('build_path: C:/cyldash', 'build_path: ' + json.dumps(build.as_posix()))
     source = source.replace('file: C:/Windows/Fonts/bahnschrift.ttf', 'file: ' + json.dumps(digits.as_posix()))
     old = 'path: ./protocol/tesla-ble'
