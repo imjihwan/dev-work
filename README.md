@@ -15,11 +15,14 @@
 - [xBloom 팀 웹사이트](xbloom-team-studio/): 공유 계정으로 레시피 조회·등록·수정, 구성원 권한, Bluetooth 직접 추출
 - [로컬 실행 안내](xbloom-team-studio/GITHUB-SETUP.md)
 
+## Home Assistant (유지보수 중)
+
+- [COMMAX Cloud 통합](home-assistant/commax-cloud/) — 조명 제어, 토큰 자동 갱신, 계정 자동 로그인
+
 ## 보관된 프로젝트
 
 아래 프로젝트는 개발을 종료했으며, 소스와 설계·출력 파일은 [archive/](archive/)에서 확인할 수 있습니다.
 
-- [Home Assistant COMMAX Cloud 통합](archive/home-assistant/commax-cloud/)
 - [Niimbot M2 케이스 (SnapLock V3)](archive/niimbot-m2-snaplock-case/)
 - [PI-TECT 케이스](archive/pitect-case/)
 - [방 한 칸용 PETG 현열교환기 (HRV-200)](archive/room-erv/)
