@@ -22,7 +22,20 @@ final class Studio {
  // Nobody pressed Stop and the link held, but the start was not reported in time.
  boolean startLate;
  // The person at the panel ended this brew. The notice may close itself.
- boolean cancelled;
+ boolean cancelled,waterEnd;
+ String prepCancel="";
+ // The radio admits frames only after verifying the stored Studio identity.
+ // Track an interrupted RUN for display only. Never repeat the start packet.
+ long followUntil=-1,runSince;
+ boolean followed;
+ void follow(int v){
+  if(phase!=CHECK||followUntil<0||!confirmed)return;
+  boolean matches=now()<=followUntil&&!stopIssued&&fault==0&&
+   (pour(v)||v==34&&pourAt<0);
+  followUntil=-1;
+  if(!matches)return;
+  followed=true;reason="";enter(RUN);since=runSince;
+ }
  String reason="";
  // Keep the supply type of the alert if the radio drops before acknowledgement.
  boolean directFault;
@@ -143,21 +156,25 @@ final class Studio {
  }
  void disconnected(){
   if(phase==CHECK&&linkLost&&!confirmed)return;
+  if(phase==RUN&&confirmed&&recipe!=null&&!stopIssued&&fault==0){
+   followUntil=now()+30000;runSince=since;
+  }
+  if(phase==RUN&&pourAt>=0&&lowWater())lowDuringPour=true;
   stopPending=false;confirmed=false;state=mode=echo=-1;borrowed=restoring=query=false;
-  linkLost=true;waterFeed=tank=-1;lowDuringPour=offerPro=requestedPro=false;
+  linkLost=true;waterFeed=tank=-1;offerPro=requestedPro=false;
   if(active())fail(fault!=0?reason:"연결이 끊겼습니다. 본체에서 작동과 정지를 확인하세요.",phase>=LOAD);
  }
  // Auto can end on plain idle (1 / 65) without ever reporting 36. Accept it
  // only once the recipe had time to finish; earlier it is a stop at the machine.
  long brewed(){return now()-(pourAt>=0?pourAt:since);}
- boolean ranFully(){return recipe!=null&&fault==0&&!lowDuringPour&&brewed()>=recipe.brewMs(false)*85/100;}
+ boolean ranFully(){return recipe!=null&&fault==0&&!followed&&!lowWater()&&brewed()>=recipe.brewMs(false)*85/100;}
  void complete(){query=overdue=false;enter(DONE);restoreAt=now()+900;}
  void fail(String why,boolean uncertain){
   stopPending=overdue=cancelled=startLate=false;reason=why;enter(uncertain?CHECK:ERROR);
   if(!uncertain&&borrowed)restoreAt=now()+900;
  }
  void clear(){
-  if(!active()){recipe=null;reason="";fault=0;offerPro=lowDuringPour=false;enter(IDLE);}
+  if(!active()){recipe=null;reason="";fault=0;offerPro=lowDuringPour=waterEnd=false;enter(IDLE);}
  }
  boolean write(byte[] b,boolean uncertain){
   if(confirmed&&port.send(b))return true;
@@ -165,7 +182,7 @@ final class Studio {
  }
  void prepare(Recipe r,int mtu){
   if(locked()||!confirmed||port.transmitting()||occupied(state)||!r.valid())return;
-  recipe=r;grams=-1;pourAt=-1;reason="";fault=0;
+  recipe=r;grams=-1;pourAt=-1;followUntil=-1;followed=waterEnd=false;prepCancel="";reason="";fault=0;
   directAuto=loadingSeen=offerPro=requestedPro=lowDuringPour=stopIssued=linkLost=overdue=cancelled=startLate=false;
   if(Math.max(24,r.loadFrame().length)+3>mtu){fail("블루투스 전송 크기가 부족합니다. 다시 연결하세요.",false);return;}
   enter(HOME);refresh=0;probe();
@@ -182,6 +199,8 @@ final class Studio {
   if(phase>=HOME&&phase<LOAD){fail("준비를 취소했습니다.",false);cancelled=true;return;}
   if((phase<LOAD||phase>RUN)&&!canAbort())return;
   // An explicit Stop is never reported as a finished cup.
+  prepCancel=phase==READY&&now()-since>=30000?"30초 동안 시작하지 않아 준비를 취소했습니다.":
+   phase==LOAD||phase==READY||phase==CHECK&&state==31?"추출 전에 준비를 취소했습니다.":"";
   overdue=startLate=false;stopIssued=true;stopRunning=phase==RUN||running(state);
   enter(STOP);stopPending=true;
   flushStop();
@@ -202,7 +221,7 @@ final class Studio {
  // was cancelled. If it starts anyway, send the brew stop once for that press.
  void stopStarted(){
   if(phase!=STOP||stopRunning)return;
-  stopRunning=stopPending=true;since=now();
+  prepCancel="";stopRunning=stopPending=true;since=now();
   flushStop();
  }
  // Keep the cause through an immediate idle notification, even if both
@@ -242,7 +261,7 @@ final class Studio {
    return;
   }
   if((phase==CHECK||phase==STOP)&&(code==40502||code==40510)&&!lateStart()){
-   state=code==40502?34:16;stopStarted();return;
+   status(code==40502?34:16);return;
   }
   if((phase==START||phase==RUN)&&(code==40502||code==40510)){
    // An older 'awaiting confirmation' report must not outlive the start.
@@ -274,15 +293,18 @@ final class Studio {
    if(phase==ERROR&&recipe!=null&&(v==12||v==15||v==81))problem(v);
    return;
   }
+  follow(v);
   // A brief dip while the pump is running is a warning, not a stop.
   if(v==12&&phase==RUN&&pourAt>=0){lowDuringPour=true;return;}
   if(v==12||v==15||v==81){problem(v);return;}
   if(running(v))lateStart();
   if(phase==STOP||phase==CHECK){
-   if(idle(v)&&overdue&&fault==0){complete();return;}
+   if(idle(v)&&overdue&&fault==0&&(v==36||!followed&&!lowWater())){complete();return;}
+   if(idle(v)&&v!=36&&phase==CHECK&&fault==0&&!stopIssued&&pourAt>=0&&lowWater()){waterEnding();return;}
    if(idle(v)){
     boolean stopped=phase==STOP;
-    fail(fault!=0?reason:stopped?"머신이 멈췄습니다. 드리퍼를 확인하세요.":"머신이 대기 상태로 돌아왔습니다.",false);
+    String stopReason=prepCancel.isEmpty()?"머신이 멈췄습니다. 드리퍼를 확인하세요.":prepCancel;
+    fail(fault!=0?reason:stopped?stopReason:"머신이 대기 상태로 돌아왔습니다.",false);
     cancelled=stopped&&fault==0;
    }else if(running(v))stopStarted();
    return;
@@ -299,6 +321,8 @@ final class Studio {
   }
   if(phase==RUN&&(v==36||idle(v)&&ranFully())){complete();return;}
   if(idle(v)){
+   if(phase==RUN&&pourAt>=0&&lowWater()){waterEnding();return;}
+   if(phase==RUN&&followed){fail("재연결 후 완료 신호가 없어요. 본체와 추출 결과를 확인해 주세요.",false);return;}
    if(phase==RUN&&pourAt<0&&recipe!=null&&recipe.grind>0){
     problem(40517);fail(reason,false);return;
    }
@@ -311,6 +335,10 @@ final class Studio {
   }
   if(v==30&&phase==READY)enter(START);
   else if(phase==READY&&v!=31)fail("본체에서 머신 상태를 확인하세요.",true);
+ }
+ void waterEnding(){
+  waterEnd=true;fault=12;directFault=waterFeed==1;
+  fail(directFault?"추출이 끝났는지 확인하고 직수 연결을 점검해 주세요.":"추출이 끝났는지 확인하고 물통에 물을 채워 주세요.",false);
  }
  void tick(){
   if(!confirmed)return;

@@ -28,8 +28,9 @@ window.cardTap=()=>{
  const modal=document.createElement('dialog')
  modal.id='cardTap'
  modal.setAttribute('aria-labelledby','cardMessage')
+ modal.setAttribute('aria-describedby','cardNote')
  modal.innerHTML='<button type="button" aria-label="닫기"><span class="cardSeal" aria-hidden="true">'+icon('check')+'</span>'+
-  '<strong id="cardMessage">1,000원 결제 완료</strong></button>'
+  '<strong id="cardMessage">1,000원 결제 완료</strong><span id="cardNote">모의 결제 · 실제 청구되지 않아요</span></button>'
  document.body.appendChild(modal)
  modal.addEventListener('cancel',e=>{e.preventDefault();hideCardTap()})
  modal.onclick=hideCardTap
@@ -73,7 +74,7 @@ function finishRequest(){
 function submitButton(b){
  if(request||!b.isConnected||b.disabled||document.hidden)return
  const act=b.dataset.do
- if(act==='prepare'&&(performance.now()<stepUntil||s.phase||view!=='review'||!s.online||s.busy||s.restore))return
+ if(act==='prepare'&&(needsCleanup()||performance.now()<stepUntil||s.phase||view!=='review'||!s.online||s.busy||s.restore))return
  if(act==='start'&&(performance.now()<holdUntil||s.phase!==6||+b.dataset.token!==s.token))return
  if(act==='cancel'&&(s.phase<1||s.phase>8)&&!(s.phase===10&&s.canAbort))return
  if(act==='retryPro'&&(s.phase!==12||!s.canPro||!s.online||s.restore))return
@@ -110,13 +111,16 @@ const page=(body,back='뒤로',side=link(),cls='')=>{
 const actionRow=v=>'<div class="actions">'+v+'</div>'
 const mini=(k,text)=>'<div class="check">'+icon(k)+'<span>'+text+'</span></div>'
 const filtered=()=>menu.map((r,i)=>({r,i})).filter(({r})=>roast===3||(r.m&(1<<roast)))
+// End the 2027 holiday artwork at midnight on February 10 in Korea.
+const newYearSeason=()=>Date.now()<Date.UTC(2027,1,9,15)
 function hero(){
- const scenes=winterScenes.map(([portrait,wide])=>
+ const seasonal=newYearSeason()
+ const scenes=seasonal?winterScenes.map(([portrait,wide])=>
   '<span class="winterFrame"><picture><source media="(min-aspect-ratio:1/1)" srcset="'+wide+'">'+
   '<img class="scenePhoto" draggable="false" src="'+portrait+'" alt=""></picture>'+
-  '<canvas class="vapour" width="104" height="72"></canvas></span>').join('')
- const scene='<span class="sky" aria-hidden="true">'+scenes+'</span><canvas class="snow" aria-hidden="true"></canvas>'
- const mark='<span class="lockup"><span class="emblem"><img draggable="false" src="'+brandImg+'" alt="NC AX"><span class="glint"></span></span><span class="group">커피콩 그룹</span>'+(checkHome?'':'<span class="greeting">새해 복 많이 받으세요</span>')+'</span>'
+  '<canvas class="vapour" width="104" height="72"></canvas></span>').join(''):'<span class="cafe" aria-hidden="true"><span><img src="'+cupImg+'" alt="" draggable="false"><canvas class="vapour" width="104" height="72"></canvas></span></span>'
+ const scene=seasonal?'<span class="sky" aria-hidden="true">'+scenes+'</span><canvas class="snow" aria-hidden="true"></canvas>':scenes
+ const mark='<span class="lockup"><span class="emblem"><img draggable="false" src="'+brandImg+'" alt="NC AX"><span class="glint"></span></span><span class="group">커피콩 그룹</span>'+(checkHome?'':'<span class="greeting">'+(seasonal?'새해 복 많이 받으세요':'오늘도 좋은 하루 보내세요')+'</span>')+'</span>'
  if(checkHome)return '<section class="hero checkHome">'+btn('machineStatus',scene+mark+
   '<span class="invitation">머신 상태 보기 ›</span><span class="lockNotice"><b>본체 확인 필요 · 추출 잠김</b><span>작동 중이면 본체에서 직접 정지해 주세요.</span></span>',
   'welcome','aria-label="머신 상태 보기, 로고를 3초간 누르면 관리 설정"')+'</section>'
@@ -143,7 +147,7 @@ function roasts(){
  '<div class="grid">'+label.slice(0,3).map((l,i)=>{
   const available=menu.some(r=>r.m&(1<<i))
   return btn('roast:'+i,pic(i,true)+'<span class="roastCopy"><span class="eyebrow">'+en[i]+'</span><strong>'+l+'</strong><span>'+(available?names[i]:'등록된 레시피 없음')+'</span></span><span class="goArrow">'+icon('arrow')+'</span>','choice tone'+i,available?'':'disabled')
- }).join('')+'</div>'+recentButton(),'처음으로',link(),'roasts')
+ }).join('')+'</div><div class="roastShortcuts">'+btn('roast:3','잘 모르겠어요 · 전체 보기 '+icon('next'),'allRoasts secondary')+recentButton()+'</div>','처음으로',link(),'roasts')
 }
 let dose=0,listTop=0
 function recipes(){
@@ -183,7 +187,7 @@ function supplyHint(){
 function review(){
  const r=menu[selected],last=lastStep(r),hint=supplyHint()
  const locked=s.restore?'Auto 복귀 중':s.busy?'머신 사용 중':s.sendBusy?'전송 확인 중':''
- const machine=cl=>locked?btn('',locked,cl,'disabled'):btn('prepare',last?'머신 준비하기 '+icon('arrow'):'다 준비했어요',cl)
+ const machine=cl=>needsCleanup()?btn('', '필터 교체 후 준비',cl,'disabled'):locked?btn('',locked,cl,'disabled'):btn('prepare',last?'머신 준비하기 '+icon('arrow'):'안내 건너뛰기',cl)
  const lost=s.saved?'머신과 연결을 확인하고 있어요.':'머신 미등록 · 상단 로고를 3초간 눌러 설정',offline='<p class="offline">'+lost+'</p>'
  return page('<div class="prepHead"><div>'+tag(r)+'<h1>'+nameOf(r)+'</h1></div>'+btn('details',showChart?'준비 순서':'레시피 정보','secondary','aria-expanded="'+showChart+'"')+'</div>'+
   (showChart?'<div class="reviewBody">'+chart(r)+'</div>':prepPage(r))+
@@ -248,7 +252,9 @@ function running(r,p,patch=false){
 function prepStatus(ready=false){
  const step=s.phase<=2?0:s.phase<=4?1:2
  const labels=['머신 확인','설정 전송',ready?'준비 완료':'응답 대기']
- const hint=s.phase===2?'Pro 모드 전환을 확인하고 있어요':s.lowWater?'수위가 낮아요. 급수 상태를 확인해 주세요':ready?'컵을 확인하고 추출 시작을 눌러 주세요':s.phase===6?'마지막 확인 중이에요':s.age>=4?'머신 응답을 기다리고 있어요 · '+s.age+'초':'준비되면 추출 시작 버튼이 켜져요'
+ const r=menu[s.selected]||menu[selected]||menu[0]
+ const checklist='필터 · '+(r.g?'원두 ':'분쇄 원두 ')+esc(r.d)+' g · '+(r.ice?'얼음컵':'컵')+' 확인'
+ const hint=ready?checklist+(s.lowWater?'<br>수위가 낮아요. 급수를 확인해 주세요':''):s.phase===2?'Pro 모드 전환을 확인하고 있어요':s.lowWater?'수위가 낮아요. 급수 상태를 확인해 주세요':s.phase===6?'마지막 확인 중이에요':s.age>=4?'머신 응답을 기다리고 있어요 · '+s.age+'초':'준비되면 추출 시작 버튼이 켜져요'
  return '<div class="prepTrack" aria-hidden="true">'+labels.map((label,i)=>'<span class="'+(ready||i<step?'passed':i===step?'current':'')+'"><i></i>'+label+'</span>').join('')+'</div>'+
   '<p class="prepHint">'+hint+'</p>'
 }
@@ -304,7 +310,8 @@ function live(){
    body=faultArt(s.fault)
    if(s.fault===15)line=(r?.d?'레시피 총 원두량은 <b>'+esc(r.d)+' g</b>입니다.<br>':'')+'남은 원두와 투입구를 확인해 주세요.'
    if(s.fault===8204&&r)line='원두 <b>'+esc(r.d)+' g</b> · 물 <b>'+water(r)+' ml</b><br>레시피 설정을 확인해 주세요.'
-   if(s.fault===12)line=s.directFeed?'본체의 급수 안내에 따라 직수 연결을 확인해 주세요.':'물통을 채우고 다시 준비해 주세요.'
+   if(s.fault===12&&s.waterEnd)heading='추출 결과를 확인해 주세요'
+   else if(s.fault===12)line=s.directFeed?'본체의 급수 안내에 따라 직수 연결을 확인해 주세요.':'물통을 채우고 다시 준비해 주세요.'
    const actions=btn('dismiss','처음으로','secondary')+(s.canPro?btn('retryPro','Pro로 다시 준비','primary'):btn('again','다시 준비하기','primary'))
    return page('<div class="center" role="alert">'+body+'<h1>'+heading+'</h1><p>'+line+'</p><p class="faultHint">'+hint+'</p></div>'+actionRow(actions),'',closingSide(),'machineFault')
   }
@@ -314,7 +321,7 @@ function live(){
 }
 let showUpdate=false,settingsScroll=0
 function updatePage(){
- const u=s.update||{current:'2.1.11',state:'idle'},status=u.state
+ const u=s.update||{current:'2.1.12',state:'idle'},status=u.state
  const waiting=['downloading','checking','verifying'].includes(status),busy=waiting||status==='installing'
  const hint=u.blocked?'머신 작업이나 레시피 변경을 마친 뒤 확인하세요.':u.message||'대기 중 새 버전을 자동으로 확인합니다.'
  const blocked=preview||u.blocked?'disabled':''
@@ -356,7 +363,7 @@ function settings(){
  if(showUpdate)return updatePage()
  const controls=preview?'<p>미리보기는 실제 머신에 연결되지 않습니다.</p>':''
  let choices=Object.keys(s.choices||{}).map(addr=>btn('choose:'+addr,esc(s.choices[addr])+' '+icon('next'),'secondary')).join('')
- return page('<div class="split wrap">'+title('관리 설정')+btn('software','<span>'+(['available','ready'].includes(s.update?.state)?'새 버전':'업데이트')+'</span><b>v'+esc(['available','ready'].includes(s.update?.state)?s.update.latest:s.update?.current||'2.1.11')+'</b>'+icon('next'),'secondary softwareEntry')+'</div>'+controls+'<div class="pair"><div class="stack">'+
+ return page('<div class="split wrap">'+title('관리 설정')+btn('software','<span>'+(['available','ready'].includes(s.update?.state)?'새 버전':'업데이트')+'</span><b>v'+esc(['available','ready'].includes(s.update?.state)?s.update.latest:s.update?.current||'2.1.12')+'</b>'+icon('next'),'secondary softwareEntry')+'</div>'+controls+'<div class="pair"><div class="stack">'+
  '<div class="pane"><h2>xBloom Studio</h2><p aria-live="polite">'+(s.label?esc(s.label)+'<br>':'')+esc(s.line)+'</p>'+
  (s.saved?(showForget?'<p>저장된 머신을 해제할까요?</p><div class="row">'+btn('stay','유지')+btn('forget','해제','danger')+'</div>':btn('ask','머신 등록 해제')):
  s.registering?btn('cancelRegistration','등록 취소'):
@@ -366,7 +373,7 @@ function settings(){
  btn('bluetooth','블루투스 설정')+btn('appInfo','앱 권한 설정')+'</div></div><div class="stack">'+
  '<div class="pane"><h2>홈 화면</h2>'+btn('homeRole',s.home?'기본 홈 앱 변경':'기본 런처로 설정')+btn('settings','Android 설정')+'</div>'+
  displayHours()+'<div class="pane"><h2>레시피 '+menu.length+'개</h2>'+
- (s.pending?'<p>'+esc(s.first)+' 등 '+s.pending+'개로 현재 목록을 교체할까요?</p>'+btn('discard','취소')+btn('replace','목록 교체','primary'):btn('import','JSON 불러오기')+btn('export','목록 백업'))+'</div></div></div><p class="small">CoffeeDesk Front '+esc(s.update?.current||'2.1.11')+'</p>','돌아가기',link(),'settings')
+ (s.pending?'<p>'+esc(s.first)+' 등 '+s.pending+'개로 현재 목록을 교체할까요?</p>'+btn('discard','취소')+btn('replace','목록 교체','primary'):btn('import','JSON 불러오기')+btn('export','목록 백업'))+'</div></div></div><p class="small">CoffeeDesk Front '+esc(s.update?.current||'2.1.12')+'</p>','돌아가기',link(),'settings')
 }
 function render(){
  document.getElementById('idleAlert')?.remove()
@@ -432,7 +439,7 @@ function receive(json){
   if((q.phase===11||q.phase===12)||(!q.phase&&s.phase)){lastInput=Date.now();view='home'}
   if(!q.phase&&s.phase===12&&resume&&!newMenu&&menu[resume.recipe]){
    selected=resume.recipe;retryFault=resume.fault;retryDirect=resume.direct
-   prepStep=[15,40517,8203].includes(retryFault)?2:0
+   prepStep=grinderRetry()?1:0
    showChart=retryFault===8204
    // Preserve the originating recent shortcut or filtered recipe list.
    view='review';guardSteps(400)
@@ -750,6 +757,8 @@ const manageBusy=()=>s.registering||s.scanning||!document.hasFocus()||
  ['checking','downloading','verifying','installing'].includes(s.update?.state)
 setInterval(()=>{
  if(request){updateTime();return}
+ if(view==='home'&&!s.phase&&!pressedButton&&root.querySelector('.hero')&&
+    !!root.querySelector('.hero .sky')!==newYearSeason())render()
  const managing=view==='manage'&&(!s.phase||checkHome)
  if(managing&&manageBusy())lastInput=Date.now()
  const idle=Date.now()-lastInput

@@ -2,7 +2,7 @@ const {chromium}=require('playwright'),path=require('path'),{pathToFileURL}=requ
 ;(async()=>{const b=await chromium.launch({channel:'chrome',headless:true});try{
  const p=await b.newPage({viewport:{width:720,height:1152},hasTouch:true})
  const errors=[];p.on('pageerror',e=>errors.push(e.message))
- await p.addInitScript(()=>{window.traces=[];window.Desk={act:(op,v)=>traces.push([op,v])}})
+ await p.addInitScript(()=>{window.traces=[];window.seasonTime=Date.UTC(2027,1,9,14,59,59);window.realNow=Date.now;Date.now=()=>seasonTime;window.Desk={act:(op,v)=>traces.push([op,v])}})
  const a=process.argv[2],menu=JSON.parse(fs.readFileSync(path.join(a,'menu.json')))
  await p.goto(pathToFileURL(path.join(a,'index.html')).href)
  const m={menu,phase:0,token:1,selected:-1,age:0,online:false,saved:false,choices:{},recent:'',line:'머신을 등록해 주세요'}
@@ -67,7 +67,14 @@ const {chromium}=require('playwright'),path=require('path'),{pathToFileURL}=requ
  await tap('back');await tap('back')
 
  await p.setViewportSize({width:1152,height:720});await p.waitForTimeout(150);await snap('Home-wide');await rotation(true)
+ await p.evaluate(()=>{seasonTime=Date.UTC(2027,1,9,15)})
+ await p.locator('.hero .cafe').waitFor({timeout:2500})
+ await snap('Cafe-wide')
+ assert.equal(await p.locator('.winterFrame,.snow').count(),0)
  await p.setViewportSize({width:720,height:1152})
+ await snap('Cafe')
+ assert.equal(await p.locator('.greeting').textContent(),'오늘도 좋은 하루 보내세요')
+ await p.evaluate(()=>{Date.now=realNow;lastInput=Date.now()})
  const mark=p.locator('.emblem')
  await mark.tap();await tap('back')
  const logoBox=await mark.boundingBox()
@@ -85,6 +92,7 @@ const {chromium}=require('playwright'),path=require('path'),{pathToFileURL}=requ
  await tap('roast:2');await tap('drink:1');await tap('recipe:4');await snap('Recipe')
  await tap('prepare');await put({phase:6,selected:4,token:8});await p.waitForTimeout(550)
  assert.equal(await p.locator('.navLogo').count(),0)
+ assert.match(await p.locator('.prepHint').innerText(),new RegExp('필터 · 원두 '+menu[4].d+' g · 얼음컵 확인'))
  await tap('start');await put({phase:8,token:9,selected:4,elapsed:-1,stage:34,grams:-1});await put({phase:8,token:9,selected:4,elapsed:24,stage:16,grams:48})
  await snap('Brew');await tap('cancel')
  assert.deepEqual(await p.evaluate(()=>traces),[['scan',''],['choose','AB:CD:01'],['prep','4'],['start','8'],['cancel','']])

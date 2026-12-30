@@ -3,7 +3,7 @@
 function animateWinter(hero){
  hero.style.setProperty('--mark','url("'+brandImg+'")')
  if(matchMedia('(prefers-reduced-motion: reduce)').matches)return
- const canvas=hero.querySelector('.snow'),g=canvas.getContext('2d')
+ const canvas=hero.querySelector('.snow'),g=canvas?.getContext('2d')
  const cups=Array.from(hero.querySelectorAll('.vapour'),c=>c.getContext('2d'))
  const fog=cups[0].createImageData(104,72)
  for(let k=0;k<fog.data.length;k+=4){
@@ -42,13 +42,15 @@ function animateWinter(hero){
   requestAnimationFrame(draw)
   if(document.hidden||pressedButton||now-last<48)return
   last=now
+  const t=now*.001
+  if(now-steamAt>92){mist(t);steamAt=now}
+  if(!canvas)return
   const ratio=hero.clientWidth/hero.clientHeight
   if(!w||aspect!==ratio){
    aspect=ratio
    w=canvas.width=Math.round(500*Math.max(1,ratio));h=canvas.height=Math.round(w/ratio)
   }
-  const t=now*.001,portrait=aspect<1
-  if(now-steamAt>92){mist(t);steamAt=now}
+  const portrait=aspect<1
   g.clearRect(0,0,w,h)
   for(const f of snow){
    const y=(f.y+t*(.035+.045*f.s))%1,x=(f.x+1-y*.07+.012*Math.sin(5*y+f.p+t))%1

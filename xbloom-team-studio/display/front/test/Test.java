@@ -102,6 +102,45 @@ public class Test implements Studio.Port {
   step(400);m.start(m.serial);m.status(34);step(9000);m.status(16);check(m.phase==8&&m.pourAt==time);
  }
  // Some completions report plain idle (1 / 65) instead of 36, or nothing at all.
+ void recoveryCases(){
+  for(int v:new int[]{16,35,59,40510}){
+   Test t=new Test();Studio u=t.m;t.brew(true);long start=u.pourAt;int sent=t.writes.size();
+   u.disconnected();t.step(3000);u.confirmed=true;
+   if(v==40510)t.notify(reply(v));else u.status(v);
+   check(u.phase==Studio.RUN&&u.pourAt==start&&u.reason.isEmpty());
+   t.step(105000);u.status(36);check(u.phase==Studio.DONE&&t.writes.size()==sent);
+  }
+  for(boolean event:new boolean[]{true,false}){
+   Test t=new Test();Studio u=t.m;t.arm();t.step(400);u.start(u.serial);u.status(34);
+   int sent=t.writes.size();u.disconnected();t.step(3000);u.confirmed=true;
+   t.notify(event?reply(40502):statusFrame(34));check(u.phase==Studio.RUN&&u.pourAt<0);
+   t.step(4000);u.status(16);check(u.pourAt==t.time&&t.writes.size()==sent);
+  }
+  for(int v:new int[]{34,31,15,81,-1,-2,-3}){
+   Test t=new Test();Studio u=t.m;t.brew(true);if(v==-2)u.cancel();
+   int sent=t.writes.size();u.disconnected();t.step(v==-1?30001:3000);u.confirmed=true;
+   if(v>=0)u.status(v);
+   u.status(16);
+   if(v==-3){t.step(130000);u.status(65);check(u.phase==Studio.ERROR);}
+   else check(u.phase==Studio.CHECK);
+   check(t.writes.size()==sent);
+  }
+  for(int end:new int[]{1,65,36})for(boolean tank:new boolean[]{false,true}){
+   Test t=new Test();Studio u=t.m;t.brew(false);t.step(128000);
+   if(tank)t.notify(reply(40522,(byte)0));else u.status(12);
+   u.status(end);
+   check(end==36?u.phase==Studio.DONE:u.phase==Studio.ERROR&&u.waterEnd&&u.fault==12&&u.reason.contains("물통"));
+  }
+  {
+   Test t=new Test();t.brew(false);t.m.waterFeed=1;t.m.status(12);t.m.status(65);
+   check(t.m.waterEnd&&t.m.directFeed()&&t.m.reason.contains("직수"));
+  }
+  for(boolean timeout:new boolean[]{false,true}){
+   Test t=new Test();t.arm();if(timeout)t.step(30000);else t.m.cancel();
+   check(t.last()==40519);t.m.status(1);check(t.m.cancelled&&t.m.reason.contains("취소")&&t.m.reason.contains("30초")==timeout);
+  }
+  System.out.println("PASS verified RUN recovery, rejected stale runs, water endings and pre-start cancellation");
+ }
  void endings(){
   for(int end:new int[]{1,65,36})for(boolean auto:new boolean[]{false,true}){
    brew(auto);step(128000);int n=writes.size();m.status(end);
@@ -140,7 +179,7 @@ public class Test implements Studio.Port {
   arm();step(400);m.start(m.serial);m.status(16);m.disconnected();n=writes.size();
   check(!m.canAbort());m.cancel();m.confirmed=true;step(3000);
   check(!m.canAbort()&&writes.size()==n); // reconnected but silent
-  m.status(16);step(3000);check(m.canAbort()&&writes.size()==n);
+  m.status(16);step(3000);check(m.phase==Studio.RUN&&writes.size()==n);
   transmitting=true;m.cancel();check(writes.size()==n);transmitting=false;step(1);check(writes.size()==n+1&&last()==4507);
   m.status(1);check(m.phase==Studio.ERROR&&m.cancelled);
   arm();m.disconnected();m.confirmed=true;m.status(31);m.cancel();check(last()==40519);m.status(1);
@@ -227,7 +266,7 @@ public class Test implements Studio.Port {
   m.clear();m.mode=1;m.modeAt=time-12000;m.prepare(coffee(),185);m.status(65);step(2000);check(last()==8100);
   byte[] info=new byte[55];info[33]=1;java.nio.ByteBuffer.wrap(info).order(java.nio.ByteOrder.LITTLE_ENDIAN).putInt(51,0x56783291);
   notify(reply(40521,info));step(2000);check(last()==8102);m.cancel();
-  alerts();endings();stopAgain();
+  alerts();endings();stopAgain();recoveryCases();
   System.out.println("PASS recipes, modes, timing, short MTU, busy, silent, no replay, cancel, stop, timeout, completion");
  }
  public static void main(String[] args)throws Exception{

@@ -6,7 +6,7 @@ $entries=@(& "$JavaHome/bin/jar.exe" tf $Apk)
 if($LASTEXITCODE){throw 'Unable to list APK entries'}
 $bad=@($entries | Where-Object { $_.Contains('\') })
 if($bad.Count){throw "Invalid APK paths ($($bad.Count)), first $($bad[0])"}
-$required=@('assets/index.html','assets/menu.json','assets/guide/water.mp4')
+$required=@('assets/index.html','assets/cup.webp','assets/menu.json','assets/guide/water.mp4')
 foreach($dir in 'guide','newyear'){
  foreach($file in Get-ChildItem -LiteralPath "$PSScriptRoot/../assets/$dir" -File){
   $required+="assets/$dir/$($file.Name)"

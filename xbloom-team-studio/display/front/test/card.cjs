@@ -19,7 +19,7 @@ const path=require('node:path'),fs=require('node:fs'),assert=require('node:asser
   assert.equal(await card(),false)
   assert.equal(await modal.count(),1)
   assert.equal(await modal.locator('#cardMessage').textContent(),'1,000원 결제 완료')
-  assert.equal(await modal.textContent(),'1,000원 결제 완료')
+  assert.match(await modal.locator('#cardNote').innerText(),/모의 결제 · 실제 청구되지 않아요/)
   await p.waitForTimeout(1000)
   if(process.argv[3])await p.screenshot({path:path.join(process.argv[3],'Card-Front.png')})
   await modal.locator('button').tap()

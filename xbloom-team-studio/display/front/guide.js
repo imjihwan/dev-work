@@ -25,11 +25,14 @@ function armSteps(){
 // The still picture stays when a clip cannot play or motion is turned off.
 const clip=name=>'<div class="clip">'+(reduceMotion.matches?'<img draggable="false" alt="" src="'+guideBase+name+'.webp">':
  '<video data-clip="'+name+'" src="'+guideBase+name+'.mp4" poster="'+guideBase+name+'.webp" muted autoplay loop playsinline preload="auto" disablepictureinpicture tabindex="-1" aria-hidden="true"></video>')+'</div>'
+const grinderRetry=()=>[15,40517,8203].includes(retryFault)
+const needsCleanup=()=>grinderRetry()&&prepStep<=1
 function stepsOf(r){
  const d=esc(r.d)
  return [
   s.directFeed||retryDirect?{symbol:'drop',name:'직수 연결 확인하기',text:'<b>직수 연결</b>과 본체의 급수 안내를 확인해 주세요.'}:
   {clip:'water',name:'물통 확인하기',text:'물이 부족하면 물통을 <b>위로 들어</b> 빼고, <b>정수기 정수물</b>로 채워 주세요.'},
+  grinderRetry()?{clip:'clean',name:'드리퍼 비우기',text:'본체가 멈추면 드리퍼의 <b>남은 가루와 종이 필터</b>를 버리고 새 필터를 끼워 주세요.'}:
   {clip:'filter',name:'필터 끼우기',text:'드리퍼를 <b>내 쪽으로</b> 당겨 빼고, 필터 <b>한 장</b>을 넣어 다시 끼워 주세요.'},
   ...(r.g?[
    {clip:[15,18,20].includes(+r.d)?'weigh-'+(+r.d):'weigh',name:'원두 <em>'+d+' g</em> 담기',text:'저울컵을 켜고, 원두를 <b>'+d+' g</b> 담아 주세요.'},

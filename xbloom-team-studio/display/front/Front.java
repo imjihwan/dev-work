@@ -479,7 +479,7 @@ public final class Front extends Activity {
     .put("registering",radio.registering()).put("update",updates.snapshot())
     .put("choices",new JSONObject(radio.names)).put("busy",Studio.occupied(m.state)&&!m.active())
     .put("linkLost",m.linkLost).put("canAcknowledge",m.canAcknowledge())
-    .put("fault",m.fault).put("directFeed",m.directFeed()).put("lowWater",m.lowWater()).put("canPro",m.canPro()).put("canAbort",m.canAbort())
+    .put("fault",m.fault).put("directFeed",m.directFeed()).put("lowWater",m.lowWater()).put("waterEnd",m.waterEnd).put("canPro",m.canPro()).put("canAbort",m.canAbort())
     .put("stopTried",m.stopIssued).put("cancelled",m.cancelled)
     .put("restore",m.borrowed&&!m.active()).put("reason",m.reason).put("grams",m.grams)
     .put("stage",m.state).put("age",m.active()||m.phase==Studio.DONE?(now-m.since)/1000:0)

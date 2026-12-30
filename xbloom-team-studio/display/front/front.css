@@ -843,7 +843,7 @@ button[data-do=prepare] svg,button[data-do=start] svg,button[data-do=cancel] svg
 .dial.grinding .clip:after{content:"";position:absolute;left:0;right:0;bottom:0;height:46%;background:linear-gradient(transparent,#0b0f14e0 62%)}
 .dial.grinding .stageMark{display:none}
 .dial.grinding span{position:relative;margin-bottom:11%}
-/* Three roasts, light to dark from top to bottom, on every screen. */
+/* Portrait roast rows, then shortcuts below the choices. */
 .roasts .grid{grid-template-columns:minmax(0,1fr)}
 .roasts .choice{flex-direction:row;align-items:center;justify-content:flex-start;gap:1.5rem;padding:.5rem 1.3rem;background:radial-gradient(ellipse 60% 120% at 20% 50%,var(--haze),transparent),linear-gradient(155deg,#23262c,#13181f 87%)}
 .roasts .choice .photo{width:min(32vw,17vh);margin:0;flex:none}
@@ -860,3 +860,42 @@ button[data-do=prepare] svg,button[data-do=start] svg,button[data-do=cancel] svg
  .machineFault.recovery .center{gap:.5rem}
 }
 .recovery .actions{position:sticky;bottom:.5rem;z-index:2}
+
+#cardNote{font-size:clamp(16px,1.02rem,24px);color:#405e86;margin-top:.65rem}
+.cafe{position:absolute;inset:0;overflow:hidden;pointer-events:none;background:radial-gradient(ellipse at 66% 71%,#99502d,transparent 57%),radial-gradient(ellipse at 20% 45%,#553829,transparent 64%),linear-gradient(165deg,#0c131d,#251a18)}
+.cafe>span{position:absolute;bottom:0;left:0;width:min(238vw,155vh)}
+.cafe img{display:block;width:100%}
+.cafe .vapour{left:12%;bottom:53%;width:17%;height:39%}
+.roasts .grid{flex:1 1 0;grid-auto-rows:minmax(0,1fr);min-height:270px}
+.roasts .choice{min-height:0}
+.roastShortcuts{display:grid;gap:var(--gap);flex:none;min-width:0;grid-template-columns:minmax(0,1fr)}
+.roastShortcuts button{min-width:0}
+.roasts .allRoasts{min-height:3.3rem;font-size:max(16px,1rem);color:#e2e8ef}
+@media(max-aspect-ratio:1/1){
+ .page.roasts{height:100%;gap:min(1.8vh,1rem)}
+ .roasts .title,.roasts .grid{margin:0}
+ .roasts .choice .photo{width:min(26vw,13.8vh)}
+ .roasts .choice{gap:2.6vw;padding:.15rem 2.8vw}
+ .roasts .roastCopy{padding-right:1rem;gap:.1rem}
+ .roasts .goArrow{right:.6rem}
+ .roastShortcuts{gap:1vh}
+}
+@media(min-aspect-ratio:1/1){
+ .cafe>span{left:auto;right:0;width:min(146vw,233vh);transform:scaleX(-1)}
+ .page.roasts{height:100%;gap:min(2.1vh,1rem)}
+ .roasts .title{margin:0}
+ .roasts .grid{grid-template-columns:repeat(3,minmax(0,1fr));min-height:148px;margin:0;gap:1.35vw}
+ .roasts .choice{flex-direction:column;justify-content:center;gap:1.4vh;padding:.25rem .35rem;text-align:center;background:radial-gradient(ellipse at 50% 29%,var(--haze),transparent 72%),linear-gradient(155deg,#23262c,#13181f)}
+ .roasts .choice .photo{width:min(15vw,24vh)}
+ .roasts .roastCopy{padding:0;gap:.25rem}
+ .roasts .goArrow{display:none}
+ .roastShortcuts{display:flex;gap:1.35vw}
+ .roastShortcuts .allRoasts{flex:1;min-height:max(60px,3.5rem)}
+ .roastShortcuts .recent{flex:1.65}
+}
+@media(min-aspect-ratio:1/1) and (max-height:560px){
+ .roasts .choice .photo{width:min(14vw,19vh)}
+ .roasts .roastCopy span:last-child{font-size:15px}
+ .roasts .roastCopy .eyebrow{display:none}
+ .roasts .choice{gap:.35rem}
+}

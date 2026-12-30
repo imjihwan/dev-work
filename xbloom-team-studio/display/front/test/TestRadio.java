@@ -486,6 +486,17 @@ public class TestRadio {
   frame(r,recovery.rx,stateFrame(65));tick(r,1000);
   check(r.machine.phase==Studio.ERROR&&!r.machine.locked());
   trace(recovery,"FFE2 8100 4507");
+  {
+   Radio q=client();BluetoothGatt old=first(q);frame(q,old.rx,info);
+   Studio m=q.machine;m.recipe=new Studio.Recipe();m.recipe.dose=15;m.recipe.pours=new int[][]{{180,93,30,2,0}};
+   m.enter(Studio.START);frame(q,old.rx,stateFrame(16));
+   long start=m.pourAt;check(m.phase==Studio.RUN);
+   q.cb.onConnectionStateChange(old,133,0);tick(q,2000);reappear(q,new BluetoothDevice(old.dev.address));
+   BluetoothGatt next=first(q);frame(q,next.rx,stateFrame(16));check(m.phase==Studio.CHECK);
+   frame(q,next.rx,info);check(m.phase==Studio.CHECK);frame(q,next.rx,stateFrame(16));
+   check(m.phase==Studio.RUN&&m.pourAt==start);frame(q,next.rx,stateFrame(36));
+   check(m.phase==Studio.DONE);trace(next,"FFE2 8100");
+  }
   for(int phase:new int[]{Studio.LOAD,Studio.READY,Studio.START,Studio.RUN,Studio.STOP}){
    Radio q=client();BluetoothGatt old=first(q);frame(q,old.rx,info);
    Studio m=q.machine;m.enter(phase);m.borrowed=true;m.stopPending=phase==Studio.STOP;

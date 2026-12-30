@@ -80,7 +80,7 @@ const {chromium}=require('playwright'),path=require('path'),{pathToFileURL}=requ
  })(),(async()=>{
   const {p,put,start,tap,name,sent}=await open(492,788),shown={selected:hot}
   // A shortage leads back to the step that fixes it, not to the first screen.
-  for(const [fault,line,step] of [[15,'no-beans',/원두 /],[12,'no-water',/물통/]]){
+  for(const [fault,line,step] of [[15,'no-beans',/드리퍼 비우기/],[12,'no-water',/물통/]]){
    await put({phase:12,token:fault,...shown,fault,reason:'확인'});assert.equal(await p.locator('.machineFault video').getAttribute('data-clip'),line);await tap('again');assert.equal((await sent()).pop(),'dismiss')
    await put({token:fault+50});assert.match(await name(),step)
   }
@@ -113,6 +113,16 @@ const {chromium}=require('playwright'),path=require('path'),{pathToFileURL}=requ
    await p.locator('[data-do=again]:disabled').waitFor({timeout:2000})
    await p.clock.runFor(45);await put({...last,token:++token})
    await p.clock.runFor(115);await hit(pos);await p.clock.runFor(50)
+   if([15,40517,8203].includes(fault)){
+    assert.equal(await p.evaluate(()=>prepStep),1)
+    assert.match(await p.locator('.stepCopy').innerText(),/남은 가루와 종이 필터/)
+    await p.clock.runFor(450)
+    assert.equal(await p.locator('[data-do=prepare]').count(),0)
+    await hit(await box('details'));await p.clock.runFor(50)
+    assert.equal(await p.locator('[data-do=prepare]').count(),0)
+    await hit(await box('details'));await p.clock.runFor(50)
+    await hit(await box('step:1'));await p.clock.runFor(350)
+   }
    assert((await p.locator('main').innerText()).includes(txt),'resume '+fault)
    assert.equal(await p.evaluate(()=>prepStep),[15,40517,8203].includes(fault)?2:0)
    if(directFeed)assert.equal(await p.locator('video').count(),0)
