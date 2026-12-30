@@ -1,0 +1,3 @@
+esphome==2026.9.1
+Pillow
+ziglang==0.14.1

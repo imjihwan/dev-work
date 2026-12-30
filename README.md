@@ -15,6 +15,11 @@
 - [xBloom 팀 웹사이트](xbloom-team-studio/): 공유 계정으로 레시피 조회·등록·수정, 구성원 권한, Bluetooth 직접 추출
 - [로컬 실행 안내](xbloom-team-studio/GITHUB-SETUP.md)
 
+## 테슬라 Model YL 계기판
+
+- [계기판 화면과 설치 방법](tesla-dashboard/) — LILYGO T-Display S3 Long과 Waveshare AMOLED 2.16에서 차량 속도, 배터리 잔량, 주행 가능 거리를 표시합니다.
+- [네이버지도 연동 Android 앱](tesla-dashboard/naver-companion/) — LILYGO에 회전 방향, 거리, 도착 정보를 전송합니다.
+
 ## Home Assistant (유지보수 중)
 
 - [COMMAX Cloud 통합](home-assistant/commax-cloud/) — 조명 제어, 토큰 자동 갱신, 계정 자동 로그인
