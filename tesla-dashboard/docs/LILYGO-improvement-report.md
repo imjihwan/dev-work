@@ -1,172 +1,109 @@
-# Tesla Model YL 계기판 개선 리포트
+# LILYGO 계기판 개선 및 검증 리포트
 
-**유지 대상**　LILYGO T-Display S3 Long (640 × 180) · 네이버지도 연동 Android 앱
+2026-12-30 · LILYGO T-Display S3 Long 640×180과 Android 네이버지도 보조 앱
 
-**검토 기준**　2026-12-30 · [imjihwan/dev-work · main · d5ccb52](https://github.com/imjihwan/dev-work/tree/d5ccb52ec811c544dd7cc34f045d54d6390955b0/tesla-dashboard)
+[수정 전 기준 d3eee33](https://github.com/imjihwan/dev-work/tree/d3eee3362bce94c64d864a5657781237a0a474a7/tesla-dashboard) · [빌드 및 검증 방법](../README.md#검증)
 
-**다음 배포에서는 배터리 정보가 사라지는 문제와 BLE 연결 판정을 먼저 수정하는 것을 권장합니다.** 모의 시험에서 주행 응답이 500ms씩 걸리면 3분간 속도를 360회 요청하는 동안 배터리를 한 번도 다시 요청하지 않았습니다. 임시 수정안에서는 배터리 조회가 5회로 회복됐고 주행 요청의 최대 간격은 600ms였습니다.
+**가속 중 속도 숫자가 몰아서 바뀌다가 멈추는 현상과, 속도 필드가 한 번 빠질 때 즉시 `--`가 되는 경로를 수정했다.** 시험용 VIN으로 펌웨어 전체 컴파일과 Android 디버그 빌드를 통과했다. 실차에서 발생한 개별 끊김의 원인과 체감 개선 정도는 아직 확인하지 못했다.
 
-LILYGO가 유일한 지원 보드입니다. AMOLED 지원 종료와 관련 문서 정리는 완료됐습니다. 아래 네 가지 개선안은 아직 제품 코드에 적용하지 않았습니다.
-
-## 1. 권장 작업 순서
-
-| 순서 | 작업 | 현재 확인한 영향 | 완료 기준 |
-|---|---|---|---|
-| 1 | 주행·보조 조회 순서 수정 | 속도만 갱신되고 배터리·주행 가능 거리가 사라질 수 있음 | 지연 시험 10개와 기존 폴링 테스트 통과 |
-| 2 | BLE 연결 완료 조건 강화 | 쓰기 준비가 안 돼도 연결 완료로 표시됨 | 송신 준비 전 연결 완료 0건, 정상 재연결 후 데이터 수신 |
-| 3 | VIN 검증과 로그 보호 | 짧은 값이 설정 검사를 통과하고 정상 길이의 값은 로그에 노출됨 | 잘못된 길이 거부, 검증 로그에 전체 VIN 미출력 |
-| 4 | Android 권한 처리와 거리 표시 수정 | 기기별 검색 실패 가능성, 한글 거리 단위 누락 | 권한 허용·거절·재시도 검증, 거리 표기 4종 정상 표시 |
-
-## 2. 주행 정보가 계속 들어오는데 배터리가 사라지는 이유
-
-### 재현 결과
-
-실제 `dashboard_update()`와 모의 차량을 사용했습니다. 초기 연결 조회를 제외하고 180초 동안 100ms마다 함수를 실행했습니다. 보조 응답은 100ms로 고정했고 외기온과 타이어 공기압을 모두 요청하도록 했습니다. 표의 숫자는 모의 차량의 각 조회 함수를 호출한 횟수입니다.
-
-| 주행 응답 지연 | 주행 | 차량 상태 | 배터리·거리 | 외기온 | 공기압 | 판정 |
-|---|---:|---:|---:|---:|---:|---|
-| 100·300·400ms 각각 | 360 | 35 | 5 | 5 | 5 | 통과 |
-| 401·450·500ms 각각 | 360 | 0 | 0 | 0 | 0 | **실패** |
-| 550·600ms 각각 | 300 | 0 | 0 | 0 | 0 | **실패** |
-| 601·700ms 각각 | 250 | 33 | 5 | 5 | 5 | 통과 |
-
-[주기적 조회 함수](https://github.com/imjihwan/dev-work/blob/d5ccb52ec811c544dd7cc34f045d54d6390955b0/tesla-dashboard/lilygo/components/tesla_ble_vehicle/tesla_ble_vehicle.cpp#L227-L272)는 응답을 기다리는 동안 새 요청을 보내지 않습니다. 큐가 비었을 때 이전 주행 요청으로부터 500ms 이상 700ms 미만이 지났으면, 이미 주행을 네 번 연속 조회했더라도 주행을 다시 선택합니다. 이 조건이 반복되면 보조 조회가 멈추고 [화면은 마지막 배터리 값을 65초 후 만료 처리합니다](https://github.com/imjihwan/dev-work/blob/d5ccb52ec811c544dd7cc34f045d54d6390955b0/tesla-dashboard/lilygo/dashboard_render.h#L193-L211).
-
-예를 들어 401ms에 응답이 와도 100ms 간격으로 실행되는 함수는 500ms에야 응답을 확인합니다. 601ms 응답은 700ms에 확인하므로 주행 우선 조건에서 벗어납니다. 실제 기기에서는 실행 간격과 통신 지연이 달라질 수 있습니다.
-
-### 검증한 수정안
-
-400ms 안에 보조 조회 기회가 생기면 연속 횟수를 초기화합니다. 그 기회가 네 번 연속 없었다면 갱신 시각이 지난 보조 항목 하나를 먼저 조회합니다. 기존의 700ms 조건만 삭제했을 때는 주행 요청 간격을 1,200ms 이내로 유지하는 기존 시험이 실패했습니다.
-
-```diff
--  if (!dash_last_poll_drive || (now - dash_drive_poll_at >= 500 && (dash_drive_streak < 4 || now - dash_drive_poll_at < 700))) {
-+  if (!dash_last_poll_drive || (now - dash_drive_poll_at >= 500 && dash_drive_streak < 4)) {
-     if (now - dash_drive_poll_at >= 500) poll_drive();
-     return;
-   }
-   const uint32_t drive_age = now - dash_drive_poll_at;
-   if (drive_age > 400 && drive_age < 500) return;
-+  if (drive_age <= 400) dash_drive_streak = 0;
-```
-
-| 주행 응답 500ms, 3분 기준 | 원본 | 임시 수정안 |
-|---|---:|---:|
-| 주행 요청 | 360회 | 350회 |
-| 차량 상태 요청 | 0회 | 33회 |
-| 배터리·외기온·공기압 요청 | 각각 0회 | 각각 5회 |
-| 주행 요청 사이 최대 간격 | 500ms | 600ms |
-| 전체 지연 시험 통과 | 5 / 10 | 10 / 10 |
-
-**남은 검증**　이 시험은 요청 시점을 측정합니다. 실제 속도 표시의 유효성은 마지막 정상 응답을 받은 시각에 달려 있습니다. 주행과 보조 응답이 동시에 느려지는 상황에서 수신 간격을 측정하고, [2초 이상 지난 속도는 화면에서 숨기는 동작](https://github.com/imjihwan/dev-work/blob/d5ccb52ec811c544dd7cc34f045d54d6390955b0/tesla-dashboard/lilygo/dashboard_render.h#L275-L299)도 함께 유지해야 합니다.
-
-## 3. BLE 연결 완료와 데이터 수신을 구분해야 합니다
-
-**모의 이벤트에서 재현했습니다.** 읽기 특성이 있으면 알림 등록부터 요청합니다. 이후 쓰기 특성을 찾지 못해도 앞선 알림 등록의 성공 이벤트가 도착하면 `write_handle_ == 0`인 상태로 `ESTABLISHED`가 됩니다. 송신 큐는 대기하고, 차량 객체가 연결 상태인 동안 재연결 타이머도 초기화됩니다.
-
-[연결 이벤트 처리](https://github.com/imjihwan/dev-work/blob/d5ccb52ec811c544dd7cc34f045d54d6390955b0/tesla-dashboard/lilygo/components/tesla_ble_vehicle/tesla_ble_vehicle.cpp#L934-L970) · [송신 큐](https://github.com/imjihwan/dev-work/blob/d5ccb52ec811c544dd7cc34f045d54d6390955b0/tesla-dashboard/lilygo/components/tesla_ble_vehicle/adapters.cpp#L76-L86) · [재연결 정책](https://github.com/imjihwan/dev-work/blob/d5ccb52ec811c544dd7cc34f045d54d6390955b0/tesla-dashboard/lilygo/components/tesla_ble_vehicle/connection_reset_policy.h#L41-L56)
-
-1. 서비스 검색이 성공하고 읽기·쓰기 핸들이 모두 유효한 경우에만 알림 등록을 요청합니다.
-2. 알림 등록 성공 시 현재 연결에서 요청한 등록인지, 두 핸들이 여전히 유효한지 다시 확인합니다. 실패 시 핸들을 비우고 기존 재연결 경로로 복귀합니다.
-3. 연결 화면에서 BLE 준비 상태와 유효한 주행 데이터 수신 상태를 구분합니다. [현재 연결 화면](https://github.com/imjihwan/dev-work/blob/d5ccb52ec811c544dd7cc34f045d54d6390955b0/tesla-dashboard/lilygo/dashboard_render.h#L319-L329)은 속도 값이 비어 있어도 최근 응답 시각만으로 연결 문구를 표시할 수 있습니다.
-
-**통과 조건**　쓰기 특성 누락, 알림 등록 실패, 연결 해제 뒤 늦게 도착한 성공 이벤트에서는 연결 완료 처리가 실행되지 않아야 합니다. 다음 정상 연결에서는 최초 상태·주행·배터리 요청이 한 번씩 시작되고, 응답에 따라 화면이 갱신돼야 합니다.
-
-## 4. VIN 검증과 빌드 로그
-
-**가상 VIN으로 재현했습니다.** `build.py validate`에서 설정 필드는 가려졌지만 BLE 검색 람다에 17자리 값 전체가 출력됐습니다. 8자리 `SHORT123`도 검사를 통과했습니다. 길이가 잘못되면 광고 이름 생성 함수가 빈 문자열을 반환해 이름이 없는 광고가 비교 조건을 통과할 수 있습니다.
-
-- [컴포넌트 설정](https://github.com/imjihwan/dev-work/blob/d5ccb52ec811c544dd7cc34f045d54d6390955b0/tesla-dashboard/lilygo/components/tesla_ble_vehicle/__init__.py#L310-L318)에서 길이와 허용 문자를 검사합니다. 예시 VIN은 설정 검사에서 허용하고 실제 컴파일에서는 거부합니다.
-- [검색 람다](https://github.com/imjihwan/dev-work/blob/d5ccb52ec811c544dd7cc34f045d54d6390955b0/tesla-dashboard/lilygo/dashboard.yaml#L64-L93)에 VIN을 직접 삽입하는 대신 컴포넌트 내부에서 검색 이름을 한 번만 계산합니다. 예상 이름이 비어 있으면 주소를 갱신하지 않습니다.
-- [클라이언트 경고](https://github.com/imjihwan/dev-work/blob/d5ccb52ec811c544dd7cc34f045d54d6390955b0/tesla-dashboard/lilygo/protocol/tesla-ble/src/client.cpp#L147-L152)에서도 입력값을 제거합니다. 성공·실패 로그에 테스트 VIN이 남지 않는지 확인합니다.
-
-**통과 조건**　16자리와 18자리 입력은 거부하고, 정상 형식의 가상 VIN은 통과시킵니다. 예시 값으로는 펌웨어를 만들 수 없어야 합니다. 로그 검사와 별도로 VIN이 포함될 수 있는 빌드 산출물은 공개 배포에서 제외합니다.
-
-## 5. 네이버지도 연동
-
-### Android 권한 처리
-
-[앱 시작 코드](https://github.com/imjihwan/dev-work/blob/d5ccb52ec811c544dd7cc34f045d54d6390955b0/tesla-dashboard/naver-companion/app/src/main/java/dev/yldash/naver/MainActivity.java#L23-L30)와 [권한 선언](https://github.com/imjihwan/dev-work/blob/d5ccb52ec811c544dd7cc34f045d54d6390955b0/tesla-dashboard/naver-companion/app/src/main/AndroidManifest.xml#L1-L9)을 Android 공식 문서와 대조했습니다. 실제 단말 동작은 확인 전입니다.
-
-| 대상 | 수정할 동작 | 단말에서 확인할 결과 |
+| 관찰한 현상 | 변경한 동작 | 확인한 결과 |
 |---|---|---|
-| Android 8~11 | BLE 검색 전에 위치 권한을 요청합니다. [Bluetooth 권한 문서](https://developer.android.com/develop/connectivity/bluetooth/bt-permissions) | 새 설치 후 권한을 허용하면 검색이 시작되고 거절하면 재시도 방법이 표시됨 |
-| Android 12 이상 | 권한 콜백의 첫 결과만 확인하는 부분을 고쳐 검색·연결 권한을 모두 검사합니다. | 필요한 권한이 없을 때 요청창이 반복되지 않음 |
-| Android 13 이상 | 앱 자체 알림 표시 권한과 네이버지도 알림 읽기 권한을 구분합니다. 포그라운드 서비스 알림은 계속 생성합니다. [알림 권한 문서](https://developer.android.com/develop/ui/compose/notifications/notification-permission) | BLE 권한이 있으면 앱 자체 알림 표시를 거절해도 연결 시작 가능 |
+| 속도가 빠르게 바뀐 뒤 멈춤 | 최근 두 수신 간격과 화면 표시 시점을 반영하고 정수 반올림 규칙 통일 | 700/300ms 교대 가속에서 직전과 같은 숫자를 그린 프레임이 94개 중 27개에서 2개로 감소 |
+| 간헐적 `--` | 응답 시각과 유효 속도 시각 분리 | 필드 누락으로 유효 기간이 늘어나지 않으며 1,999ms와 2,000ms 경계 통과 |
+| 배터리·온도·공기압 사라짐 | 주행 요청 사이에 기한이 가장 많이 지난 보조 항목 우선 | 정상 응답 3,740조건과 속도 필드가 없는 3,740조건에서 보조 조회 기준 충족 |
+| 연결 완료 후 데이터 없음 | 읽기·쓰기 핸들 확인 후 알림 등록, 성공 이벤트 대조 | 핸들 누락·등록 실패·중복 성공·종료 중 이벤트 모의 시험 통과 |
+| 내비 연결 대기와 거리 표시 | 권한 처리, 검색 타이머, 재시도, 단위와 쉼표 글리프 수정 | Android 단위 시험 5개 및 양쪽 패널·테마 렌더링 통과 |
 
-### 거리 단위 표시
+## 1. 속도 표시와 순간 누락
 
-[Android 파서](https://github.com/imjihwan/dev-work/blob/d5ccb52ec811c544dd7cc34f045d54d6390955b0/tesla-dashboard/naver-companion/app/src/main/java/dev/yldash/naver/NaverListener.java#L19-L38)는 한글 단위와 쉼표를 허용합니다. [계기판의 거리 표시](https://github.com/imjihwan/dev-work/blob/d5ccb52ec811c544dd7cc34f045d54d6390955b0/tesla-dashboard/lilygo/dashboard_render.h#L184-L191)에 쓰는 [font_detail](https://github.com/imjihwan/dev-work/blob/d5ccb52ec811c544dd7cc34f045d54d6390955b0/tesla-dashboard/lilygo/dashboard.yaml#L315-L319)에는 해당 글자가 없습니다. 생성한 글꼴로 시험한 결과 `300 m`는 정상이고 나머지 세 입력에서 `MISSING_GLYPH`가 발생했습니다.
+[속도 표시 코드](../lilygo/dashboard_render.h)에서 직전 응답 간격 하나로만 보간 시간을 정하면 짧은 간격 뒤에 긴 간격이 올 때 목표값에 너무 일찍 도달했다. 소수점이 정확히 0.5인 연속 값은 기존 출력 형식에서 짝수 쪽으로 반올림되어 같은 숫자와 두 칸 점프가 번갈아 나타날 수도 있었다.
 
-전송 전에 한글 단위를 `m`, `km`로 통일하고 거리 글꼴에 쉼표를 추가합니다. 아래 표기를 모두 렌더링해 글자 누락과 잘림이 없는지 검사합니다.
+- 최근 두 수신 간격 중 긴 쪽을 사용한다. 서로 다르면 10% 여유를 두고 보간 시간을 500~750ms로 제한한다. 화면이 늦게 갱신되면 최대 150ms까지 수신 시각을 반영한다.
+- 화면에 보이는 속도보다 새 속도가 5km/h 이상 낮으면 350ms 안에 따라간다. 0을 받으면 즉시 표시한다. 수신값보다 앞선 속도를 추정하지 않는다.
+- [주행 응답 처리](../lilygo/components/tesla_ble_vehicle/tesla_ble_vehicle.cpp)에서 속도 필드가 없으면 직전 정상값의 시각을 유지한다. 주차 P단에서 속도가 빠진 경우 직전 양수는 지운다. 비정상 값, 연결 해제, 정상 속도가 마지막으로 수신된 뒤 2초 이상 경과한 경우에는 `--`를 표시한다.
+- 주차 중에는 속도가 없어도 최근 주행·배터리 응답으로 차량 연결을 확인할 수 있다. 키 거부 상태에서는 등록 완료 문구를 표시하지 않는다.
 
-| 수신 예시 | 권장 표시 |
+### 모의 가감속에서 얻은 수치
+
+[시뮬레이터](../lilygo/simulator/run.cpp)는 100ms마다 실제 숫자 글리프를 그린다. 초당 10km/h씩 증가하는 입력을 700ms와 300ms 간격으로 번갈아 전달하고 초기 구간 이후 94프레임을 비교했다. 정수 표시 결과를 직접 세어 **27회 → 2회**를 확인했다. 이 수치는 한 가지 교대 패턴에 해당한다.
+
+[별도 지연 시험](../lilygo/simulator/speed_profile.h)은 40개 시드로 각 60초 동안 초당 4km/h 가속과 6km/h 감속을 반복한다. 표의 입력 지연에 최소 500ms 조회 주기를 적용하고 5초마다 150~450ms를 더했다. 초기 1초를 제외하고 정수 속도가 바뀌는 간격이 400ms 이상인 횟수와 모의 기준 속도 대비 오차를 계산했다. 전송 계층과 별도로 표시 함수만 비교한 결과다.
+
+| 입력 지연 | 긴 간격 횟수 평균 | 최장 간격 | 평균 절대 오차 | 최대 절대 오차 |
+|---|---:|---:|---:|---:|
+| 150~300ms | 12.3 → 12.8 | 1.0 → 1.1초 | 2.73 → 2.62km/h | 6.14 → 5.57km/h |
+| 350~550ms | 14.5 → 12.5 | 1.1 → 1.1초 | 2.79 → 2.74km/h | 6.34 → 5.74km/h |
+| 500~800ms | 28.6 → 14.5 | 1.5 → 1.4초 | 3.29 → 3.42km/h | 7.64 → 7.04km/h |
+
+**남는 한계**가 있다. 빠른 구간에서는 긴 간격이 평균 0.5회 늘었다. 느린 구간에서는 긴 간격이 줄면서 평균 절대 오차가 0.13km/h 늘었다. 보간 상한을 더 늘리는 안은 감속 표시 지연 때문에 채택하지 않았다. 750ms보다 응답이 더 늦으면 정수 표시가 멈출 수 있다. 차량의 기본 계기판을 기준으로 확인한다.
+
+## 2. 배터리와 상태 조회가 끊기는 조건
+
+기존 코드는 표시 갱신과 별개로 주행 조회를 약 500ms마다 시도했다. 100ms 간격으로 실행하고 주행 응답을 500ms, 보조 응답을 100ms로 설정하면 180초 동안 주행 360회, 상태·배터리·온도·공기압은 각각 0회였다. 대기열이 빌 때마다 이미 다음 주행 요청을 보낼 시점이었다.
+
+처음 검토한 두 줄 수정안은 기본 10조건을 통과했지만 확대 시험 325조건 중 8개에서 실패했다. 예를 들어 120ms 주기, 주행 990ms, 보조 750ms에서는 차량 상태만 34회 호출되고 다른 보조 항목은 0회였다. 고정 우선순위 문제도 함께 고쳐야 했다.
+
+[최종 폴링 정책](../lilygo/components/tesla_ble_vehicle/dashboard_poll_policy.h)은 주행 요청 사이 보조 요청을 하나로 제한한다. 보조 조회 기한을 비교하고 마지막 차량 상태 요청에서 8초가 지나면 다음 기회를 우선 배정한다. 일반 모형의 상태 요청 간격은 약 5~10초였다. 주행 수신 직후 60ms 이내를 우선하고, 지연이 누적되면 대기 조건을 단계적으로 완화한다. 차량 수면이 확인되고 속도가 이미 만료된 경우에는 깨어남 감지를 위해 상태 조회를 서두른다. 주차 시 조회를 끄거나 차량을 강제로 깨우는 동작은 추가하지 않았다.
+
+### C++ 재현 시험
+
+[실제 정책을 호출하는 시험](../lilygo/simulator/test_polling.cpp)은 180초씩 2,740개 고정 조건과 1,000개 가변 조건을 실행한다. 실행 주기는 100~140ms, 주행 지연은 100~1,000ms, 보조 지연은 100~800ms 범위다. 주행은 수신 간격, 보조는 요청 간격을 측정했다. 경계값을 응답으로 처리한 모형과 실제 응답 제한 시간 분기 시험을 분리했다.
+
+| 지표 | 기준 | 최댓값 |
+|---|---:|---:|
+| 주행 응답 간격 | 2,000ms 미만 | 1,980ms |
+| 차량 상태 요청 간격 | 10,000ms 이하 | 9,880ms |
+| 배터리·선택한 온도·공기압 요청 간격 | 65,000ms 미만 | 37,800ms |
+
+동일한 3,740조건에서 주행 응답에 속도 필드가 없는 경우도 보조 요청 기준을 모두 충족했다. 별도 수면 시험에서 상태 요청은 5초 간격으로 유지됐다. 요청 횟수만으로 실차 수신이나 배터리 소모를 판단할 수 없다.
+
+### 범위를 넘긴 스트레스 시험
+
+| 추가 조건 | 180초 중 한 번 이상 주행 수신 공백이 2초 이상이었던 시험 | 보조 기준 이탈 |
+|---|---:|---:|
+| 100~140ms 주기, 주행 응답 5% 유실 | 293 / 300 | 0 / 300 |
+| 100~180ms 주기, 유실 없음 | 2 / 300 | 0 / 300 |
+| 100~250ms 주기, 유실 없음 | 10 / 300 | 1 / 300 |
+
+일반 시험에서 남은 여유는 최소 20ms다. **실제 통신이 끊기면 `--`가 여전히 나올 수 있다.** 신호가 사라진 동안 마지막 속도를 계속 보여 주는 방식은 적용하지 않았다.
+
+## 3. BLE 연결, VIN, 내비 앱
+
+| 영역 | 적용한 변경 | 남는 확인 사항 |
+|---|---|---|
+| 차량 BLE | 두 특성의 유효한 핸들을 모두 확보한 후 ESPHome의 알림 등록 함수를 사용한다. 등록 중인 핸들의 성공 이벤트만 처리한다. | 알림 등록 이벤트에는 연결 ID가 없어 핸들을 재사용하는 재연결 직후의 지연 이벤트를 완전히 구분할 수 없다. |
+| 재연결 | 실패 시 연결 설정 중 상태를 유지하여 기존 재연결 정책의 감지 대상이 된다. 20초 유예와 60초 재발동 대기를 시험했다. | 기존에도 인증 정체 시 세션을 초기화할 수 있었다. 영구 정지로 단정하지 않는다. |
+| VIN·로그 | 17자리 대문자·숫자와 제외 문자 검사, 예시 VIN 컴파일 차단, `!secret` 직접 참조, 광고 이름 한 번 계산, 빈 이름 거부, 원시 데이터 가공과 터치 로그 축소 | 로컬 생성 C++와 바이너리에는 차량 정보가 포함될 수 있다. 빌드 산출물과 기기 백업을 공개하지 않는다. |
+| Android 권한 | 8~11은 위치, 12 이상은 검색·연결 권한을 모두 확인한다. 13 이상에서 앱 자체 알림이 거절돼도 포그라운드 서비스 알림을 생성하고 연결을 시작한다. | 네이버지도 알림 읽기 권한은 별도다. [Bluetooth 권한](https://developer.android.com/develop/connectivity/bluetooth/bt-permissions)과 [알림 권한](https://developer.android.com/develop/ui/views/notifications/notification-permission)을 참고한다. |
+| Android 재검색 | 이전 스캔의 타이머와 콜백을 무효화한다. 첫 시도 이후 균형 모드로 전환하고 재시도 대기를 3~60초로 늘린다. 사용자가 다시 시작할 수 있다. | 전원 복귀·권한 회수·백그라운드 동작을 휴대폰에서 확인해야 한다. |
+| 내비 표시 | 최신 안내 우선, 알림 문구 재확인, 리소스 아이콘 재사용, 총 거리 원문 대체, 한글 단위 정규화와 쉼표 추가 | `300미터`, `1.5킬로미터`, `1,200 m`를 시험했다. 기종별 추가 알림 필드 제공 여부는 미확인이다. |
+
+### 네이버지도에서 계기판으로 전달되는 정보
+
+[알림 해석과 전송 형식](../naver-companion/app/src/main/java/dev/yldash/naver/NaverListener.java)과 [보드 수신부](../lilygo/nav_bridge.h)를 대조했다. 다음 안내 지점까지의 거리, 도로명, 방향 아이콘, 목적지까지 남은 거리·시간과 도착 예정 시각을 지원한다. 남은 시간과 도착 시각이 모두 있으면 분 단위로 번갈아 표시한다. **단속카메라·제한속도·경고음 전용 데이터는 없다.** 알림이 제공하지 않는 필드는 표시되지 않을 수 있다.
+
+컴파일한 Java 인코더가 모의 입력으로 생성한 45바이트 안내 패킷이 C++ 시험 데이터와 일치했다. 안내 패킷과 방향 아이콘을 나눠 전송하면서 700/300ms 교대 속도 입력을 주었다. 내비가 있는 화면과 없는 화면의 중앙 속도 영역이 101프레임 모두 픽셀 단위로 일치했다. 안내만 계속 들어올 때 속도는 정상적으로 만료됐다. 화면 구성 시험으로 실제 BLE 전파 간섭이나 렌더링 소요 시간은 측정할 수 없다.
+
+## 4. 검증 기록과 실차 점검
+
+- Windows에서 ESPHome 2026.9.1과 ESP-IDF 5.5.5로 시험용 VIN을 사용해 ESP32-S3 펌웨어를 컴파일했다. RAM 35.8%, 앱 파티션 34.3%를 사용했다.
+- 자동 시험 스크립트 7개를 통과했다. Zig 0.14.1로 호스트 시험을 실행했다. 화면 기본 48장면에서 글자 겹침·잘림이 없었고 터치 경계 29건과 속도 전환, 내비 양쪽 패널·테마 검사를 통과했다.
+- JDK 17, Gradle 8.7, Android SDK 35로 디버그 APK 빌드와 JUnit 5개를 통과했다. Android Lint 결과는 오류 0개, 경고 6개다. API 분기, 앱 아이콘, 백업 규칙, 문구 구성 관련 경고가 남았다. 위치 서비스 유형은 API 29~30에서만 사용하므로 서비스 선언에 한정해 `ForegroundServicePermission` 검사를 예외 처리했다.
+- 실제 기기 플래시, 차량 키 등록·삭제, 휴대폰 설치, 주행·주차 시험은 수행하지 않았다.
+
+**간헐적 `--`를 구분하는 방법**은 아래와 같다. 주행 중 기기를 조작하지 말고 기록은 정차 후 확인한다. 로그에 VIN이나 키, 목적지를 추가로 남길 필요는 없다.
+
+| 로그 | 확인할 내용 |
 |---|---|
-| `300 m` | `300 m` |
-| `300미터` | `300 m` |
-| `1.5킬로미터` | `1.5 km` |
-| `1,200 m` | `1,200 m` |
+| `Dashboard scheduler`의 `max` | 100회 구간의 최대 실행 간격이 140ms를 자주 넘는지 확인한다. |
+| `Drive health`의 `max_gap_ms`, `request_ms` | 응답 간 최대 공백과 요청부터 응답까지의 최소·최대 시간을 함께 본다. 요청 시간에는 대기열 지연도 들어갈 수 있다. |
+| `missing_speed`, `P`, `D`, `invalid_speed` | 누계 증가분으로 속도 필드 생략과 비정상 값을 구분한다. P·D가 없는 응답도 전체 누계에 들어간다. |
+| `Health`의 `linked`, `pending`, `speed_age_ms` | 연결 해제, 대기열 정체, 마지막 유효 속도 경과 시간을 구분한다. 유효 시각이 없는 경우 나이 값은 `4294967295`다. |
 
-## 6. LILYGO 단독 지원 전환 완료
+## 5. 별도 검증이 필요한 결정
 
-[지원 종료 커밋 d5ccb52](https://github.com/imjihwan/dev-work/commit/d5ccb52ec811c544dd7cc34f045d54d6390955b0)에서 AMOLED 관련 파일 99개와 화면 이미지 1개를 삭제했습니다. [저장소 소개](https://github.com/imjihwan/dev-work/blob/d5ccb52ec811c544dd7cc34f045d54d6390955b0/README.md#L18-L21)와 [프로젝트 설치 안내](https://github.com/imjihwan/dev-work/blob/d5ccb52ec811c544dd7cc34f045d54d6390955b0/tesla-dashboard/README.md#L1-L60)도 LILYGO 기준으로 정리됐습니다.
-
-검토 당시 커밋인 [6dc9ec8](https://github.com/imjihwan/dev-work/tree/6dc9ec88bb3d761db43920f05766b6aa71c1591b/tesla-dashboard)과 비교해 LILYGO 펌웨어와 Android 앱 소스가 동일함을 확인했습니다. 다음 배포 전에는 새 체크아웃에서 LILYGO 빌드와 Android 앱 연동을 확인합니다.
-
-## 7. 검증 기록과 재현 방법
-
-| 구분 | 이번 검토에서 확인한 범위 |
-|---|---|
-| 설정과 소스 생성 | ESPHome 2026.9.1, 예시 VIN으로 설정 검사와 C++ 생성 통과 |
-| 기존 자동 테스트 | 응답 기한·컴포넌트·폴링·전송 테스트 4개 통과 |
-| 기존 화면 시뮬레이터 | 기본 48장면에서 텍스트 잘림·겹침 없음 |
-| 추가 시험 | 지연 10조건, 쓰기 특성 누락, VIN 출력·길이, 거리 글꼴 검사 |
-| 미검증 | 전체 펌웨어 컴파일과 플래시, 실차 BLE·터치, APK 빌드 및 Android 단말 동작 |
-
-검토용 복사본에서 빌드 산출물 경로를 분리했고 프로젝트 지정 버전인 nanopb 0.4.9.1을 사용했습니다. 실차 VIN과 키는 사용하지 않았습니다.
-
-<details>
-<summary><strong>주행 지연 10조건을 기존 테스트에서 재현하는 코드</strong></summary>
-
-[lilygo/simulator/test_polling.py](https://github.com/imjihwan/dev-work/blob/d5ccb52ec811c544dd7cc34f045d54d6390955b0/tesla-dashboard/lilygo/simulator/test_polling.py#L28-L54)의 C++ 문자열에서 `int main(){` 바로 다음에 아래 코드를 넣습니다. 기존 모의 차량을 그대로 사용합니다. D는 주행, V는 차량 상태, C는 배터리, T는 외기온, P는 공기압입니다. `maxD`는 주행 요청 사이 최대 간격을 ms로 나타냅니다.
-
-```cpp
-bool passed = true;
-for (uint32_t delay : {100U, 300U, 400U, 401U, 450U, 500U, 550U, 600U, 601U, 700U}) {
-  TeslaBLEVehicle car;
-  car.dash_want_temperature = car.dash_want_tpms = true;
-  car.dash_drive_poll_at = car.dash_status_poll_at = car.dash_charge_poll_at = 1000;
-  car.dash_temp_poll_at = car.dash_tpms_poll_at = 1000;
-  auto &v = *car.vehicle_;
-  uint32_t ready = 0, last[5] = {1000, 1000, 1000, 1000, 1000}, gap[5] = {};
-  int n[5] = {};
-  for (tick = 1100; tick <= 181000; tick += 100) {
-    v.pending = tick < ready;
-    auto before = v.calls.size();
-    car.dashboard_update();
-    if (v.calls.size() == before) continue;
-    assert(!v.pending && v.calls.size() == before + 1);
-    auto i = std::string("DVCTP").find(v.calls.back());
-    assert(i < 5);
-    ++n[i];
-    gap[i] = std::max(gap[i], tick - last[i]);
-    last[i] = tick;
-    ready = tick + (i == 0 ? delay : 100U);
-  }
-  for (int i = 0; i < 5; ++i) gap[i] = std::max(gap[i], 181000U - last[i]);
-  bool ok = gap[0] < 2000 && n[1] > 0 && std::max({gap[2], gap[3], gap[4]}) < 65000;
-  std::fprintf(stderr, "%u ms: D=%d V=%d C=%d T=%d P=%d maxD=%u %s\n",
-      delay, n[0], n[1], n[2], n[3], n[4], gap[0], ok ? "PASS" : "FAIL");
-  passed &= ok;
-}
-assert(passed);
-```
-
-프로젝트 가상 환경과 LILYGO의 생성 파일이 준비된 상태에서 `tesla-dashboard` 폴더를 기준으로 실행합니다. 기존 테스트 후반부는 `C:/cyldash/src/main.cpp`도 검사합니다.
-
-```powershell
-.\.venv\Scripts\python.exe .\lilygo\simulator\test_polling.py
-```
-
-원본에서는 401·450·500·550·600ms가 실패하고 마지막 `assert(passed)`에서 종료됩니다. 2절 수정안을 적용한 임시 복사본에서는 10조건과 뒤따르는 기존 검사까지 통과했습니다.
-
-</details>
+1. **주차와 수면** — 보드 전원 유지와 분리 조건에서 하차 후 수면 진입 시각을 비교한다. 상태 메시지에는 기어가 없어 재개 신호 후보는 탑승·잠금 해제·문 열림이다. 이번에는 수면 전환 기록과 탑승·잠금 상태 계측을 추가했다.
+2. **차량 키와 저장 보호** — DRIVER 역할과 기존 키를 유지한다. 권한 축소는 별도 시험용 키로 필요한 값의 수신을 확인한 뒤 판단한다. NVS에 저장한 키의 기기별 암호화 상태는 확인하지 못했다. 보드 키를 재생성하면 기존 개인키가 교체될 수 있다. 별도 보드에서 CHARGING_MANAGER로 등록하고 속도·기어·배터리·공기압을 확인하기 전까지 기존 키를 삭제하지 않는다. [역할 안내](https://github.com/yoziru/esphome-tesla-ble/blob/8e8af845ef92b0fdc3646534587d06ddf0ebb963/README.md#L191-L196)와 [ESP-IDF NVS 암호화](https://docs.espressif.com/projects/esp-idf/en/stable/esp32s3/api-reference/storage/nvs_encryption.html)를 참고한다. eFuse 설정은 변경하지 않았다.
+3. **내비 상대 확인** — 현재 같은 서비스 UUID를 제공하는 기기를 구분하거나 승인한 휴대폰만 쓰도록 제한하는 절차가 없다. 송수신 양쪽의 등록·해제·재연결 방식과 호환성을 별도 설계해야 한다.
+4. **라이브러리와 빌드** — [tesla-ble v6.2.0](https://github.com/yoziru/tesla-ble/tree/a00f3872bf4ed166e1c81100ad33a072b126efa1)과 71개 파일을 비교했다. 줄바꿈을 제외하면 65개가 같다. 기존 `vehicle.h`, `vehicle.cpp`, `vehicle.options`, `vehicle.pb.h`, `vehicle.pb.c`에 VIN 경고를 수정한 `client.cpp`가 더해져 6개가 다르다. [v6.7.0](https://github.com/yoziru/tesla-ble/releases/tag/v6.7.0)으로의 갱신, 전체 빌드 자동화와 일부 모의 시험의 소스 문자열 추출 제거는 남아 있다.
+5. **휴대폰과 무선 부하** — 차량 연결 후에도 연속 검색은 다시 시작될 수 있다. 실제 주행 로그에서 내비를 켠 경우와 끈 경우의 요청 시간, 최대 갱신 간격과 누락 수를 비교한다. 알림 리스너 재연결, 서비스 종료 후 재시작과 제조사별 아이콘 형식도 기기에서 확인해야 한다.
