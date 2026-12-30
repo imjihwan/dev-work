@@ -118,9 +118,9 @@ inline Hit hit_test(int x, int y, bool settings, int tab) {
   }
   if (x >= 574 && y < 48) return {Action::CLOSE};
   if (tab >= 3) {
-    if (x < 112 && y < 45) return {Action::TAB, tab == 4 ? 3 : 1};
+    if (x < 118 && y < 45) return {Action::TAB, tab == 4 ? 3 : 1};
     if (tab == 3) {
-      if (x >= 440 && x < 566 && y < 45) return {Action::SCHEDULE};
+      if (x >= 437 && x < 558 && y < 47) return {Action::SCHEDULE};
       if (y >= 140 && x >= 128 && x < 620) return {Action::TAB, 4};
       for (int i = 0; i < 2; ++i) {
         int bx = 128 + i * 250;
@@ -132,7 +132,7 @@ inline Hit hit_test(int x, int y, bool settings, int tab) {
         }
       }
     } else if (tab == 4) {
-      if (y >= 130 && x >= 240 && x < 530) return {Action::CLOCK_SAVE};
+      if (y >= 130 && x >= 210 && x < 500) return {Action::CLOCK_SAVE};
       if (y >= 55 && y < 110) {
         if (x >= 160 && x < 210) return {Action::CLOCK_HOUR, -1};
         if (x >= 290 && x < 340) return {Action::CLOCK_HOUR, 1};
@@ -182,26 +182,54 @@ inline void schedule_view(Display& d, Fonts f, int theme, int tab, bool enabled,
                           int nightlight, int clock_minute, bool vehicle, int edit_minute) {
   auto p = palette(theme);
   d.fill(p.bg);
-  rounded(d,12,9,96,34,9,p.surface,p.bg);center(d,60,19,f.caption,p.text,p.surface,"< 뒤로");
-  text(d,128,17,f.heading,p.text,p.bg,tab==3?"시간대 밝기":"현재 시각");
+  d.filled_rectangle(0,0,118,180,p.surface);
+  for(int n:{0,1}){
+    d.line(23+n,24,29+n,18,p.accent);
+    d.line(23+n,24,29+n,30,p.accent);
+  }
+  text(d,43,16,f.body,p.text,p.surface,"뒤로");
+  text(d,135,14,f.heading,p.text,p.bg,tab==3?"시간대 밝기":"현재 시각");
   close_control(d,p);
-  auto button=[&](int x,int y,const char*s){rounded(d,x,y,48,38,9,p.surface,p.bg);center(d,x+24,y+9,f.heading,p.text,p.surface,s);};
+  auto button=[&](int x,int y,bool add){
+    rounded(d,x,y,48,38,9,p.card,p.bg);
+    d.filled_rectangle(x+16,y+18,16,2,p.text);
+    if(add)d.filled_rectangle(x+23,y+11,2,16,p.text);
+  };
   if(tab==3){
-    rounded(d,440,9,126,34,9,enabled?p.tint:p.surface,p.bg);center(d,503,19,f.caption,enabled?p.accent:p.secondary,enabled?p.tint:p.surface,enabled?"자동 ON":"자동 OFF");
-    for(int i=0;i<2;++i){int bx=128+i*250,v=i?night:day;button(bx,51,"-");button(bx+192,51,"+");
-      char s[40];snprintf(s,sizeof(s),"%s %02d:%02d",i?"밤":"낮",v/60,v%60);center(d,bx+120,63,f.caption,p.text,p.bg,s);
-      button(bx,96,"-");button(bx+192,96,"+");number(d,bx+120,105,f.heading,p.text,p.bg,"%d%%",i?nightlight:daylight);
+    rounded(d,440,6,115,38,9,enabled?p.tint:p.card,p.bg);
+    center(d,497,17,f.body,enabled?p.accent:p.secondary,enabled?p.tint:p.card,enabled?"자동 ON":"자동 OFF");
+    text(d,22,60,f.body,p.secondary,p.surface,"시작 시각");
+    text(d,22,105,f.body,p.secondary,p.surface,"밝기");
+    for(int i=0;i<2;++i) {
+      int bx=128+i*250,v=i?night:day;
+      button(bx,51,false);
+      button(bx+192,51,true);
+      char label[40];
+      snprintf(label,sizeof(label),"%s %02d:%02d",i?"밤":"낮",v/60,v%60);
+      center(d,bx+120,62,f.body,p.text,p.bg,label);
+      button(bx,96,false);
+      button(bx+192,96,true);
+      number(d,bx+120,106,f.heading,p.text,p.bg,"%d%%",i?nightlight:daylight);
     }
-    rounded(d,128,141,490,31,8,p.surface,p.bg);
-    char s[96];if(clock_minute<0)snprintf(s,sizeof(s),"시각 없음 · 수동 밝기 사용 · 시각 설정 >");
-    else snprintf(s,sizeof(s),"%02d:%02d KST · %s · 시각 설정 >",clock_minute/60,clock_minute%60,vehicle?"차량 시각":"수동 시각");
-    center(d,373,149,f.caption,p.secondary,p.surface,s);
+    rounded(d,128,140,490,36,8,p.card,p.bg);
+    char label[96];
+    if(clock_minute<0)snprintf(label,sizeof(label),"시각 없음 · 수동 밝기 사용");
+    else snprintf(label,sizeof(label),"%02d:%02d KST · %s",clock_minute/60,clock_minute%60,vehicle?"차량 시각":"수동 시각");
+    text(d,148,150,f.body,p.secondary,p.card,label);
+    text(d,515,150,f.body,p.accent,p.card,"시각 설정");
+    d.line(595,152,600,157,p.accent);
+    d.line(595,162,600,157,p.accent);
   }else{
-    button(160,61,"-");button(290,61,"+");button(370,61,"-");button(500,61,"+");
-    number(d,249,68,f.heading,p.text,p.bg,"%02d",edit_minute/60);number(d,459,68,f.heading,p.text,p.bg,"%02d",edit_minute%60);
-    center(d,355,69,f.heading,p.secondary,p.bg,":");
-    center(d,355,110,f.caption,p.secondary,p.bg,"한국 시각 · 전원 차단 후 다시 설정");
-    rounded(d,240,137,290,35,9,p.accent,p.bg);center(d,385,148,f.caption,p.white,p.accent,"시각 적용");
+    button(160,61,false);
+    button(290,61,true);
+    button(370,61,false);
+    button(500,61,true);
+    number(d,249,68,f.detail,p.text,p.bg,"%02d",edit_minute/60);
+    number(d,459,68,f.detail,p.text,p.bg,"%02d",edit_minute%60);
+    for(int y:{75,84})rounded(d,352,y,4,4,2,p.accent,p.bg);
+    center(d,355,111,f.caption,p.secondary,p.bg,"한국 시각 · 전원 차단 후 다시 설정");
+    rounded(d,210,135,290,40,9,p.accent,p.bg);
+    center(d,355,147,f.body,p.white,p.accent,"시각 적용");
   }
 }
 // Signed visual scale only. Match the existing power panel limits and erase
@@ -339,7 +367,10 @@ inline void phone_navigation(Display&d,int cx,Fonts f,Palette p,uint32_t now){
       }
       else if(nav.icon){for(int yy=0;yy<48;++yy)for(int xx=0;xx<48;++xx){int bit=yy*48+xx;if(nav.pixels[bit/8]&(1<<(7-bit%8)))d.filled_rectangle(cx-36+xx*3/2,31+yy*3/2,2,2,p.accent);}}
       else center(d,cx,57,f.heading,p.accent,p.bg,"NAVER");
-      center(d,cx,108,f.detail,p.text,p.bg,fit(d,f.detail,nav.distance,144).c_str());
+      int dx,dy,dw,dh;
+      d.get_text_bounds(0,0,nav.distance.c_str(),f.detail,TextAlign::TOP_LEFT,&dx,&dy,&dw,&dh);
+      Font *distance_font=dw<=142?f.detail:f.heading;
+      center(d,cx,dw<=142?108:113,distance_font,p.text,p.bg,fit(d,distance_font,nav.distance,144).c_str());
       center(d,cx,10,f.body,p.text,p.bg,fit(d,f.body,nav.road,144).c_str());
       std::string trip=nav.total;
       std::string time=trip_time(nav,now);
@@ -729,7 +760,7 @@ inline void render(Display&d,Vehicle*car,Fonts f,int left,int right,int mode,boo
                        : car->dash_key_rejected     ? "키카드를 준비한 뒤 등록해 주세요."
                        : car->dash_pair_result == 3 ? "키카드를 준비한 뒤 다시 등록해 주세요."
                                                     : "전원을 켜면 등록된 차량에 자동 연결됩니다.";
-    text(d, 191, 94, f.caption, p.secondary, p.card, fit(d, f.caption, help, 410).c_str());
+    text(d, 191, 91, f.body, p.secondary, p.card, fit(d, f.body, help, 410).c_str());
     bool disabled = !linked || moving || pending || cooldown;
     rounded(d, 135, 128, 489, 42, 10, disabled ? p.surface : p.accent, p.bg);
     if (cooldown && !moving)

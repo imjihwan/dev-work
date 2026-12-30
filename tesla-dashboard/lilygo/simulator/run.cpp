@@ -58,6 +58,7 @@ int main(int argc,char**argv){
   check(390,110,true,3,Action::NIGHT_LEVEL,-1);check(600,110,true,3,Action::NIGHT_LEVEL,1);
   check(350,153,true,3,Action::TAB,4);check(180,80,true,4,Action::CLOCK_HOUR,-1);
   check(525,80,true,4,Action::CLOCK_MINUTE,1);check(380,150,true,4,Action::CLOCK_SAVE);
+  check(210,160,true,4,Action::CLOCK_SAVE);check(501,160,true,4,Action::NONE);
   for(int theme=0;theme<2;++theme)for(int state=0;state<3;++state){
     Display d;schedule_view(d,f,theme,state==2?4:3,state!=0,420,1140,100,30,state==0?-1:1350,state==1,1350);
     std::string name="schedule-"+std::to_string(theme)+"-"+std::to_string(state);d.save(out+"/"+name+".ppm");
@@ -153,7 +154,7 @@ int main(int argc,char**argv){
       d.save(out+"/nav-smooth-"+std::to_string(theme)+"-"+std::to_string(side)+".ppm");
     }
     {TeslaBLEVehicle car;Display d;render(d,&car,f,3,1,0,false,0,0,0,2,0);assert(!has(d,"300 m"));assert(!has(d,"14 km · 16분"));assert(!has(d,"12:23"));}
-    for (auto value : {"1.5 km", "1,200 m"}) {
+    for (auto value : {"1.5 km", "1,200 m", "1,234.5 km"}) {
       nav_bridge::state.distance = value;
       for(int theme=0;theme<2;++theme)for(int side=0;side<2;++side) {
         TeslaBLEVehicle car;
