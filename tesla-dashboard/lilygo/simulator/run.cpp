@@ -94,6 +94,17 @@ int main(int argc,char**argv){
       d.save(out+"/nav-smooth-"+std::to_string(theme)+"-"+std::to_string(side)+".ppm");
     }
     {TeslaBLEVehicle car;Display d;render(d,&car,f,3,1,0,false,0,0,0,2,0);assert(!has(d,"300 m"));assert(!has(d,"14 km · 16분"));assert(!has(d,"12:23"));}
+    for (auto value : {"1.5 km", "1,200 m"}) {
+      nav_bridge::state.distance = value;
+      for(int theme=0;theme<2;++theme)for(int side=0;side<2;++side) {
+        TeslaBLEVehicle car;
+        Display d;
+        render(d,&car,f,side?1:4,side?4:1,0,false,0,0,theme,2,0);
+        assert(has(d,value));
+        for(auto &t:d.texts)assert(!t.clipped);
+      }
+    }
+    nav_bridge::state.distance = "300 m";
     nav_bridge::state.received=88000;
     {TeslaBLEVehicle car;Display d;render(d,&car,f,4,1,0,false,0,0,0,2,0);assert(!has(d,"300 m"));assert(has(d,car.dash_destination));}
     assert(nav_bridge::receiver.receive(meta.data(),meta.size(),100000));

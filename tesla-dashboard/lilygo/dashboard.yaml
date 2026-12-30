@@ -313,7 +313,7 @@ font:
     id: font_detail
     size: 32
     bpp: 4
-    glyphs: " -.0123456789%kmh/W°C분"
+    glyphs: " ,-.0123456789%kmh/W°C분"
 
 display:
   - platform: mipi_spi

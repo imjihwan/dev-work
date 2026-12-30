@@ -7,9 +7,10 @@
  <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
  <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE"/>
+ <queries><package android:name="com.nhn.android.nmap"/></queries>
  <application android:theme="@android:style/Theme.Material.NoActionBar" android:label="계기판 네이버 연결" android:allowBackup="false">
   <activity android:name=".MainActivity" android:exported="true"><intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter></activity>
-  <service android:name=".BridgeService" android:exported="false" android:foregroundServiceType="connectedDevice"/>
+  <service android:name=".BridgeService" android:exported="false" android:foregroundServiceType="connectedDevice|location"/>
   <service android:name=".NaverListener" android:label="네이버지도 안내 읽기" android:exported="false" android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
    <intent-filter><action android:name="android.service.notification.NotificationListenerService"/></intent-filter>
   </service>
