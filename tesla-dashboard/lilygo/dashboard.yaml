@@ -67,6 +67,8 @@ esp32_ble_tracker:
     active: true
     interval: 320ms
     window: 160ms
+    # Keep discovery fast until a BLE client connects. The tracker restores it on disconnect.
+    connection_scan_window: 20ms
   on_ble_advertise:
     then:
       - lambda: |-
@@ -163,8 +165,8 @@ touchscreen:
             break;
           case Action::CONNECT: {
             const bool moving = id(car).dash_speed_at && millis() - id(car).dash_speed_at < 2000 && id(car).dash_speed > 0;
-            if (!id(car).is_connected()) id(car_scanner).start_scan();
-            else if (!moving && (!id(pair_notice) || millis() - id(pair_notice) > 60000)) {
+            // Continuous discovery belongs to ESPHome even during a pending connection.
+            if (id(car).is_connected() && !moving && (!id(pair_notice) || millis() - id(pair_notice) > 60000)) {
               id(pair_notice) = millis();
               id(car).start_pairing();
             }
