@@ -411,7 +411,15 @@ inline void parked_car(Display& d, Palette p) {
       }
       const float dx = (x - yl::width * .5f) / (yl::width * .5f);
       const float dy = day ? (y - 89.f + 7 * dx) / 10.f : (y - 66.f) / 36.f;
-      const float weight = std::max(0.f, 1.f - dx * dx - dy * dy);
+      float weight = std::max(0.f, 1.f - dx * dx - dy * dy);
+      if (!day && y > 70) {
+        // Carry the reflection under both tires, following the perspective
+        // of the contact line without brightening the black bodywork.
+        const float floor_y = (y - 88.f + 7.f * dx) / 13.f;
+        const float floor = std::max(0.f, 1.f - 1.35f * dx * dx * dx * dx) * (1.f - floor_y * floor_y);
+        const float fade = std::min(1.f, (yl::height + 3 - y) * .25f);
+        weight = std::max(weight, .78f * floor * fade);
+      }
       if (!id && !weight) continue;
       const Color base = blend(p.bg, day ? Color(82, 95, 110) : Color(48, 68, 93), weight);
       d.draw_pixel_at(left + x, top + y, id ? blend(base, ink, rgba[3] / 255.f) : base);

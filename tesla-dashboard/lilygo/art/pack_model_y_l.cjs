@@ -12,7 +12,10 @@ async function pack() {
   const colors = [[0, 0, 0, 0]];
   const pixels = [];
   for (let i = 0; i < data.length; i += 4) {
-    const key = data[i + 3] === 0 ? 0 : data.readUInt32BE(i);
+    // Quantization leaves most body pixels at alpha 252–254. Round the
+    // endpoints so only genuine edge pixels require blending on the board.
+    if (data[i + 3] >= 250) data[i + 3] = 255;
+    const key = data[i + 3] <= 3 ? 0 : data.readUInt32BE(i);
     if (!lookup.has(key)) {
       lookup.set(key, colors.length);
       colors.push(Array.from(data.subarray(i, i + 4)));
