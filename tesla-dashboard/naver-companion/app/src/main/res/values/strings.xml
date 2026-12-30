@@ -1,3 +1,15 @@
 <resources>
-    <string name="bridge_status">%1$s\n\n%2$s</string>
+    <string name="device" translatable="false">LILYGO</string>
+    <string name="dashboard_heading">계기판과 네이버지도</string>
+    <string name="dashboard_link">블루투스 연결</string>
+    <string name="route">네이버지도 안내</string>
+    <string name="notification_settings">알림 접근 설정</string>
+    <string name="notification_access">네이버지도 알림 접근 허용</string>
+    <string name="connected">계기판 연결됨</string>
+    <string name="start_dashboard">계기판 연결 시작</string>
+    <string name="search_again">계기판 다시 검색</string>
+    <string name="open_maps">네이버지도 열기</string>
+    <string name="stop_dashboard">연결 중지</string>
+    <string name="permissions">앱 권한 설정</string>
+    <string name="bridge_help">길안내를 시작하면 다음 회전과 도착 정보를 계기판으로 보냅니다. 단속카메라 알림은 지원하지 않습니다.</string>
 </resources>
