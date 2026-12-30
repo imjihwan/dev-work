@@ -55,17 +55,45 @@ const {chromium}=require('playwright'),path=require('path'),{pathToFileURL}=requ
   // Pictures decode, move, and survive radio news.
   await p.waitForFunction(()=>{const v=root.querySelector('video');return v.readyState>=2&&!v.paused&&v.currentTime>.1},null,{timeout:6000})
   await p.evaluate(()=>window.kept=root.querySelector('video'))
-  await put({lowWater:true});assert(await p.locator('.nextHint.attention').isVisible())
+  await put({stage:65});assert(await p.evaluate(()=>window.kept===root.querySelector('video')))
   await put({busy:true});assert.equal(await p.locator('[data-do=prepare]').count(),0);await put({online:false})
   assert(await p.evaluate(()=>window.kept===root.querySelector('video')&&!window.kept.paused))
   await put({});await tap('back');assert(await p.locator('.catalog').isVisible())
   // Regulars go straight to the machine from the first page.
   await start(hot);await p.waitForTimeout(460);await tap('prepare');assert.deepEqual(await sent(),['prep']);await p.close()
  })(),(async()=>{
-  const {p,put,start,tap,name}=await open(492,788)
+  const {p,put,start,tap,name,sent}=await open(492,788)
+  // The office tank check is universal. A refill replaces only this step.
+  await put({directFeed:true});await start(hot)
+  assert.equal(await name(),'물통 확인하기')
+  assert.equal(await p.locator('.stepDots i').count(),5)
+  assert.equal(await p.locator('.stepDots i:first-child.on').count(),1)
+  assert.equal(await p.locator('video').getAttribute('data-clip'),'water')
+  await put({directFeed:true,stage:12,lowWater:true})
+  assert.equal(await name(),'물 보충하기')
+  assert.equal(await p.locator('video').getAttribute('data-clip'),'no-water')
+  await p.waitForFunction(()=>root.querySelector('video').currentTime>0)
+  assert.match(await p.locator('.nextHint').innerText(),/수위/)
+  assert.doesNotMatch(await p.locator('main').innerText(),/직수/)
+  await put({directFeed:true,stage:12,lowWater:false})
+  assert.equal(await name(),'물통 확인하기')
+  assert.equal(await p.locator('.nextHint.attention').count(),0)
+  await tap('step:1')
+  await put({lowWater:true})
+  assert.equal(await name(),'필터 끼우기')
+  assert.match(await p.locator('.nextHint').innerText(),/물통에 물을 보충/)
+  await put({lowWater:false})
+  assert.equal(await name(),'필터 끼우기')
+  assert.equal(await p.locator('.nextHint.attention').count(),0)
+  assert.deepEqual(await sent(),[])
   // Grinding shows the dripper; the first water report brings the dial back.
-  const brew=x=>put({phase:8,token:3,selected:hot,stage:34,elapsed:-1,grams:-1,...x})
+  const brew=x=>put({phase:8,token:3,selected:hot,stage:34,grinder:1,elapsed:-1,grams:-1,...x})
   await brew({});assert.equal(await p.locator('.dial.grinding video').getAttribute('data-clip'),'grind')
+  await brew({stage:30,age:0,grinder:0,lowWater:true})
+  assert.match(await p.locator('.brewHint.attention').innerText(),/수위/)
+  await brew({stage:30,age:0,elapsed:0})
+  assert.equal(await p.locator('.dial.needsHelp span').innerText(),'본체 확인 필요')
+  await brew({})
   await p.evaluate(()=>window.grindClip=root.querySelector('.dial video'))
   await brew({quiet:true});assert(await p.evaluate(()=>!window.grindClip.hasAttribute('src')));assert.equal(await p.locator('.dial video').count(),0);assert(await p.locator('.dial.needsHelp').isVisible())
   await brew({});assert.equal(await p.locator('.dial video').count(),1)
@@ -104,10 +132,13 @@ const {chromium}=require('playwright'),path=require('path'),{pathToFileURL}=requ
   await hit(next);await p.clock.runFor(105);await hit(next);await p.clock.runFor(50)
   assert.equal(await p.evaluate(()=>prepStep),1)
   let token=100
-  for(const [fault,txt] of [[40517,'원두와 투입구'],[8203,'분쇄기 점검'],[8204,'물 주입'],[81,'물통 확인'],[0,'물통 확인'],[15,'원두 부족 확인하기'],[12,'직수 연결']]){
+  for(const [fault,txt] of [[40517,'원두와 투입구'],[8203,'분쇄기 점검'],[8204,'물 주입'],[81,'물통 확인'],[0,'물통 확인'],[15,'원두 부족 확인하기'],[12,'물통 확인']]){
    const directFeed=fault===12
    await put({...last,token:++token,phase:12,selected:ice,reason:'확인',cancelled:!fault,fault,directFeed})
-   if(directFeed)assert.equal(await p.locator('video').count(),0)
+   if(directFeed){
+    assert.equal(await p.locator('video').getAttribute('data-clip'),'no-water')
+    assert.match(await p.locator('main').innerText(),/물통에 정수기 정수물/)
+   }
    const pos=await box('again')
    await hit(pos)
    await p.locator('[data-do=again]:disabled').waitFor({timeout:2000})
@@ -125,7 +156,7 @@ const {chromium}=require('playwright'),path=require('path'),{pathToFileURL}=requ
    }
    assert((await p.locator('main').innerText()).includes(txt),'resume '+fault)
    assert.equal(await p.evaluate(()=>prepStep),[15,40517,8203].includes(fault)?2:0)
-   if(directFeed)assert.equal(await p.locator('video').count(),0)
+   if(directFeed)assert.equal(await p.locator('video').getAttribute('data-clip'),'water')
    assert.deepEqual(await sent(),Array((token-100)/2).fill('dismiss'))
   }
   await p.clock.resume()

@@ -489,7 +489,11 @@ public class TestRadio {
   {
    Radio q=client();BluetoothGatt old=first(q);frame(q,old.rx,info);
    Studio m=q.machine;m.recipe=new Studio.Recipe();m.recipe.dose=15;m.recipe.pours=new int[][]{{180,93,30,2,0}};
-   m.enter(Studio.START);frame(q,old.rx,stateFrame(16));
+   m.recipe.grind=60;m.enter(Studio.START);frame(q,old.rx,stateFrame(34));
+   int[] changed={0};q.statusChanged=()->changed[0]++;
+   frame(q,old.rx,notification(40506,""));check(changed[0]==1&&m.grinder==Studio.GRINDING);
+   frame(q,old.rx,notification(40507,""));check(changed[0]==2&&m.grinder==Studio.GRIND_ENDED);
+   frame(q,old.rx,stateFrame(16));
    long start=m.pourAt;check(m.phase==Studio.RUN);
    q.cb.onConnectionStateChange(old,133,0);tick(q,2000);reappear(q,new BluetoothDevice(old.dev.address));
    BluetoothGatt next=first(q);frame(q,next.rx,stateFrame(16));check(m.phase==Studio.CHECK);

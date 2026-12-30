@@ -3,6 +3,24 @@ import java.util.*;
 import java.nio.file.*;
 public class Test implements Studio.Port {
  // The wait between pressing Start and the first sign of grinding.
+ static void motorSignals(){
+  Test t=new Test();Studio m=t.m;t.arm();t.step(400);m.start(m.serial);int n=t.writes.size();
+  t.notify(reply(40502),statusFrame(30));t.step(32000);
+  check(m.phase==Studio.RUN&&m.grinder==Studio.GRIND_PENDING&&m.pourAt<0);
+  t.notify(reply(40506),statusFrame(30));check(m.grinder==Studio.GRINDING&&m.pourAt<0);
+  t.notify(reply(40507),reply(40506));check(m.grinder==Studio.GRIND_ENDED&&m.pourAt<0);
+  t.step(5000);t.notify(reply(40510));check(m.pourAt==t.time&&t.writes.size()==n);
+  m.status(36);t.arm();check(m.grinder==Studio.GRIND_PENDING);
+  t.step(400);m.start(m.serial);t.step(25001);check(m.phase==Studio.CHECK);
+  t.notify(reply(40506));check(m.phase==Studio.RUN&&m.grinder==Studio.GRINDING);
+  t.notify(reply(8203),reply(40506));check(m.fault==8203&&m.phase==Studio.CHECK);
+  t=new Test();m=t.m;t.arm();t.step(400);m.start(m.serial);m.cancel();n=t.writes.size();
+  t.notify(reply(40506),reply(40506));check(m.phase==Studio.STOP&&t.last()==4507&&t.writes.size()==n+1);
+  t=new Test();m=t.m;t.arm();t.step(400);m.start(m.serial);m.recipe.grind=0;
+  t.notify(reply(40506));check(m.phase==Studio.START&&m.grinder==Studio.GRIND_PENDING);
+  t.notify(reply(40510));check(m.pourAt==t.time&&m.phase==Studio.RUN);
+  System.out.println("PASS grinder preparation, motor, stop, fault, missing signals and first water");
+ }
  static void quietStart(){
   Test t=new Test();Studio m=t.m;
   t.arm();t.step(400);m.start(m.serial);int sent=t.writes.size();
@@ -92,9 +110,14 @@ public class Test implements Studio.Port {
   notify(reply(40522,(byte)0),statusFrame(12));check(m.lowWater()&&m.phase==8&&m.fault==0);
   notify(reply(40522,(byte)1),statusFrame(16));check(!m.lowWater()&&m.phase==8);
   m.status(36);check(m.phase==11);
-  arm();byte[] info=new byte[55];info[36]=1;notify(reply(40521,info),reply(40522,(byte)0));check(!m.lowWater());
-  m.status(12);check(m.fault==12&&m.reason.contains("직수")&&m.directFeed());m.status(1);
-  m.disconnected();check(m.directFeed());m.clear();check(!m.directFeed());m.confirmed=true;
+  arm();byte[] info=new byte[55];info[36]=1;
+  notify(reply(40521,info));check(!m.lowWater());
+  notify(reply(40522,(byte)0));check(m.lowWater());
+  notify(reply(40521,info));check(m.lowWater());
+  notify(reply(40522,(byte)1));check(!m.lowWater());
+  m.status(12);check(m.fault==12&&m.reason.contains("물통")&&m.lowWater());
+  notify(reply(40522,(byte)1));check(!m.lowWater()&&m.phase==Studio.CHECK);
+  m.status(1);m.disconnected();check(m.reason.contains("물통"));m.clear();m.confirmed=true;
   System.out.println("PASS beans, idling, gear, dose, water supply, refill, transient mid-pour warning, coalescing, recovery and late stop");
  }
  void brew(boolean auto){
@@ -132,8 +155,9 @@ public class Test implements Studio.Port {
    check(end==36?u.phase==Studio.DONE:u.phase==Studio.ERROR&&u.waterEnd&&u.fault==12&&u.reason.contains("물통"));
   }
   {
-   Test t=new Test();t.brew(false);t.m.waterFeed=1;t.m.status(12);t.m.status(65);
-   check(t.m.waterEnd&&t.m.directFeed()&&t.m.reason.contains("직수"));
+   Test t=new Test();t.brew(false);byte[] info=new byte[55];info[36]=1;
+   t.notify(reply(40521,info),reply(40522,(byte)0));t.m.status(65);
+   check(t.m.waterEnd&&t.m.reason.contains("물통"));
   }
   for(boolean timeout:new boolean[]{false,true}){
    Test t=new Test();t.arm();if(timeout)t.step(30000);else t.m.cancel();
@@ -270,7 +294,7 @@ public class Test implements Studio.Port {
   System.out.println("PASS recipes, modes, timing, short MTU, busy, silent, no replay, cancel, stop, timeout, completion");
  }
  public static void main(String[] args)throws Exception{
-  new Test().tests();quietStart();
+  new Test().tests();quietStart();motorSignals();
   if(args.length>0){
    List<String> lines=Files.readAllLines(Path.of(args[0]));int total=0;
    Test replay=new Test();byte[] homeReply=null;

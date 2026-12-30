@@ -54,6 +54,8 @@ const path=require('node:path'),fs=require('node:fs'),assert=require('node:asser
   await put(idx,7,{stage:31,elapsed:-1,grams:-1})
   assert(await p.locator('.dial b').isHidden())
   await put(idx,8,{stage:34,elapsed:-1,grams:-1})
+  assert.equal(await p.locator('.dial span').textContent(),'분쇄 준비 중')
+  await put(idx,8,{stage:34,grinder:1,elapsed:-1,grams:-1})
   assert(await p.locator('.dial b').isHidden())
   assert.equal(await p.locator('.dial span').textContent(),'분쇄 중')
   const fills=async grams=>{

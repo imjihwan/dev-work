@@ -179,7 +179,7 @@ function chart(r){
 let showChart=false
 function supplyHint(){
  if(s.stage===15)return '원두 부족 · 원두량과 투입구를 확인해 주세요'
- if(s.stage===12||s.lowWater)return s.directFeed?'직수 연결과 본체를 확인해 주세요':'물 부족 · 급수 상태를 확인해 주세요'
+ if(refillNeeded())return prepStep===0&&!showChart?'수위가 낮아요':'물통에 물을 보충해 주세요'
  if(s.stage===81)return '머신 본체의 경고를 확인해 주세요'
  return ''
 }
@@ -198,10 +198,15 @@ function review(){
 // Keep the dial and stop control mounted during scale updates.
 function running(r,p,patch=false){
  const w=water(r),g=s.grams,elapsed=s.elapsed,waiting=p===7||elapsed<0,valid=!waiting&&g>=0
- let text=p===7?'시작 확인 중':elapsed<0?(r.g?'분쇄 중':'주입 준비 중'):'추출 중'
+ const motor=p===8&&waiting&&!!r.g&&s.grinder===1
+ const setup=waiting&&!!r.g&&!motor&&s.grinder!==2
+ let text=!waiting?'추출 중':motor?'분쇄 중':setup?'분쇄 준비 중':'주입 준비 중'
  let acc=0,idx=valid?r.p.findIndex(a=>(acc+=a[0])>=g):-1
  if(valid&&g>0)text=g>=w?'마무리 중':idx===0&&r.p[0][4]?'뜸 들이기':'주입 '+(idx+1)+' / '+r.p.length
- if(s.stage===30&&p===8)text='본체 확인 필요'
+ // Before first water, a confirmation screen is a prompt, not a fault.
+ const low=refillNeeded()
+ const approval=s.stage===30&&!waiting
+ if(approval&&!low&&!s.quiet)text='본체 확인 필요'
  const pct=valid?Math.min(100,g*100/w):0
  let passed=0
  const bars=patch?root.querySelectorAll('.tracks i'):null
@@ -214,12 +219,16 @@ function running(r,p,patch=false){
   }
   return '<i style="flex-grow:'+ml+';--fill:'+fill+'%"></i>'
  }).join('')
- const low=s.lowWater||s.stage===12
- // Waiting for the first report is part of a normal start, not a fault.
- const attention=p===8&&(!!s.quiet||s.stage===30)||!!low
- const guide=p===7&&!low?(s.stage===30?'본체에 시작 안내가 보이면 확인해 주세요.':s.age>=8?'머신이 시작하기를 기다리고 있어요.':'시작 요청을 보냈어요.'):s.stage===30?'머신의 안내를 확인해 주세요.':s.quiet?'응답이 늦어요. 머신을 확인해 주세요.':low?'수위가 낮아요. 본체를 확인해 주세요.':waiting?(r.g?'드리퍼가 왼쪽에서 원두 가루를 받고 돌아와요.':'첫 물 주입부터 시간을 재요.'):'추출이 끝날 때까지 컵을 두세요.'
- const grinding=p===8&&waiting&&!!r.g&&!attention
- const symbol=attention?'alert':p===7?'play':r.g?'bean':'drop'
+ const attention=approval||p===8&&!!s.quiet||!!low
+ const guide=low?'수위가 낮아요. 본체를 확인해 주세요.':
+  s.quiet?'응답이 늦어요. 머신을 확인해 주세요.':
+  approval?'머신의 안내를 확인해 주세요.':
+  motor?'드리퍼가 왼쪽에서 원두 가루를 받고 돌아와요.':
+  waiting&&s.stage===30&&s.grinder!==2?'본체에 시작 안내가 보이면 확인해 주세요.':
+  setup?'분쇄도 '+r.g+' · '+r.r+' RPM으로 준비해요.':
+  waiting?'첫 물 주입부터 시간을 재요.':'추출이 끝날 때까지 컵을 두세요.'
+ const grinding=motor&&!attention
+ const symbol=attention?'alert':setup||motor?'bean':'drop'
  const value=waiting?r.d+' g':valid?g+' g':'–'
  if(patch){
   const dial=root.querySelector('.dial')
@@ -254,7 +263,7 @@ function prepStatus(ready=false){
  const labels=['머신 확인','설정 전송',ready?'준비 완료':'응답 대기']
  const r=menu[s.selected]||menu[selected]||menu[0]
  const checklist='필터 · '+(r.g?'원두 ':'분쇄 원두 ')+esc(r.d)+' g · '+(r.ice?'얼음컵':'컵')+' 확인'
- const hint=ready?checklist+(s.lowWater?'<br>수위가 낮아요. 급수를 확인해 주세요':''):s.phase===2?'Pro 모드 전환을 확인하고 있어요':s.lowWater?'수위가 낮아요. 급수 상태를 확인해 주세요':s.phase===6?'마지막 확인 중이에요':s.age>=4?'머신 응답을 기다리고 있어요 · '+s.age+'초':'준비되면 추출 시작 버튼이 켜져요'
+ const hint=ready?checklist+(s.lowWater?'<br>수위가 낮아요. 물통을 채워 주세요':''):s.phase===2?'Pro 모드 전환을 확인하고 있어요':s.lowWater?'수위가 낮아요. 물통을 채워 주세요':s.phase===6?'마지막 확인 중이에요':s.age>=4?'머신 응답을 기다리고 있어요 · '+s.age+'초':'준비되면 추출 시작 버튼이 켜져요'
  return '<div class="prepTrack" aria-hidden="true">'+labels.map((label,i)=>'<span class="'+(ready||i<step?'passed':i===step?'current':'')+'"><i></i>'+label+'</span>').join('')+'</div>'+
   '<p class="prepHint">'+hint+'</p>'
 }
@@ -271,20 +280,20 @@ const faults={
  8204:['원두량과 물 양 확인','drop'],81:['머신 경고','alert']
 }
 // A shortage shows what is missing and how to refill it.
-const faultTitle=(fault,code)=>code===12&&s.directFeed?'직수 연결을 확인해 주세요':fault[0]
-const faultArt=k=>k===15?clip('no-beans'):k===12&&!s.directFeed?clip('no-water'):'<div class="alertIcon">'+icon(faults[k]?faults[k][1]:'alert')+'</div>'
+const faultArt=k=>k===15?clip('no-beans'):k===12?clip('no-water'):'<div class="alertIcon">'+icon(faults[k]?faults[k][1]:'alert')+'</div>'
 function checkMachine(r){
  const fault=faults[s.fault],lost=!s.online
  const again=s.canAbort&&s.stopTried
- const heading=fault?faultTitle(fault,s.fault):again?'중지 응답이 없어요':lost?'머신 연결이 끊겼어요':s.stage===31?'본체에서 준비를 취소해 주세요':s.linkLost?'다시 연결됐어요':'본체 확인 필요'
+ const late=s.startLate&&!s.fault&&!lost&&!s.stopTried
+ const heading=fault?fault[0]:again?'중지 응답이 없어요':lost?'머신 연결이 끊겼어요':late?'시작 응답 대기 중':s.stage===31?'본체에서 준비를 취소해 주세요':s.linkLost?'다시 연결됐어요':'본체 확인 필요'
  const dose=s.fault===15&&r?.d?'레시피 원두량은 <b>'+esc(r.d)+' g</b>입니다.<br>':''
- const why=fault||!s.linkLost&&!again?dose+esc(s.reason):''
- const guide=again?'한 번 더 중지를 누르거나 본체에서 직접 정지해 주세요.':s.canAbort?'본체의 작동 상태를 확인해 주세요.':s.stage===31?'본체가 대기로 돌아오면 알려 드릴게요.':'작동 중이면 본체에서 직접 정지해 주세요.'
- const status=lost?esc(s.line||'등록된 머신을 다시 찾는 중'):'머신 대기 신호를 기다리고 있어요'
+ const why=!late&&(fault||!s.linkLost&&!again)?dose+esc(s.reason):''
+ const guide=late?'본체에서 시작 또는 취소 안내를 확인해 주세요.':again?'한 번 더 중지를 누르거나 본체에서 직접 정지해 주세요.':s.canAbort?'본체의 작동 상태를 확인해 주세요.':s.stage===31?'본체가 대기로 돌아오면 알려 드릴게요.':'작동 중이면 본체에서 직접 정지해 주세요.'
+ const status=late?'머신의 시작 신호를 기다리고 있어요':lost?esc(s.line||'등록된 머신을 다시 찾는 중'):'머신 대기 신호를 기다리고 있어요'
  const actions=s.canAbort?btn('cancel',(again?'다시 ':'')+(s.stage===31?'준비 취소':again?'중지':'추출 중지'),'danger'):
   (lost?btn('bluetooth','연결 설정'):'')+(s.canAcknowledge?btn('stopped:'+s.token,'멈춤을 확인했어요','secondary'):'')
- return page('<div class="center" role="alert">'+faultArt(s.fault)+'<h1>'+heading+'</h1>'+
-  '<p>'+(why?why+'<br>':'')+guide+'</p><p class="faultHint">'+(lost?'같은 머신에 자동으로 다시 연결합니다.':'추출은 자동으로 다시 시작되지 않아요.')+'</p>'+
+ return page('<div class="center" role="'+(late?'status':'alert')+'">'+(late?'<div class="alertIcon">'+icon('play')+'</div>':faultArt(s.fault))+'<h1>'+heading+'</h1>'+
+  '<p>'+(why?why+'<br>':'')+guide+'</p><p class="faultHint">'+(lost?'같은 머신에 자동으로 다시 연결합니다.':late?'이미 작동 중이면 시작을 다시 누르지 마세요.':'추출은 자동으로 다시 시작되지 않아요.')+'</p>'+
   '<div class="recoveryStatus" role="status"><i class="waitRing" aria-hidden="true"></i><span>'+status+'</span></div></div>'+
   (actions?actionRow(actions):''),'처음으로',link(),'machineFault recovery')
 }
@@ -305,13 +314,13 @@ function live(){
   heading=!s.cancelled?'머신 안내':/취소/.test(s.reason)?'준비가 취소됐어요':'작동을 멈췄어요';body='<div class="alertIcon">'+icon('alert')+'</div>'
   const fault=faults[s.fault]
   if(fault||s.canPro){
-   heading=fault?faultTitle(fault,s.fault):'레시피 준비 실패'
+   heading=fault?fault[0]:'레시피 준비 실패'
    const hint=s.canPro?'Pro로 다시 준비해도 추출은 직접 시작합니다.':/^(12|15)$/.test(s.fault)?'':'머신이 대기 상태일 때 다시 준비해 주세요.'
    body=faultArt(s.fault)
    if(s.fault===15)line=(r?.d?'레시피 총 원두량은 <b>'+esc(r.d)+' g</b>입니다.<br>':'')+'남은 원두와 투입구를 확인해 주세요.'
    if(s.fault===8204&&r)line='원두 <b>'+esc(r.d)+' g</b> · 물 <b>'+water(r)+' ml</b><br>레시피 설정을 확인해 주세요.'
    if(s.fault===12&&s.waterEnd)heading='추출 결과를 확인해 주세요'
-   else if(s.fault===12)line=s.directFeed?'본체의 급수 안내에 따라 직수 연결을 확인해 주세요.':'물통을 채우고 다시 준비해 주세요.'
+   else if(s.fault===12)line='물통에 정수기 정수물을 채운 뒤 다시 준비해 주세요.'
    const actions=btn('dismiss','처음으로','secondary')+(s.canPro?btn('retryPro','Pro로 다시 준비','primary'):btn('again','다시 준비하기','primary'))
    return page('<div class="center" role="alert">'+body+'<h1>'+heading+'</h1><p>'+line+'</p><p class="faultHint">'+hint+'</p></div>'+actionRow(actions),'',closingSide(),'machineFault')
   }
@@ -321,7 +330,7 @@ function live(){
 }
 let showUpdate=false,settingsScroll=0
 function updatePage(){
- const u=s.update||{current:'2.1.12',state:'idle'},status=u.state
+ const u=s.update||{current:'2.1.13',state:'idle'},status=u.state
  const waiting=['downloading','checking','verifying'].includes(status),busy=waiting||status==='installing'
  const hint=u.blocked?'머신 작업이나 레시피 변경을 마친 뒤 확인하세요.':u.message||'대기 중 새 버전을 자동으로 확인합니다.'
  const blocked=preview||u.blocked?'disabled':''
@@ -363,7 +372,7 @@ function settings(){
  if(showUpdate)return updatePage()
  const controls=preview?'<p>미리보기는 실제 머신에 연결되지 않습니다.</p>':''
  let choices=Object.keys(s.choices||{}).map(addr=>btn('choose:'+addr,esc(s.choices[addr])+' '+icon('next'),'secondary')).join('')
- return page('<div class="split wrap">'+title('관리 설정')+btn('software','<span>'+(['available','ready'].includes(s.update?.state)?'새 버전':'업데이트')+'</span><b>v'+esc(['available','ready'].includes(s.update?.state)?s.update.latest:s.update?.current||'2.1.12')+'</b>'+icon('next'),'secondary softwareEntry')+'</div>'+controls+'<div class="pair"><div class="stack">'+
+ return page('<div class="split wrap">'+title('관리 설정')+btn('software','<span>'+(['available','ready'].includes(s.update?.state)?'새 버전':'업데이트')+'</span><b>v'+esc(['available','ready'].includes(s.update?.state)?s.update.latest:s.update?.current||'2.1.13')+'</b>'+icon('next'),'secondary softwareEntry')+'</div>'+controls+'<div class="pair"><div class="stack">'+
  '<div class="pane"><h2>xBloom Studio</h2><p aria-live="polite">'+(s.label?esc(s.label)+'<br>':'')+esc(s.line)+'</p>'+
  (s.saved?(showForget?'<p>저장된 머신을 해제할까요?</p><div class="row">'+btn('stay','유지')+btn('forget','해제','danger')+'</div>':btn('ask','머신 등록 해제')):
  s.registering?btn('cancelRegistration','등록 취소'):
@@ -373,7 +382,7 @@ function settings(){
  btn('bluetooth','블루투스 설정')+btn('appInfo','앱 권한 설정')+'</div></div><div class="stack">'+
  '<div class="pane"><h2>홈 화면</h2>'+btn('homeRole',s.home?'기본 홈 앱 변경':'기본 런처로 설정')+btn('settings','Android 설정')+'</div>'+
  displayHours()+'<div class="pane"><h2>레시피 '+menu.length+'개</h2>'+
- (s.pending?'<p>'+esc(s.first)+' 등 '+s.pending+'개로 현재 목록을 교체할까요?</p>'+btn('discard','취소')+btn('replace','목록 교체','primary'):btn('import','JSON 불러오기')+btn('export','목록 백업'))+'</div></div></div><p class="small">CoffeeDesk Front '+esc(s.update?.current||'2.1.12')+'</p>','돌아가기',link(),'settings')
+ (s.pending?'<p>'+esc(s.first)+' 등 '+s.pending+'개로 현재 목록을 교체할까요?</p>'+btn('discard','취소')+btn('replace','목록 교체','primary'):btn('import','JSON 불러오기')+btn('export','목록 백업'))+'</div></div></div><p class="small">CoffeeDesk Front '+esc(s.update?.current||'2.1.13')+'</p>','돌아가기',link(),'settings')
 }
 function render(){
  document.getElementById('idleAlert')?.remove()
@@ -438,7 +447,7 @@ function receive(json){
   if(q.phase===6)holdUntil=performance.now()+350
   if((q.phase===11||q.phase===12)||(!q.phase&&s.phase)){lastInput=Date.now();view='home'}
   if(!q.phase&&s.phase===12&&resume&&!newMenu&&menu[resume.recipe]){
-   selected=resume.recipe;retryFault=resume.fault;retryDirect=resume.direct
+   selected=resume.recipe;retryFault=resume.fault
    prepStep=grinderRetry()?1:0
    showChart=retryFault===8204
    // Preserve the originating recent shortcut or filtered recipe list.
@@ -485,7 +494,7 @@ function receive(json){
   notice('머신과 통신 중이에요. 잠시 후 다시 눌러 주세요.')
  }
  if(!s.phase&&!previous.phase&&!newMenu&&view!=='manage'&&root.firstElementChild&&
-    s.recent===previous.recent&&(view!=='review'||s.sendBusy===previous.sendBusy&&s.lowWater===previous.lowWater&&s.directFeed===previous.directFeed&&
+    s.recent===previous.recent&&(view!=='review'||s.sendBusy===previous.sendBusy&&s.lowWater===previous.lowWater&&
      (s.stage===previous.stage||![12,15,81].includes(s.stage)&&![12,15,81].includes(previous.stage)))&&s.busy===previous.busy&&s.online===previous.online&&
     s.restore===previous.restore&&s.saved===previous.saved&&s.registering===previous.registering)return
  if(s.phase>=1&&s.phase<=5&&previous.phase>=1&&previous.phase<=5&&!newMenu&&s.selected===previous.selected){
@@ -503,7 +512,7 @@ function receive(json){
   updateTime();return
  }
  if((s.phase===10||s.phase===12)&&s.phase===previous.phase&&sameSession&&!newMenu&&
-   ['fault','directFeed','canPro','canAbort','stopTried','cancelled','reason','online','stage','busy','saved','canAcknowledge','linkLost'].every(k=>s[k]===previous[k])){
+   ['fault','startLate','canPro','canAbort','stopTried','cancelled','reason','online','stage','busy','saved','canAcknowledge','linkLost'].every(k=>s[k]===previous[k])){
   if(s.phase===10&&!s.online&&s.line!==previous.line){
    const label=root.querySelector('.recoveryStatus span')
    if(label)label.textContent=s.line||'등록된 머신을 다시 찾는 중'
@@ -513,7 +522,8 @@ function receive(json){
  if((s.phase===7||s.phase===8)&&(previous.phase===7||previous.phase===8)&&
     s.selected===previous.selected&&!newMenu&&root.querySelector('.dial')){
   if(s.phase!==previous.phase||s.grams!==previous.grams||s.elapsed!==previous.elapsed||
-     s.stage!==previous.stage||s.quiet!==previous.quiet||s.lowWater!==previous.lowWater||s.phase===7&&s.age!==previous.age)running(menu[s.selected]||menu[selected]||menu[0],s.phase,true)
+     s.stage!==previous.stage||s.quiet!==previous.quiet||s.lowWater!==previous.lowWater||
+     s.grinder!==previous.grinder)running(menu[s.selected]||menu[selected]||menu[0],s.phase,true)
   return
  }
  if(s.phase===11&&previous.phase===11&&sameSession)return
@@ -666,14 +676,14 @@ root.addEventListener('click',e=>{
  if(act==='top'){root.scrollTop=0;return}
  if(act==='dose'){dose=+v;return go('list')}
  if(act==='details'&&view==='review'&&!s.phase){showChart=!showChart;root.scrollTop=0;render();return}
- if(act==='recipe'||act==='recent'){showChart=false;retryFault=0;retryDirect=false;prepStep=0;guardSteps(400);listTop=root.scrollTop;selected=+v;returnTo=view;return go('review')}
+ if(act==='recipe'||act==='recent'){showChart=false;retryFault=0;prepStep=0;guardSteps(400);listTop=root.scrollTop;selected=+v;returnTo=view;return go('review')}
  if(act==='ask'||act==='stay'){showForget=act==='ask';render();return}
  if(act==='replace'){historyView='home';manageTop=0}
  if(act==='homeRole'&&!preview)return send('home')
  // Go back to the step that fixes the problem instead of starting over.
  if(act==='again'&&s.phase===12){
   if(resume||!menu[s.selected])return
-  resume={recipe:s.selected,fault:s.fault,direct:!!s.directFeed}
+  resume={recipe:s.selected,fault:s.fault}
   b.disabled=true
   return send('dismiss')
  }

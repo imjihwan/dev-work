@@ -479,10 +479,10 @@ public final class Front extends Activity {
     .put("registering",radio.registering()).put("update",updates.snapshot())
     .put("choices",new JSONObject(radio.names)).put("busy",Studio.occupied(m.state)&&!m.active())
     .put("linkLost",m.linkLost).put("canAcknowledge",m.canAcknowledge())
-    .put("fault",m.fault).put("directFeed",m.directFeed()).put("lowWater",m.lowWater()).put("waterEnd",m.waterEnd).put("canPro",m.canPro()).put("canAbort",m.canAbort())
+    .put("fault",m.fault).put("lowWater",m.lowWater()).put("waterEnd",m.waterEnd).put("canPro",m.canPro()).put("canAbort",m.canAbort())
     .put("stopTried",m.stopIssued).put("cancelled",m.cancelled)
     .put("restore",m.borrowed&&!m.active()).put("reason",m.reason).put("grams",m.grams)
-    .put("stage",m.state).put("age",m.active()||m.phase==Studio.DONE?(now-m.since)/1000:0)
+    .put("stage",m.state).put("grinder",m.grinder).put("startLate",m.startLate).put("age",m.active()||m.phase==Studio.DONE?(now-m.since)/1000:0)
     .put("elapsed",m.pourAt<0?-1:(now-m.pourAt)/1000).put("quiet",m.phase==Studio.RUN&&now-m.contact>35000)
     .put("pending",pending==null?0:pending.length()).put("first",pending==null?"":pending.getJSONObject(0).getString("n"));
    String next=o.toString();if(!full&&next.equals(last))return;last=next;

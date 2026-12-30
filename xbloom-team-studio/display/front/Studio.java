@@ -17,8 +17,11 @@ final class Studio {
  boolean borrowed,restoring,query,confirmed,stopPending,stopRunning;
  // A rejected Auto upload may be retried once in Pro, by user request only.
  boolean directAuto,loadingSeen,offerPro,requestedPro;
- int fault,waterFeed=-1,tank=-1;
- boolean lowDuringPour,stopIssued,linkLost,overdue;
+ int fault,tank=-1;
+ // Recipe start (40502 / state 34) can precede motor rotation by many seconds.
+ static final int GRIND_PENDING=0,GRINDING=1,GRIND_ENDED=2;
+ int grinder=GRIND_PENDING;
+ boolean lowStatus,lowDuringPour,stopIssued,linkLost,overdue;
  // Nobody pressed Stop and the link held, but the start was not reported in time.
  boolean startLate;
  // The person at the panel ended this brew. The notice may close itself.
@@ -37,10 +40,7 @@ final class Studio {
   followed=true;reason="";enter(RUN);since=runSince;
  }
  String reason="";
- // Keep the supply type of the alert if the radio drops before acknowledgement.
- boolean directFault;
- boolean directFeed(){return waterFeed==1||fault==12&&directFault;}
- boolean lowWater(){return lowDuringPour||waterFeed!=1&&tank==0;}
+ boolean lowWater(){return lowStatus||lowDuringPour||tank==0;}
  boolean canPro(){return phase==ERROR&&offerPro&&fault==0&&state==65&&mode==1&&confirmed&&!borrowed&&!port.transmitting();}
  // Every Stop is one explicit press on the verified Studio while it reports work.
  // Nothing is resent on a timer or on reconnect. STOP itself spaces presses by 5 s.
@@ -161,7 +161,7 @@ final class Studio {
   }
   if(phase==RUN&&pourAt>=0&&lowWater())lowDuringPour=true;
   stopPending=false;confirmed=false;state=mode=echo=-1;borrowed=restoring=query=false;
-  linkLost=true;waterFeed=tank=-1;offerPro=requestedPro=false;
+  linkLost=true;tank=-1;lowStatus=false;offerPro=requestedPro=false;
   if(active())fail(fault!=0?reason:"연결이 끊겼습니다. 본체에서 작동과 정지를 확인하세요.",phase>=LOAD);
  }
  // Auto can end on plain idle (1 / 65) without ever reporting 36. Accept it
@@ -182,7 +182,7 @@ final class Studio {
  }
  void prepare(Recipe r,int mtu){
   if(locked()||!confirmed||port.transmitting()||occupied(state)||!r.valid())return;
-  recipe=r;grams=-1;pourAt=-1;followUntil=-1;followed=waterEnd=false;prepCancel="";reason="";fault=0;
+  recipe=r;grams=-1;pourAt=-1;grinder=GRIND_PENDING;followUntil=-1;followed=waterEnd=false;prepCancel="";reason="";fault=0;
   directAuto=loadingSeen=offerPro=requestedPro=lowDuringPour=stopIssued=linkLost=overdue=cancelled=startLate=false;
   if(Math.max(24,r.loadFrame().length)+3>mtu){fail("블루투스 전송 크기가 부족합니다. 다시 연결하세요.",false);return;}
   enter(HOME);refresh=0;probe();
@@ -229,11 +229,10 @@ final class Studio {
  void problem(int code){
   if(!active()&&phase!=ERROR)return;
   if(fault==code||fault!=0&&(code==81||code==40517||fault==15))return;
-  directFault=code==12&&waterFeed==1;
   fault=code;offerPro=false;
   switch(code){
    case 15:reason="원두량과 투입구를 확인해 주세요.";break;
-   case 12:reason=waterFeed==1?"직수 연결과 본체를 확인해 주세요.":"물통에 물을 채워 주세요.";break;
+   case 12:reason="본체가 멈추면 물통에 물을 채워 주세요.";break;
    case 40517:reason="원두와 투입구 상태를 확인해 주세요.";break;
    case 8203:reason="분쇄도 조절 장치와 본체 안내를 확인해 주세요.";break;
    case 8204:reason="레시피의 원두량과 물 양을 확인해 주세요.";break;
@@ -249,15 +248,27 @@ final class Studio {
    int i=d.getInt(61);String txt=b.length>=71?new String(b,61,8,StandardCharsets.US_ASCII):"";
    mode=i==0x56783291||txt.equals("91327856")?1:i==0||txt.equals("00000000")?0:-1;
    modeAt=now();
-   waterFeed=b[46]&255;
-   if(b[43]==0||b[43]==1)tank=b[43];
+   // A direct-feed snapshot may have an unused zero tank field.
+   // Never let the source flag mask an explicit low/refill event (40522).
+   if(b[43]==1||b[43]==0&&b[46]!=1)tank=b[43];
   }
   if(code==40522&&b.length>=13&&(b[10]==0||b[10]==1)){
    tank=b[10];
-   if(tank==1)lowDuringPour=false;
+   if(tank==1)lowStatus=lowDuringPour=false;
   }
   if(code==40517||code==8203||code==8204){
    if(active()||phase==ERROR&&recipe!=null)problem(code);
+   return;
+  }
+  if(code==40506||code==40507){
+   // Ignore manual grinding, external grounds and reports after first water.
+   if(recipe==null||recipe.grind==0||pourAt>=0||grinder==GRIND_ENDED)return;
+   if(code==40506){
+    if(phase==START||phase==RUN||phase==CHECK||phase==STOP)status(34);
+    if(phase==RUN)grinder=GRINDING;
+   }else if(phase==RUN){
+    grinder=GRIND_ENDED;contact=now();
+   }
    return;
   }
   if((phase==CHECK||phase==STOP)&&(code==40502||code==40510)&&!lateStart()){
@@ -286,7 +297,7 @@ final class Studio {
   }
  }
  void status(int v){
-  state=v;echo=-1;query=false;
+  state=v;lowStatus=v==12;echo=-1;query=false;
   if(!active()){
    if(occupied(v)&&v!=29)borrowed=restoring=false;
    if(v!=65)offerPro=false;
@@ -337,8 +348,8 @@ final class Studio {
   else if(phase==READY&&v!=31)fail("본체에서 머신 상태를 확인하세요.",true);
  }
  void waterEnding(){
-  waterEnd=true;fault=12;directFault=waterFeed==1;
-  fail(directFault?"추출이 끝났는지 확인하고 직수 연결을 점검해 주세요.":"추출이 끝났는지 확인하고 물통에 물을 채워 주세요.",false);
+  waterEnd=true;fault=12;
+  fail("추출이 끝났는지 확인하고 물통에 물을 채워 주세요.",false);
  }
  void tick(){
   if(!confirmed)return;

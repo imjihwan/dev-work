@@ -61,10 +61,26 @@ const path=require('node:path'),fs=require('node:fs'),{pathToFileURL}=require('n
   for(const x of [{stage:30,age:1},{stage:30,age:20},{stage:31,age:12}]){
    await put({phase:7,token:7,elapsed:-1,...x})
    assert.equal(await p.locator('.needsHelp,.brewHint.attention,.stageMark[data-icon=alert]').count(),0)
-   assert.match(await p.locator('.dial').textContent(),/시작 확인 중/)
+   assert.match(await p.locator('.dial').textContent(),/분쇄 준비 중/)
   }
-  assert.match(await p.locator('.brewHint').textContent(),/기다리고/)
-  await put({phase:8,token:8,stage:34})
+  assert.match(await p.locator('.brewHint').textContent(),/분쇄도 .*RPM/)
+  await p.evaluate(()=>window.grindStop=root.querySelector('[data-do=cancel]'))
+  // Waiting for the grinder is a whole phase, not a short debounce.
+  for(const [stage,age] of [[34,0],[30,2],[30,15],[30,32]]){
+   await put({phase:8,token:8,stage,age,grinder:0})
+   assert.equal(await p.locator('.needsHelp,.brewHint.attention,.dial video').count(),0)
+   assert.equal(await p.locator('.dial span').innerText(),'분쇄 준비 중')
+   if(stage===30)assert.match(await p.locator('.brewHint').innerText(),/시작 안내/)
+  }
+  await put({stage:34,grinder:1})
+  await p.evaluate(()=>window.grind=root.querySelector('.dial video'))
+  await put({stage:30,age:33})
+  assert.equal(await p.locator('.dial span').innerText(),'분쇄 중')
+  assert(await p.evaluate(()=>grind.isConnected&&window.grindStop===root.querySelector('[data-do=cancel]')&&!window.grindStop.disabled))
+  await put({stage:34,grinder:2})
+  assert.equal(await p.locator('.dial span').innerText(),'주입 준비 중')
+  assert(await p.locator('.dial b').isHidden())
+  assert(await p.evaluate(()=>!grind.isConnected&&window.grindStop.isConnected))
   assert.deepEqual(await log(),['prep','prep','resync','start'])
   await p.evaluate(()=>{window.dialNode=root.querySelector('.dial');window.stopNode=root.querySelector('[data-do=cancel]')})
   for(let i=0;i<50;i++)await put({stage:16,elapsed:Math.floor(i/3),grams:i})

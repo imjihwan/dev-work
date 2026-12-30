@@ -36,6 +36,10 @@ const path=require('node:path'),fs=require('node:fs'),{pathToFileURL}=require('n
   for(const [width,height] of [[492,788],[788,492],[360,640],[800,480],[800,1280]]){
    await p.setViewportSize({width,height})
    const disconnected={phase:10,token:7,stage:-1,linkLost:true,online:false,saved:true,canAcknowledge:true,line:'등록된 머신을 다시 찾는 중'}
+   await put({phase:10,token:6,startLate:true,stage:30,canAbort:true,reason:'본체에서 시작 또는 취소를 확인하세요.'})
+   assert.equal(await p.locator('h1').innerText(),'시작 응답 대기 중')
+   assert(await key('cancel').isEnabled())
+   assert(await key('cancel').evaluate(b=>b.getBoundingClientRect().bottom<=innerHeight+1))
    await put(disconnected)
    await p.evaluate(()=>window.checkStandby())
    await put({phase:8,token:17,stage:16,elapsed:42,grams:70,linkLost:true})
