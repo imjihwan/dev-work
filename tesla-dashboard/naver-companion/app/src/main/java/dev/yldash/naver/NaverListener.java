@@ -19,12 +19,17 @@ public class NaverListener extends NotificationListenerService {
   final Handler main = new Handler(Looper.getMainLooper());
   final ThreadPoolExecutor icons = new ThreadPoolExecutor(0, 1, 10, TimeUnit.SECONDS,
       new ArrayBlockingQueue<>(1), new ThreadPoolExecutor.DiscardOldestPolicy());
-  long generation;
-  byte[] waitingText;
+  final TurnGate turns = new TurnGate();
+  boolean deadlineScheduled, clearing;
+  final Runnable parseTimeout = () -> {
+    if (instance == this && clearing)
+      clear();
+  };
   final Runnable textDeadline = () -> {
-    if (waitingText != null && this == instance)
-      BridgeService.offer(waitingText);
-    waitingText = null;
+    deadlineScheduled = false;
+    byte[] text = turns.deadline();
+    if (text != null && this == instance)
+      BridgeService.offer(text);
   };
   String activeKey = "";
   Icon lastResource;
@@ -62,18 +67,18 @@ public class NaverListener extends NotificationListenerService {
     try {
       if (!activeKey.isEmpty()) {
         StatusBarNotification[] selected = getActiveNotifications(new String[]{activeKey});
-        if (selected != null && selected.length == 1 && read(selected[0]))
+        if (selected != null && selected.length == 1 && read(selected[0], true))
           return;
       }
       StatusBarNotification[] all = getActiveNotifications();
       boolean found = false;
       if (all != null)
         for (StatusBarNotification n : all)
-          if (read(n)) {
+          if (read(n, true)) {
             found = true;
             break;
           }
-      if (!found)
+      if (!found && !clearing)
         clear();
     } catch (Exception e) {
       Log.w("NaverBridge", "notification refresh failed", e);
@@ -81,8 +86,13 @@ public class NaverListener extends NotificationListenerService {
   }
   @Override
   public void onNotificationPosted(StatusBarNotification n) {
-    if (instance == this && !read(n) && n.getKey().equals(activeKey))
-      clear();
+    if (instance == this && !read(n, false) && n.getKey().equals(activeKey) && !clearing) {
+      // Allow a short gap in distance formatting, without renewing old data.
+      cancelArtwork();
+      clearing = true;
+      main.postDelayed(parseTimeout, 1500);
+      Log.i("NaverBridge", "Current navigation update has no usable distance");
+    }
   }
   @Override
   public void onNotificationRemoved(StatusBarNotification n) {
@@ -90,12 +100,17 @@ public class NaverListener extends NotificationListenerService {
       clear();
     }
   }
+  void cancelArtwork() {
+    turns.reset();
+    icons.getQueue().clear();
+    stopWaiting();
+  }
   void clear() {
     activeKey = "";
     lastResource = null;
-    ++generation;
-    icons.getQueue().clear();
-    stopWaiting();
+    cancelArtwork();
+    main.removeCallbacks(parseTimeout);
+    clearing = false;
     lastMask = iconPacket = null;
     summary = "네이버지도 길안내 대기";
     BridgeService.offer(NavPacket.stop());
@@ -103,7 +118,7 @@ public class NaverListener extends NotificationListenerService {
   static String clean(CharSequence value) {
     return value == null ? "" : value.toString().replaceAll("[\\p{Cntrl}\\p{Cf}]", " ").trim();
   }
-  boolean read(StatusBarNotification n) {
+  boolean read(StatusBarNotification n, boolean refresh) {
     if (!n.getPackageName().equals("com.nhn.android.nmap"))
       return false;
     try {
@@ -138,9 +153,12 @@ public class NaverListener extends NotificationListenerService {
           remain = clean(parts[2]);
         }
       }
+      main.removeCallbacks(parseTimeout);
+      clearing = false;
+      boolean sameKey = activeKey.equals(n.getKey());
       activeKey = n.getKey();
       byte[] text = NavPacket.metadata(true, distance, road, total, remain, eta, 0);
-      sendTurn(text, icon);
+      sendTurn(text, icon, sameKey && refresh);
       summary = "안내 수신 · " + distance + "\n" + road + "\n" + total + " · " + remain + " · " + eta
           + (icon == null ? "\n방향 아이콘 없음" : "");
       return true;
@@ -151,32 +169,36 @@ public class NaverListener extends NotificationListenerService {
   }
   void stopWaiting() {
     main.removeCallbacks(textDeadline);
-    waitingText = null;
+    deadlineScheduled = false;
   }
 
   // All state changes and BLE writes stay on the main looper. The worker only
   // draws an icon. Keep at most one pending draw and reject obsolete results.
-  void sendTurn(byte[] text, Icon icon) {
-    long token = ++generation;
-    icons.getQueue().clear();
+  void sendTurn(byte[] text, Icon icon, boolean refresh) {
     BridgeService service = BridgeService.instance;
     if (service == null || !service.ready || icon == null) {
-      stopWaiting();
+      cancelArtwork();
       BridgeService.offer(text);
       return;
     }
+    long token = turns.begin(text, refresh);
+    if (token == 0)
+      return;
+    icons.getQueue().clear();
     boolean resource = Build.VERSION.SDK_INT >= 28 && icon.getType() == Icon.TYPE_RESOURCE;
     if (resource && lastResource != null && icon.getResId() == lastResource.getResId()
         && java.util.Objects.equals(icon.getResPackage(), lastResource.getResPackage())) {
       stopWaiting();
+      turns.complete(token);
       BridgeService.offer(NavPacket.withIcon(text, iconSerial));
       return;
     }
     // Do not indefinitely postpone directions when notifications arrive faster
     // than drawing. The deadline belongs to the first outstanding request.
-    if (waitingText == null)
+    if (!deadlineScheduled) {
+      deadlineScheduled = true;
       main.postDelayed(textDeadline, 250);
-    waitingText = text;
+    }
     icons.execute(() -> {
       byte[] mask;
       try {
@@ -186,7 +208,7 @@ public class NaverListener extends NotificationListenerService {
       }
       final byte[] result = mask;
       main.post(() -> {
-        if (instance != this || token != generation || service != BridgeService.instance || !service.ready)
+        if (instance != this || service != BridgeService.instance || !service.ready || !turns.complete(token))
           return;
         stopWaiting();
         if (result == null) {

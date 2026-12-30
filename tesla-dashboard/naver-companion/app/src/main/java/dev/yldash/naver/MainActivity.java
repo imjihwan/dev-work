@@ -11,7 +11,9 @@ public class MainActivity extends Activity {
   final Handler h = new Handler(Looper.getMainLooper());
   final Runnable refresh = new Runnable() {
     public void run() {
-      status.setText(BridgeService.status + "\n\n" + NaverListener.summary);
+      String info = getString(R.string.bridge_status, BridgeService.status, NaverListener.summary);
+      if (!info.contentEquals(status.getText()))
+        status.setText(info);
       h.postDelayed(this, 1000);
     }
   };
@@ -20,9 +22,21 @@ public class MainActivity extends Activity {
     super.onCreate(b);
     LinearLayout box = new LinearLayout(this);
     box.setOrientation(LinearLayout.VERTICAL);
-    box.setPadding(40, 65, 40, 20);
-    box.setBackgroundColor(0xff111114);
-    setContentView(box);
+    ScrollView page = new ScrollView(this);
+    page.setBackgroundColor(0xff111114);
+    page.setFillViewport(true);
+    page.addView(box);
+    int margin = Math.round(20 * getResources().getDisplayMetrics().density);
+    box.setPadding(margin, margin, margin, margin);
+    if (Build.VERSION.SDK_INT >= 35) {
+      page.setOnApplyWindowInsetsListener((view, insets) -> {
+        android.graphics.Insets bars = insets.getInsets(android.view.WindowInsets.Type.systemBars()
+            | android.view.WindowInsets.Type.displayCutout());
+        view.setPadding(bars.left, bars.top, bars.right, bars.bottom);
+        return insets;
+      });
+    }
+    setContentView(page);
     TextView title = new TextView(this);
     title.setText("계기판 · 네이버지도");
     title.setTextSize(25);
@@ -44,6 +58,8 @@ public class MainActivity extends Activity {
         Toast.makeText(this, "네이버지도를 먼저 설치해 주세요", Toast.LENGTH_SHORT).show();
     });
     button(box, "연결 중지", () -> { stopService(new Intent(this, BridgeService.class)); });
+    button(box, "앱 권한 설정", () -> startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+        android.net.Uri.parse("package:" + getPackageName()))));
     TextView help = new TextView(this);
     help.setText(
         "네이버지도 안내와 도착 정보를 계기판으로 보냅니다. 단속카메라 연동은 아직 지원하지 않습니다.");

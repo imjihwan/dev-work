@@ -29,7 +29,7 @@ public class BridgeService extends Service {
     if (activeScan != null)
       retry("계기판 검색 대기");
   };
-  boolean ready = false, stopped = false;
+  boolean ready = false, stopped = false, waitingForRadio = false;
   int chunk = 20, offset = 0, sent = 0;
   byte[] sentIcon;
   byte[] current, pending, lastSent;
@@ -104,6 +104,20 @@ public class BridgeService extends Service {
       }
       if (ready)
         refreshNavigation();
+      else if (waitingForRadio && !stopped) {
+        // A user may enable Bluetooth/location while a long scan backoff is
+        // pending. Reuse the heartbeat and respect the same scan rate limiter.
+        try {
+          if (adapter != null && adapter.isEnabled() && !needsLocation()) {
+            h.removeCallbacks(retryScan);
+            failures = 0;
+            scan();
+          }
+        } catch (SecurityException denied) {
+          waitingForRadio = false;
+          retry("블루투스 권한을 확인해 주세요");
+        }
+      }
       h.postDelayed(this, 3000);
     }
   };
@@ -123,16 +137,22 @@ public class BridgeService extends Service {
     h.postDelayed(retryScan, BridgePolicy.retryDelayMs(failures));
     failures = Math.min(5, failures + 1);
   }
+  boolean needsLocation() {
+    return Build.VERSION.SDK_INT >= 28 && Build.VERSION.SDK_INT <= 30
+        && !getSystemService(LocationManager.class).isLocationEnabled();
+  }
   void scan() {
     if (stopped || activeScan != null || gatt != null)
       return;
+    waitingForRadio = false;
     try {
       if (adapter == null || !adapter.isEnabled()) {
+        waitingForRadio = true;
         retry("휴대폰 블루투스를 켜 주세요");
         return;
       }
-      if (Build.VERSION.SDK_INT >= 28 && Build.VERSION.SDK_INT <= 30
-          && !getSystemService(LocationManager.class).isLocationEnabled()) {
+      if (needsLocation()) {
+        waitingForRadio = true;
         retry("계기판을 검색하려면 위치 기능을 켜 주세요");
         return;
       }
@@ -298,6 +318,8 @@ public class BridgeService extends Service {
   void connected() {
     if (gatt == null || characteristic == null || ready)
       return;
+    if (NaverListener.instance != null)
+      NaverListener.instance.cancelArtwork();
     ready = true;
     failures = 0;
     setStatus("계기판 연결됨 · 네이버 안내 대기");
@@ -350,6 +372,8 @@ public class BridgeService extends Service {
     }
   }
   void fail(String reason) {
+    if (NaverListener.instance != null)
+      NaverListener.instance.cancelArtwork();
     ready = false;
     current = pending = lastSent = null;
     characteristic = null;

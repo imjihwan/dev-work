@@ -9,7 +9,8 @@
  <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE"/>
  <queries><package android:name="com.nhn.android.nmap"/></queries>
- <application android:theme="@android:style/Theme.Material.NoActionBar" android:label="계기판 네이버 연결" android:allowBackup="false">
+ <application android:icon="@mipmap/ic_launcher" android:dataExtractionRules="@xml/data_extraction_rules"
+     android:theme="@android:style/Theme.Material.NoActionBar" android:label="계기판 네이버 연결" android:allowBackup="false" android:fullBackupContent="false">
   <activity android:name=".MainActivity" android:exported="true"><intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter></activity>
   <!-- BridgeService requests the location type only on API 29-30. API 31+ always
        passes connectedDevice alone to startForeground. Do not claim location on API 34+. -->

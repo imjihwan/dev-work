@@ -49,4 +49,34 @@ public class NavPacketTest {
     assertEquals(24, NavPacket.utf8("9".repeat(100000), 24).length);
     assertArrayEquals(new byte[0], NavPacket.utf8("🚘", 1));
   }
+
+  @Test public void refreshDoesNotRemoveAnUnchangedArrow() {
+    TurnGate gate = new TurnGate();
+    byte[] first = new byte[]{1};
+    long token = gate.begin(first, false);
+    assertEquals(0, gate.begin(first.clone(), true));
+    assertArrayEquals(first, gate.deadline());
+    assertTrue(gate.complete(token));
+    token = gate.begin(first.clone(), true);
+    assertNull(gate.deadline());
+    assertTrue(gate.complete(token));
+    // An actual notification can change the arrow alone.
+    token = gate.begin(first.clone(), false);
+    assertArrayEquals(first, gate.deadline());
+    assertTrue(gate.complete(token));
+  }
+
+  @Test public void replacementAndDisconnectDiscardOldResults() {
+    TurnGate gate = new TurnGate();
+    long first = gate.begin(new byte[]{1}, false);
+    long second = gate.begin(new byte[]{2}, false);
+    assertFalse(gate.complete(first));
+    assertArrayEquals(new byte[]{2}, gate.deadline());
+    gate.reset();
+    assertNull(gate.deadline());
+    long next = gate.begin(new byte[]{2}, true);
+    assertFalse(gate.complete(second));
+    assertTrue(gate.complete(next));
+    assertFalse(gate.complete(next));
+  }
 }
